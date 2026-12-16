@@ -269,6 +269,8 @@ export const SCENE_CAPACITY_OVERRIDES: Record<string, Partial<CapacityRule>> = {
   scene_univ_convenience: { popularity: 1.05 },
   scene_oldtown_street: { popularity: 1.0 },
   scene_univ_canteen: { popularity: 1.0 },
+  // 玩家合租小屋（Wave 1）：fixedOnly 且无固定名单，默认 0 人
+  scene_oldtown_rental: { fixedOnly: true, base: 0, min: 0, hardCap: 0 },
 };
 
 export type DayRule = "daily" | "weekday" | "weekend";

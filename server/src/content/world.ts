@@ -74,6 +74,14 @@ export const SCENES: Record<string, SceneDef> = {
     type: "residential_corner",
     defaultAnchorId: "a_trash",
   },
+  // 玩家住处（Wave 1）：合租小屋，回家睡觉/跨天账单的落点
+  scene_oldtown_rental: {
+    id: "scene_oldtown_rental",
+    name: "站前·合租小屋",
+    districtId: "oldtown",
+    type: "residence_interior",
+    defaultAnchorId: "a_rental_room",
+  },
   // 大学城
   scene_univ_gate: {
     id: "scene_univ_gate",
@@ -216,6 +224,19 @@ export const ANCHORS: Record<string, AnchorDef> = {
     indoor: false,
     private: false,
     lighting: "dim",
+  },
+  // —— 玩家合租小屋（Wave 1） ——
+  a_rental_room: {
+    id: "a_rental_room",
+    name: "合租小屋",
+    districtId: "oldtown",
+    aliases: ["家里", "出租屋", "小屋", "住处"],
+    sceneId: "scene_oldtown_rental",
+    areaId: "oldtown_street",
+    tags: ["室内", "住宅", "卧室"],
+    indoor: true,
+    private: true,
+    lighting: "bright",
   },
   // —— 大学城 ——
   a_univ_gate: {

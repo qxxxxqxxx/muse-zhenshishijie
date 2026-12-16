@@ -4,6 +4,8 @@ import { backdropOf, landingBackdrop, timeOfDay } from "./backdrops";
 import { callCustomAi, testCustomAi, type ApiConfig } from "./directAi";
 import { buildTurnSegments, type StorySegment } from "./segments";
 import { clearResume, loadApiConfig, loadResume, saveApiConfig, saveResume } from "./storage";
+import { Dock, fmtMinute, glowClass, initialOf, paletteClass } from "./life";
+import { PhoneShell } from "./phone/PhoneShell";
 
 type SaveRow = ApiResponse<typeof api, "listSaves">["saves"][number];
 type GameView = ApiResponse<typeof api, "getGameState">;
@@ -35,29 +37,6 @@ interface PlayState {
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
-}
-
-function initialOf(name: string): string {
-  return name.trim().slice(0, 1) || "？";
-}
-
-/** 由 NPC id 稳定分到一个头像底色（p0–p5），同一人永远同色 */
-function paletteClass(id: string): string {
-  let h = 0;
-  for (let i = 0; i < id.length; i += 1) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-  return `pal-${h % 6}`;
-}
-
-function glowClass(glow: PersonRow["glow"] | "" | null | undefined): string {
-  return glow === "green" || glow === "blue" || glow === "gold" ? `glow-${glow}` : "";
-}
-
-function fmtMinute(abs: number): string {
-  const day = Math.floor(abs / 1440) + 1;
-  const m = ((abs % 1440) + 1440) % 1440;
-  const hh = String(Math.floor(m / 60)).padStart(2, "0");
-  const mm = String(m % 60).padStart(2, "0");
-  return `第${day}天 ${hh}:${mm}`;
 }
 
 function defaultSuggestions(npcAge: number): string[] {
@@ -355,6 +334,7 @@ export function App() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [apiOpen, setApiOpen] = useState(false);
+  const [phoneOpen, setPhoneOpen] = useState(false);
   const [apiCfg, setApiCfg] = useState<ApiConfig>(() => loadApiConfig());
 
   const apiCfgRef = useRef(apiCfg);
@@ -367,6 +347,19 @@ export function App() {
     setTurns(res.turns);
     return res.turns;
   }, []);
+
+  /** 状态变更后统一刷新：游戏状态 + 当前场景在场 + 去哪儿（money/needs/time/底图时段同步） */
+  const refreshGame = useCallback(async () => {
+    if (saveId === null) return;
+    const [g, p, t] = await Promise.all([
+      api.getGameState({ saveId }),
+      api.getScenePeople({ saveId }),
+      api.listTravelOptions({ saveId }),
+    ]);
+    setGame(g);
+    setPeople(p);
+    setTravel(t);
+  }, [saveId]);
 
   const startPlayTurn = useCallback((turn: TurnLog, npcName: string) => {
     const segments = buildTurnSegments(turn.playerText, turn.pages, npcName);
@@ -717,6 +710,7 @@ export function App() {
 
   async function backToSaves() {
     clearResume();
+    setPhoneOpen(false);
     setStory(null);
     setTurns([]);
     setPlay(null);
@@ -742,6 +736,7 @@ export function App() {
 
   async function enterStory(npcId: string) {
     if (saveId === null || busy) return;
+    setPhoneOpen(false);
     setBusy(true);
     setError("");
     try {
@@ -772,14 +767,7 @@ export function App() {
       setPhase("scene");
       if (saveId !== null) {
         saveResume({ saveId, sessionId: null });
-        const [g, p, t] = await Promise.all([
-          api.getGameState({ saveId }),
-          api.getScenePeople({ saveId }),
-          api.listTravelOptions({ saveId }),
-        ]);
-        setGame(g);
-        setPeople(p);
-        setTravel(t);
+        await refreshGame();
       }
     } catch (e) {
       setError(errText(e));
@@ -797,15 +785,8 @@ export function App() {
       const res = await api.travelTo({ saveId, sceneId });
       setExitInfo(null);
       setShowAll(false);
-      const [g, p, t] = await Promise.all([
-        api.getGameState({ saveId }),
-        api.getScenePeople({ saveId }),
-        api.listTravelOptions({ saveId }),
-      ]);
-      setGame(g);
-      setPeople(p);
-      setTravel(t);
-      setToast(`步行 ${res.minutes} 分钟，来到 ${res.sceneName}`);
+      await refreshGame();
+      setToast([`步行 ${res.minutes} 分钟，来到 ${res.sceneName}`, ...res.notifications].join("；"));
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -1038,6 +1019,21 @@ export function App() {
             <span className="res-chip">
               心情 <b>{p.mood}</b>
             </span>
+            {p.hungry && (
+              <span className="res-chip warn">
+                饿了 <b>吃点东西</b>
+              </span>
+            )}
+            {p.exhausted && (
+              <span className="res-chip warn">
+                很困 <b>回家睡觉</b>
+              </span>
+            )}
+            {game.billsSummary.unpaidCount > 0 && (
+              <span className="res-chip warn">
+                账单未缴 <b>{game.billsSummary.unpaidCount} 张</b>
+              </span>
+            )}
             {p.injuries.length > 0 && (
               <span className="res-chip warn">
                 伤势 <b>{p.injuries.join("、")}</b>
@@ -1121,6 +1117,30 @@ export function App() {
             )}
           </main>
         </div>
+        <Dock
+          active={phoneOpen ? "phone" : "scene"}
+          onMap={() => setToast("地图开发中")}
+          onScene={() => setPhoneOpen(false)}
+          onPhone={() => setPhoneOpen(true)}
+        />
+        {phoneOpen && saveId !== null && (
+          <PhoneShell
+            saveId={saveId}
+            game={game}
+            onClose={() => setPhoneOpen(false)}
+            onRefresh={refreshGame}
+            onToast={setToast}
+            onBackToSaves={() => {
+              setPhoneOpen(false);
+              void backToSaves();
+            }}
+            onOpenApiSettings={() => {
+              setPhoneOpen(false);
+              setApiOpen(true);
+            }}
+            apiEnabled={apiCfg.enabled && apiCfg.apiKey.trim().length > 0}
+          />
+        )}
         {apiOpen && (
           <ApiSheet initial={apiCfg} onSave={saveApiCfgAndClose} onClose={() => setApiOpen(false)} />
         )}

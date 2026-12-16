@@ -17,6 +17,7 @@ const SCENE_BACKDROPS: Record<string, BackdropDef> = {
   scene_xingfuli_b3_entrance: { art: "building" },
   scene_xingfuli_b3_502: { art: "home" },
   scene_xingfuli_trash_point: { art: "corner" },
+  scene_oldtown_rental: { art: "home" },
   // 大学城
   scene_univ_gate: { art: "campus_gate" },
   scene_univ_road: { art: "campus_path" },
