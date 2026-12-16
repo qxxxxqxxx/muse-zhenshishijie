@@ -8,7 +8,7 @@
 import { mix32, seededRandom, clamp } from "../rng.ts";
 import { dayIndex, minuteOfDay, isWeekend } from "../time.ts";
 import { SCENES } from "../../content/world.ts";
-import { generateNpcProfile, AGE_BAND_IDS, ageBandIndex, isAuthoredNpc, type NpcProfile } from "./profile.ts";
+import { generateNpcProfile, avatarIdOf, isAuthoredNpc, type NpcProfile } from "./profile.ts";
 import {
   SCENE_TYPE_CAPACITY,
   SCENE_CAPACITY_OVERRIDES,
@@ -431,9 +431,7 @@ export interface ScenePresenceResult {
 }
 
 function avatarIdFor(seed: string, light: ResidentLight): string {
-  const band = AGE_BAND_IDS[ageBandIndex(light.age)] ?? "18_22";
-  const slot = (mix32(seed, light.id, "avatar") % 9) + 1;
-  return `av_${light.gender}_${band}_${String(slot).padStart(2, "0")}`;
+  return avatarIdOf(seed, light.id, light.gender, light.age);
 }
 
 function makePerson(seed: string, light: ResidentLight, role: string, pinned: boolean): PresencePerson {

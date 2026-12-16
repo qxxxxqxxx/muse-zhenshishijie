@@ -3,8 +3,10 @@
  * 当前片区呼吸「你在这里」；点可用片区进片区图，未开放 toast。
  * 底图资产（map_tile_1..9/map_overview）未到位，走程序化 SVG 兜底。
  */
+import { useEffect, useState } from "react";
 import { api, type ApiResponse } from "../api";
 import { timeOfDay } from "../backdrops";
+import { useAssetImage } from "../imageCache";
 import { CityFallbackSvg } from "./mapFallback";
 import { usePanZoom, type MapViewState } from "./usePanZoom";
 
@@ -38,6 +40,29 @@ export function MapControls({
   );
 }
 
+/** 九宫格地图瓦片（map_tile_1..9）：全部就绪才显示，缺任何一张保持 SVG 兜底 */
+function CityTileLayer() {
+  const [loaded, setLoaded] = useState<Record<number, string>>({});
+  const tiles = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  const allReady = tiles.every((t) => loaded[t]);
+  return (
+    <div className="map-tiles" aria-hidden="true">
+      {tiles.map((t) => (
+        <CityTile key={t} tile={t} visible={allReady} onUrl={(url) => setLoaded((prev) => (prev[t] === url ? prev : { ...prev, [t]: url }))} />
+      ))}
+    </div>
+  );
+}
+
+function CityTile({ tile, visible, onUrl }: { tile: number; visible: boolean; onUrl: (url: string) => void }) {
+  const url = useAssetImage(`map_tile_${tile}`);
+  useEffect(() => {
+    if (url) onUrl(url);
+  }, [url, onUrl]);
+  if (!url || !visible) return <span className="map-tile" />;
+  return <img className="map-tile map-asset-img" src={url} alt="" draggable={false} />;
+}
+
 export function CityMap({
   data,
   minute,
@@ -53,6 +78,7 @@ export function CityMap({
   onDistrict: (district: DistrictRow) => void;
   onToast: (text: string) => void;
 }) {
+  const overviewUrl = useAssetImage("map_overview");
   const current = data.districts.find((d) => d.current);
   const pz = usePanZoom({
     minScale: 1,
@@ -67,6 +93,11 @@ export function CityMap({
     <div className="map-screen" ref={pz.viewportRef} {...pz.handlers}>
       <div className="map-world" ref={pz.worldRef}>
         <CityFallbackSvg districts={data.districts} />
+        {overviewUrl ? (
+          <img className="map-asset-fill map-asset-img" src={overviewUrl} alt="" draggable={false} />
+        ) : (
+          <CityTileLayer />
+        )}
       </div>
       <div className={`map-tint tod-${timeOfDay(minute)}`} />
       <div className="map-labels" ref={pz.labelsRef}>

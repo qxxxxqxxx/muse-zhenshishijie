@@ -11,7 +11,7 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import * as schema from "./schema.ts";
-import { mix32, Rng } from "./engine/rng.ts";
+import { Rng } from "./engine/rng.ts";
 import { dayIndex, formatDayTime } from "./engine/time.ts";
 import { ANCHORS, SCENES } from "./content/world.ts";
 import { ITEMS } from "./content/items.ts";
@@ -28,10 +28,17 @@ import {
   settleOverdueFlags,
   sleepPlan,
 } from "./engine/life.ts";
-import { AGE_BAND_IDS, ageBandIndex, generateNpcProfile, type NpcProfile } from "./engine/npc/profile.ts";
+import { avatarIdOf, generateNpcProfile, type NpcProfile } from "./engine/npc/profile.ts";
 import { getScenePresence, glowOf } from "./engine/npc/presence.ts";
 import { districtLabel, travelOptionsFrom, walkMinutes } from "./engine/movement.ts";
 import { DISTRICTS, MAP_LANDMARKS, MAP_TILE_COUNT, districtOf, hotspotsOf, sceneCountOf } from "./content/map.ts";
+import { SEED_ASSETS } from "./content/seedAssets.ts";
+import { buildSceneImagePrompt } from "./content/imagePrompts.ts";
+import {
+  sceneBgAssetId,
+  sceneImageIdempotencyKey,
+  validateImageResult,
+} from "./engine/assets.ts";
 import {
   downPaymentFor,
   monthlyPaymentFor,
@@ -695,17 +702,100 @@ async function performTravel(
   return { target, fresh, rollover, vehicleAfter };
 }
 
-function avatarIdOf(seed: string, npcId: string, gender: string, age: number): string {
-  const band = AGE_BAND_IDS[ageBandIndex(age)] ?? "18_22";
-  const slot = (mix32(seed, npcId, "avatar") % 9) + 1;
-  return `av_${gender}_${band}_${String(slot).padStart(2, "0")}`;
-}
-
 /** 名册补档案时猜片区（npc_states 不存片区；作者/固定角色档案自带 districtId） */
 function guessDistrictId(npcId: string, flags: Record<string, unknown>): string {
   if (typeof flags.districtId === "string" && flags.districtId) return flags.districtId;
   if (/^(npc_univ|npc_uni_|npc_su$|npc_role_(conv|canteen|gate|dorm|tutor|teacher))/.test(npcId)) return "university";
   return "oldtown";
+}
+
+// ---------------------------------------------------------------------------
+// Wave 4 资产：assets 表 + ctx.blobs（SDK 已核查：put/getUrl 均存在且为 async）；
+// blobs 运行时不可用时降级为 data URI 存 preview_key，接口形状不变。
+// ---------------------------------------------------------------------------
+
+type AssetRow = typeof schema.assets.$inferSelect;
+
+async function assetRowOf(ctx: Ctx, assetId: string): Promise<AssetRow | null> {
+  const db = ctx.db<typeof schema>();
+  const [row] = await db.select().from(schema.assets).where(eq(schema.assets.assetId, assetId)).limit(1);
+  return row ?? null;
+}
+
+/** 已就绪资产的访问 URL：降级 data URI 直接返回；否则走 ctx.blobs.getUrl，失败回退 preview_key */
+async function assetUrlOf(ctx: Ctx, row: AssetRow): Promise<string | null> {
+  if (row.previewKey && row.previewKey.startsWith("data:")) return row.previewKey;
+  if (row.blobKey) {
+    try {
+      return await ctx.blobs.getUrl(row.blobKey);
+    } catch {
+      return row.previewKey ?? null;
+    }
+  }
+  return row.previewKey ?? null;
+}
+
+/**
+ * 把一张图落进资产库：优先 ctx.blobs.put（blobKey=assetId，缩略图 assetId:thumb），
+ * 失败降级 data URI 存 preview_key。upsert assets，version 在旧值上 +1（种子资产首落为 1）。
+ */
+async function storeImageAsset(
+  ctx: Ctx,
+  input: {
+    assetId: string;
+    source: string;
+    mime: string;
+    previewBase64: string;
+    thumbBase64?: string | null;
+    width: number;
+    height: number;
+    prompt?: string | null;
+    requestId?: string | null;
+    bumpVersion: boolean;
+  },
+): Promise<AssetRow> {
+  const db = ctx.db<typeof schema>();
+  const existing = await assetRowOf(ctx, input.assetId);
+  let blobKey: string | null = null;
+  let previewKey: string | null = null;
+  let thumbKey: string | null = null;
+  try {
+    await ctx.blobs.put(input.assetId, Buffer.from(input.previewBase64, "base64"), {
+      contentType: input.mime,
+    });
+    blobKey = input.assetId;
+    previewKey = input.assetId;
+    if (input.thumbBase64) {
+      const tk = `${input.assetId}:thumb`;
+      await ctx.blobs.put(tk, Buffer.from(input.thumbBase64, "base64"), { contentType: input.mime });
+      thumbKey = tk;
+    }
+  } catch {
+    blobKey = null;
+    previewKey = `data:${input.mime};base64,${input.previewBase64}`;
+    thumbKey = input.thumbBase64 ? `data:${input.mime};base64,${input.thumbBase64}` : null;
+  }
+  const version = existing ? (input.bumpVersion ? existing.version + 1 : existing.version) : 1;
+  const values = {
+    assetId: input.assetId,
+    source: input.source,
+    blobKey,
+    previewKey,
+    thumbKey,
+    width: input.width,
+    height: input.height,
+    status: "ready",
+    prompt: input.prompt ?? existing?.prompt ?? null,
+    version,
+    requestId: input.requestId ?? existing?.requestId ?? null,
+    updatedAt: nowMs(),
+  };
+  await db
+    .insert(schema.assets)
+    .values(values)
+    .onConflictDoUpdate({ target: schema.assets.assetId, set: values });
+  const row = await assetRowOf(ctx, input.assetId);
+  return row ?? (values as AssetRow);
 }
 
 function storyCaseId(baseId: string, turnId: number): string {
@@ -794,6 +884,7 @@ const storySessionShape = z.object({
     tags: z.array(z.string()),
     appearanceScore: z.number(),
     glow: z.enum(["green", "blue", "gold"]).nullable(),
+    avatarId: z.string(),
   }),
   location: z.object({
     sceneId: z.string(),
@@ -955,6 +1046,7 @@ export const Actions = {
         currentSceneName: z.string(),
         currentDistrictId: z.string(),
         currentDistrictName: z.string(),
+        currentSceneType: z.string(),
         hungry: z.boolean(),
         exhausted: z.boolean(),
       }),
@@ -999,6 +1091,7 @@ export const Actions = {
           currentSceneName: sceneName(player.currentSceneId),
           currentDistrictId: SCENES[player.currentSceneId]?.districtId ?? "oldtown",
           currentDistrictName: districtLabel(SCENES[player.currentSceneId]?.districtId ?? "oldtown"),
+          currentSceneType: SCENES[player.currentSceneId]?.type ?? "",
           ...needFlags(player.satiety, player.energy),
         },
         police: { activeCases, solvedCases },
@@ -1015,6 +1108,7 @@ export const Actions = {
     response: z.object({
       sceneId: z.string(),
       sceneName: z.string(),
+      sceneType: z.string(),
       timeText: z.string(),
       capacity: z.number(),
       candidateCount: z.number(),
@@ -1050,6 +1144,7 @@ export const Actions = {
         return {
           sceneId,
           sceneName: sceneId,
+          sceneType: "",
           timeText: formatDayTime(player.gameMinute),
           capacity: 0,
           candidateCount: 0,
@@ -1076,6 +1171,7 @@ export const Actions = {
       return {
         sceneId,
         sceneName: scene.name,
+        sceneType: scene.type,
         timeText: formatDayTime(player.gameMinute),
         capacity: presence.capacity,
         candidateCount: presence.presentCandidates,
@@ -2221,6 +2317,7 @@ export const Actions = {
         tags: z.array(z.string()),
         appearanceScore: z.number(),
         glow: z.enum(["green", "blue", "gold"]).nullable(),
+        avatarId: z.string(),
       }),
       location: z.object({
         sceneId: z.string(),
@@ -2271,6 +2368,7 @@ export const Actions = {
                 tags: npc.tags,
                 appearanceScore: existingScore,
                 glow: glowOf(npc.gender, npc.age, existingScore),
+                avatarId: avatarIdOf(save.seed, npc.id, npc.gender, npc.age),
               },
               location: {
                 sceneId: existing.sceneId,
@@ -2362,6 +2460,7 @@ export const Actions = {
           tags: targetNpc.tags,
           appearanceScore: profile.appearanceScore,
           glow: glowOf(profile.gender, profile.age, profile.appearanceScore),
+          avatarId: avatarIdOf(save.seed, targetNpc.id, targetNpc.gender, targetNpc.age),
         },
         location: {
           sceneId,
@@ -2401,15 +2500,13 @@ export const Actions = {
       const npc = state.npcs[session.npcId] ?? Object.values(state.npcs)[0];
       if (!npc) return { active: false, session: null, latestTurnId: null, pendingAction: null };
       let activeScore = typeof npc.appearanceScore === "number" ? npc.appearanceScore : 0;
-      if (typeof npc.appearanceScore !== "number") {
-        const [saveRow] = await db
-          .select({ seed: schema.saves.seed })
-          .from(schema.saves)
-          .where(eq(schema.saves.id, session.saveId))
-          .limit(1);
-        if (saveRow) {
-          activeScore = generateNpcProfile(saveRow.seed, npc.id, session.districtId).appearanceScore;
-        }
+      const [saveRow] = await db
+        .select({ seed: schema.saves.seed })
+        .from(schema.saves)
+        .where(eq(schema.saves.id, session.saveId))
+        .limit(1);
+      if (typeof npc.appearanceScore !== "number" && saveRow) {
+        activeScore = generateNpcProfile(saveRow.seed, npc.id, session.districtId).appearanceScore;
       }
       const [lastTurn] = await db
         .select({ id: schema.storyTurns.id })
@@ -2435,6 +2532,7 @@ export const Actions = {
             tags: npc.tags,
             appearanceScore: activeScore,
             glow: glowOf(npc.gender, npc.age, activeScore),
+            avatarId: avatarIdOf(saveRow?.seed ?? "", npc.id, npc.gender, npc.age),
           },
           location: {
             sceneId: session.sceneId,
@@ -3883,21 +3981,202 @@ export const Actions = {
       }
 
       if (req.kind === "image") {
+        // Wave 4 场景专属图：钩子返回 base64，服务端校验后落 blobs/assets（不存 base64 进 result）
+        const validated = validateImageResult(args.result);
+        if (validated.ok && validated.previewBase64 && validated.mime && validated.width && validated.height) {
+          const sceneId = typeof payload.sceneId === "string" ? payload.sceneId : "";
+          if (payload.purpose === "scene_bg" && !sceneId) return fail("payload 缺少 sceneId");
+          const assetId =
+            payload.purpose === "scene_bg"
+              ? sceneBgAssetId(sceneId)
+              : typeof payload.assetId === "string" && payload.assetId
+                ? payload.assetId
+                : typeof payload.targetId === "string" && payload.targetId
+                  ? payload.targetId
+                  : `image:${req.id}`;
+          const row = await storeImageAsset(ctx, {
+            assetId,
+            source: "muse",
+            mime: validated.mime,
+            previewBase64: validated.previewBase64,
+            thumbBase64: validated.thumbBase64 ?? null,
+            width: validated.width,
+            height: validated.height,
+            prompt: typeof payload.prompt === "string" ? payload.prompt : null,
+            requestId: String(req.id),
+            bumpVersion: true,
+          });
+          return succeed(
+            { assetId, version: row.version, mime: validated.mime, width: validated.width, height: validated.height },
+            {},
+          );
+        }
+        // 兼容旧形状：{ blobKey, previewKey?, thumbKey?, width?, height? }
         let data: unknown = args.result;
         if (typeof data === "string") {
           try {
             data = JSON.parse(data);
           } catch {
-            return fail("生图结果必须是 JSON 对象");
+            return fail(validated.error ?? "生图结果必须是 JSON 对象");
           }
         }
-        if (!data || typeof data !== "object" || Array.isArray(data)) return fail("生图结果必须是 JSON 对象");
+        if (!data || typeof data !== "object" || Array.isArray(data)) {
+          return fail(validated.error ?? "生图结果必须是 JSON 对象");
+        }
         const obj = data as Record<string, unknown>;
-        if (typeof obj.blobKey !== "string" || obj.blobKey.length === 0) return fail("生图结果缺少 blobKey");
+        if (typeof obj.blobKey !== "string" || obj.blobKey.length === 0) {
+          return fail(validated.error ?? "生图结果缺少 previewBase64 或 blobKey");
+        }
         return succeed({ blobKey: obj.blobKey, previewKey: typeof obj.previewKey === "string" ? obj.previewKey : null, thumbKey: typeof obj.thumbKey === "string" ? obj.thumbKey : null, width: typeof obj.width === "number" ? obj.width : null, height: typeof obj.height === "number" ? obj.height : null }, {});
       }
 
       return fail(`未知的请求类型：${req.kind}`);
+    },
+  }),
+
+  // -----------------------------------------------------------------------
+  // Wave 4 生图与资产：统一资产读取 / 场景专属图（手点生成，走 ai_requests 队列）
+  // -----------------------------------------------------------------------
+
+  getAssetUrl: defineAction({
+    description:
+      "统一资产读取：assets 表 ready 直接返回 URL（ctx.blobs.getUrl，降级 data URI）；未就绪但种子资产（seedAssets.ts）有该 key 时落 blobs 并登记 assets；都没有返回 missing，客户端保持占位/兜底。",
+    request: z.object({ assetId: z.string().trim().min(1).max(120) }),
+    response: z.object({
+      assetId: z.string(),
+      status: z.enum(["ready", "missing"]),
+      url: z.string().nullable(),
+      version: z.number().optional(),
+    }),
+    async handler(ctx, args) {
+      const row = await assetRowOf(ctx, args.assetId);
+      if (row && row.status === "ready") {
+        const url = await assetUrlOf(ctx, row);
+        if (url) return { assetId: args.assetId, status: "ready" as const, url, version: row.version };
+      }
+      const seed = SEED_ASSETS[args.assetId];
+      if (seed) {
+        const stored = await storeImageAsset(ctx, {
+          assetId: args.assetId,
+          source: "relay",
+          mime: seed.mime,
+          previewBase64: seed.dataBase64,
+          width: seed.width,
+          height: seed.height,
+          bumpVersion: false,
+        });
+        const url = await assetUrlOf(ctx, stored);
+        if (url) return { assetId: args.assetId, status: "ready" as const, url, version: stored.version };
+      }
+      return { assetId: args.assetId, status: "missing" as const, url: null };
+    },
+  }),
+
+  requestSceneImage: defineAction({
+    description:
+      "请求生成场景专属图（只有玩家手点才调用）：已生成返回 ready；同场景已有 pending/claimed 请求返回 generating 不重复下单；否则入队 ai_requests（kind=image、purpose=scene_bg、1440×1440）等 Muse 钩子生图。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      sceneId: z.string().trim().min(1).max(80),
+    }),
+    response: z.object({
+      status: z.enum(["ready", "queued", "generating"]),
+      assetId: z.string().optional(),
+      requestId: z.number().optional(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const scene = SCENES[args.sceneId];
+      if (!scene) throw new Error("场景不存在。");
+      const assetId = sceneBgAssetId(args.sceneId);
+      const row = await assetRowOf(ctx, assetId);
+      if (row && row.status === "ready") return { status: "ready" as const, assetId };
+      const idempotencyKey = sceneImageIdempotencyKey(args.sceneId);
+      const [pending] = await db
+        .select()
+        .from(schema.aiRequests)
+        .where(
+          and(
+            eq(schema.aiRequests.idempotencyKey, idempotencyKey),
+            inArray(schema.aiRequests.status, ["pending", "claimed"]),
+          ),
+        )
+        .orderBy(desc(schema.aiRequests.id))
+        .limit(1);
+      if (pending) return { status: "generating" as const, assetId, requestId: pending.id };
+      const prompt = buildSceneImagePrompt(scene.id, scene.name, scene.type, player.gameMinute);
+      const instructions = [
+        "你是临江日常的场景生图工人。按下面 prompt 生成一张 1440×1440 的写实场景图，",
+        "压缩为 JPEG 或 WebP（解码后不超过 1.2MB），再生成一张 360×360 缩略图。",
+        "只输出 JSON（不要 markdown 代码块）：",
+        '{"previewBase64":"<1440×1440 JPEG/WebP base64>","thumbBase64":"<360×360 base64>","mime":"image/jpeg","width":1440,"height":1440}',
+        "画面要求：写实纪实照片质感；不要人物正脸；不要任何文字、招牌字样、界面元素、水印或边框。",
+        `prompt：${prompt}`,
+      ].join("\n");
+      const [inserted] = await db
+        .insert(schema.aiRequests)
+        .values({
+          kind: "image",
+          saveId: args.saveId,
+          payload: JSON.stringify({
+            purpose: "scene_bg",
+            assetType: "scene_bg",
+            targetId: `scene:${args.sceneId}`,
+            assetId,
+            sceneId: args.sceneId,
+            sceneName: scene.name,
+            size: { width: 1440, height: 1440 },
+            prompt,
+            instructions,
+          }),
+          status: "pending",
+          idempotencyKey,
+        })
+        .returning({ id: schema.aiRequests.id });
+      ctx.invalidateQueries();
+      return { status: "queued" as const, assetId, requestId: inserted?.id };
+    },
+  }),
+
+  getSceneImage: defineAction({
+    description:
+      "查询场景专属图状态：ready 返回 URL 与 version（客户端缓存 scene_bg:<sceneId>@v<version>）；生成中 generating；上次失败 failed（可重试）；从未请求 missing（继续用模板底图）。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      sceneId: z.string().trim().min(1).max(80),
+    }),
+    response: z.object({
+      status: z.enum(["ready", "generating", "missing", "failed"]),
+      assetId: z.string(),
+      url: z.string().optional(),
+      version: z.number().optional(),
+      error: z.string().optional(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await loadSaveAndPlayer(ctx, args.saveId);
+      if (!SCENES[args.sceneId]) throw new Error("场景不存在。");
+      const assetId = sceneBgAssetId(args.sceneId);
+      const row = await assetRowOf(ctx, assetId);
+      if (row && row.status === "ready") {
+        const url = await assetUrlOf(ctx, row);
+        if (url) return { status: "ready" as const, assetId, url, version: row.version };
+      }
+      const [latest] = await db
+        .select()
+        .from(schema.aiRequests)
+        .where(eq(schema.aiRequests.idempotencyKey, sceneImageIdempotencyKey(args.sceneId)))
+        .orderBy(desc(schema.aiRequests.id))
+        .limit(1);
+      if (!latest) return { status: "missing" as const, assetId };
+      if (latest.status === "pending" || latest.status === "claimed") {
+        return { status: "generating" as const, assetId };
+      }
+      if (latest.status === "failed") {
+        return { status: "failed" as const, assetId, error: latest.error ?? "生图失败，可重试" };
+      }
+      return { status: "missing" as const, assetId };
     },
   }),
 

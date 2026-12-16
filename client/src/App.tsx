@@ -15,6 +15,7 @@ import {
   type TransportPlansView,
 } from "./life";
 import { PhoneShell } from "./phone/PhoneShell";
+import { cacheImageFromUrl, getCachedImageUrl, putCachedImage, useAssetImage } from "./imageCache";
 import { CityMap, type CityMapView, type DistrictRow } from "./map/CityMap";
 import { DistrictMap, type DistrictMapView } from "./map/DistrictMap";
 import type { MapViewState } from "./map/usePanZoom";
@@ -123,14 +124,36 @@ function IconX() {
 // 全屏场景底图（照片 / 插画）+ 时段色调 + 淡色蒙版（露出场景，保证浅色 UI 可读）
 // ---------------------------------------------------------------------------
 
-function Backdrop({ sceneId, minute }: { sceneId: string; minute: number }) {
+function Backdrop({
+  sceneId,
+  minute,
+  sceneType,
+  imageUrl,
+}: {
+  sceneId: string;
+  minute: number;
+  sceneType?: string;
+  /** 场景专属图（Wave 4）就绪后覆盖模板底图，淡入替换 */
+  imageUrl?: string | null;
+}) {
   return (
     <>
-      <div className="backdrop" style={{ backgroundImage: `url("${backdropOf(sceneId)}")` }} />
+      <div
+        key={imageUrl ?? "template"}
+        className={`backdrop ${imageUrl ? "backdrop-fade" : ""}`}
+        style={{ backgroundImage: `url("${imageUrl ?? backdropOf(sceneId, sceneType)}")` }}
+      />
       <div className={`backdrop-tint tod-${timeOfDay(minute)}`} />
       <div className="backdrop-veil" />
     </>
   );
+}
+
+/** 头像照片层（Wave 4）：缓存/资产就绪后淡入覆盖字母占位；无资产时什么都不渲染 */
+function AvatarImg({ avatarId, className }: { avatarId: string; className: string }) {
+  const url = useAssetImage(avatarId);
+  if (!url) return null;
+  return <img className={className} src={url} alt="" draggable={false} />;
 }
 
 // ---------------------------------------------------------------------------
@@ -358,6 +381,13 @@ export function App() {
     district: null,
   });
   const [apiCfg, setApiCfg] = useState<ApiConfig>(() => loadApiConfig());
+  // 场景专属图（Wave 4）：手点 [✨] 生成；已生成先查本机缓存，不自动生成
+  const [sceneImg, setSceneImg] = useState<{
+    sceneId: string;
+    status: "idle" | "generating" | "ready" | "failed";
+    url: string | null;
+  }>({ sceneId: "", status: "idle", url: null });
+  const sceneImgPollRef = useRef<number | null>(null);
 
   const apiCfgRef = useRef(apiCfg);
   apiCfgRef.current = apiCfg;
@@ -382,6 +412,113 @@ export function App() {
     setPeople(p);
     setTravel(t);
   }, [saveId]);
+
+  /** 把已就绪的场景图写入本机缓存（@v<version> + 无版本别名供快速命中）并显示 */
+  const adoptSceneImage = useCallback(async (sceneId: string, url: string, version?: number) => {
+    const key = version ? `scene_bg:${sceneId}@v${version}` : `scene_bg:${sceneId}`;
+    const cached = await cacheImageFromUrl(key, url);
+    if (cached && version) {
+      // 别名指向同一 blob：下次进场景先查 scene_bg:<sceneId> 直接命中
+      const blob = await (await fetch(cached)).blob().catch(() => null);
+      if (blob) await putCachedImage(`scene_bg:${sceneId}`, blob);
+    }
+    setSceneImg({ sceneId, status: "ready", url: cached ?? url });
+  }, []);
+
+  const stopSceneImgPoll = useCallback(() => {
+    if (sceneImgPollRef.current !== null) {
+      window.clearInterval(sceneImgPollRef.current);
+      sceneImgPollRef.current = null;
+    }
+  }, []);
+
+  /** 轮询场景图生成结果：每 2 秒查一次，最多 120 秒；失败/超时恢复可重试，模板底图保留 */
+  const pollSceneImage = useCallback(
+    (sid: number, sceneId: string) => {
+      stopSceneImgPoll();
+      const deadline = Date.now() + 120_000;
+      sceneImgPollRef.current = window.setInterval(() => {
+        void (async () => {
+          try {
+            const r = await api.getSceneImage({ saveId: sid, sceneId });
+            if (r.status === "ready" && r.url) {
+              stopSceneImgPoll();
+              await adoptSceneImage(sceneId, r.url, r.version);
+              setToast("场景图已生成");
+            } else if (r.status === "failed") {
+              stopSceneImgPoll();
+              setSceneImg({ sceneId, status: "failed", url: null });
+              setToast(r.error ?? "场景图生成失败，可重试");
+            } else if (Date.now() > deadline) {
+              stopSceneImgPoll();
+              setSceneImg({ sceneId, status: "failed", url: null });
+              setToast("场景图生成超时，可稍后重试");
+            }
+          } catch {
+            if (Date.now() > deadline) {
+              stopSceneImgPoll();
+              setSceneImg({ sceneId, status: "failed", url: null });
+            }
+          }
+        })();
+      }, 2000);
+    },
+    [adoptSceneImage, stopSceneImgPoll],
+  );
+
+  /** 手点 [✨]：请求生成（服务端幂等，不重复下单），然后轮询 */
+  const requestSceneImg = useCallback(async () => {
+    if (saveId === null || !game) return;
+    const sceneId = game.player.currentSceneId;
+    setSceneImg({ sceneId, status: "generating", url: null });
+    try {
+      const r = await api.requestSceneImage({ saveId, sceneId });
+      if (r.status === "ready") {
+        const got = await api.getSceneImage({ saveId, sceneId });
+        if (got.status === "ready" && got.url) {
+          await adoptSceneImage(sceneId, got.url, got.version);
+          return;
+        }
+      }
+      pollSceneImage(saveId, sceneId);
+    } catch (e) {
+      setSceneImg({ sceneId, status: "failed", url: null });
+      setToast(errText(e));
+    }
+  }, [saveId, game, adoptSceneImage, pollSceneImage]);
+
+  // 进场景时：先查本机缓存（命中直接显示），未命中再问服务端是否已生成（不自动生成）
+  const currentSceneId = game?.player.currentSceneId ?? null;
+  useEffect(() => {
+    if (saveId === null || !currentSceneId || phase !== "scene") return;
+    let alive = true;
+    stopSceneImgPoll();
+    setSceneImg({ sceneId: currentSceneId, status: "idle", url: null });
+    void (async () => {
+      const cached = await getCachedImageUrl(`scene_bg:${currentSceneId}`);
+      if (!alive) return;
+      if (cached) {
+        setSceneImg({ sceneId: currentSceneId, status: "ready", url: cached });
+        return;
+      }
+      try {
+        const r = await api.getSceneImage({ saveId, sceneId: currentSceneId });
+        if (!alive) return;
+        if (r.status === "ready" && r.url) await adoptSceneImage(currentSceneId, r.url, r.version);
+        else if (r.status === "generating") {
+          setSceneImg({ sceneId: currentSceneId, status: "generating", url: null });
+          pollSceneImage(saveId, currentSceneId);
+        }
+      } catch {
+        /* 无图不阻塞：保持模板底图 */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [saveId, currentSceneId, phase, adoptSceneImage, pollSceneImage, stopSceneImgPoll]);
+
+  useEffect(() => stopSceneImgPoll, [stopSceneImgPoll]);
 
   const startPlayTurn = useCallback((turn: TurnLog, npcName: string) => {
     const segments = buildTurnSegments(turn.playerText, turn.pages, npcName);
@@ -1103,7 +1240,27 @@ export function App() {
     return (
       <div className="app-frame">
         <div className="scene-screen">
-          <Backdrop sceneId={p.currentSceneId} minute={p.gameMinute} />
+          <Backdrop
+            sceneId={p.currentSceneId}
+            minute={p.gameMinute}
+            sceneType={p.currentSceneType}
+            imageUrl={sceneImg.sceneId === p.currentSceneId ? sceneImg.url : null}
+          />
+          <button
+            className={`scene-img-btn ${sceneImg.status === "generating" ? "busy" : ""}`}
+            disabled={sceneImg.status === "generating" || sceneImg.status === "ready"}
+            onClick={() => void requestSceneImg()}
+            aria-label="生成本场景专属图"
+          >
+            ✨{" "}
+            {sceneImg.sceneId === p.currentSceneId && sceneImg.status === "generating"
+              ? "生成中…"
+              : sceneImg.sceneId === p.currentSceneId && sceneImg.status === "ready"
+                ? "已生成"
+                : sceneImg.sceneId === p.currentSceneId && sceneImg.status === "failed"
+                  ? "重试场景图"
+                  : "场景图"}
+          </button>
 
           <header className="scene-top">
             <button className="icon-btn" onClick={backToSaves} aria-label="返回存档列表">
@@ -1211,6 +1368,7 @@ export function App() {
                   aria-label={`${person.name}，${person.age}岁，${person.title}`}
                 >
                   <span className="portrait">{initialOf(person.name)}</span>
+                  <AvatarImg avatarId={person.avatarId} className="portrait-img" />
                   {person.appearanceScore > 0 && (
                     <span className={`score-pill ${person.glow ? `t-${person.glow}` : ""}`}>{person.appearanceScore}</span>
                   )}
@@ -1341,7 +1499,11 @@ export function App() {
   return (
     <div className="app-frame">
       <div className="story-screen">
-        <Backdrop sceneId={story.location.sceneId} minute={displayMinute} />
+        <Backdrop
+          sceneId={story.location.sceneId}
+          minute={displayMinute}
+          imageUrl={sceneImg.sceneId === story.location.sceneId ? sceneImg.url : null}
+        />
 
         <header className="story-topbar">
           <button className="icon-btn" disabled={busy} onClick={exitStory} aria-label="退出剧情">
@@ -1371,6 +1533,7 @@ export function App() {
               }`}
             >
               <span className="standee-letter">{initialOf(story.npc.name)}</span>
+              <AvatarImg avatarId={story.npc.avatarId} className="standee-img" />
               <div className="standee-plate">
                 <b>{story.npc.name}</b>
                 <span>

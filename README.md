@@ -14,8 +14,8 @@ GitHub 仓库：`https://github.com/qxxxxqxxx/muse-zhenshishijie`（分支 `main
 > 本机（开发机）没有 bun；以下测试用 Node 22 的类型剥离直接跑。构建/联调在 Muse 环境用 bun，步骤见上级目录 `MUSE-接入与构建说明.md`。
 
 ```bash
-# 单元测试（55 项：12 项引擎/治安 + 7 项世界构建器/居民档案/AI 演出校验 + 8 项在场/容量/日程/彩光 + 7 项自由扮演规则 + 2 项步行移动 + 9 项生活底盘/账单 + 7 项交通/车辆/贷款 + 3 项地图配置）
-node --experimental-strip-types --test server/test/story.test.ts server/test/world.test.ts server/test/presence.test.ts server/test/freeform.test.ts server/test/travel.test.ts server/test/life.test.ts server/test/transport.test.ts server/test/map.test.ts
+# 单元测试（61 项：12 项引擎/治安 + 7 项世界构建器/居民档案/AI 演出校验 + 8 项在场/容量/日程/彩光 + 7 项自由扮演规则 + 2 项步行移动 + 9 项生活底盘/账单 + 7 项交通/车辆/贷款 + 3 项地图配置 + 6 项资产/生图校验）
+node --experimental-strip-types --test server/test/story.test.ts server/test/world.test.ts server/test/presence.test.ts server/test/freeform.test.ts server/test/travel.test.ts server/test/life.test.ts server/test/transport.test.ts server/test/map.test.ts server/test/assets.test.ts
 
 # 仅引擎+内容配置的严格类型检查（需要 tsc 5.6+）
 tsc -p tsconfig.engine.json
@@ -56,6 +56,7 @@ bun run build
   - `segments.ts` — 解析 `【她】/【她·情绪】/【你】/【旁白】` 分段；`storage.ts` — 本机存档/剧情恢复（刷新不再跳回存档页）+ API 配置存储；`directAi.ts` — 自有 OpenAI 兼容 API 直连（流式关闭、超时 120s、容错解析）；
   - `theme.css` — 淡色半透明玻璃主题（`backdrop-filter` 玻璃卡、9:16 头像卡、`glowBreathe` 彩光呼吸、时段滤镜蒙版、弹层与动效）。
 - `server/src/schema.ts` + `drizzle/0001_init.sql` + `drizzle/meta/_journal.json`：19 张表（`story_sessions` / `story_turns` / `npc_memories` / `police_cases` / `ai_requests` 等）。
+- **Wave 4 生图与资产接入**：统一资产读取 `getAssetUrl`（`assets` 表 ready → `ctx.blobs.getUrl`；`content/seedAssets.ts` 种子命中落 blobs 登记 `source=relay`；都没有 `missing` 保持占位；blobs 不可用降级 data URI 存 `preview_key`）；场景专属图手点 `[✨]` → `requestSceneImage` 入队 `ai_requests`（`kind=image`/`purpose=scene_bg`/1440×1440/幂等键 `scene:<sceneId>:v1` 不重复下单）→ 钩子返回 base64 → `submitAiResult` image 分支校验（base64/解码 ≤1.2MB/mime 白名单/尺寸）落 `scene_bg:<sceneId>`（`source=muse`、version+1）→ `getSceneImage` 轮询状态；`startStory`/`getActiveStory` NPC 增 `avatarId`（`avatarIdOf` 与在场公式一致，162 模板键 `av_<f|m>_<band>_<01..09>`）；客户端 `imageCache.ts`（IndexedDB `lzj-images` cache-first + in-flight 去重 + missing 静默，设置页显示条数可清理），人物卡/立绘/名册头像照片淡入（首屏只拉可见 12 人）、地图资产（`map_overview`/`map_tile_1..9`/`district_map:<id>`）命中覆盖 SVG 兜底、场景图缓存 `scene_bg:<sceneId>@v<version>`；`backdrops.ts` 按 `sceneType` 默认映射（`getGameState.player.currentSceneType`/`getScenePeople.sceneType`）。资产文件由开发机侧后续推送，无资产时界面与之前一致。
 - **Wave 3 地图**：`content/map.ts`（7 片区九宫格坐标/2 地标/仅老城·站前与大学城开放、14 场景片区热点坐标、资产键 `map_tile_1..9`/`map_overview`/`district_map:<id>` 约定）+ `getCityMap`/`getDistrictMap`；前端 `client/src/map/`（CityMap/DistrictMap/usePanZoom/mapFallback 程序化 SVG 兜底：城市 3×3 色块+临江曲线、片区 2.5D 色块道路），单指拖/双指捏合/双击/滚轮/＋－定位，HTML 徽标与热点胶囊不随缩放，当前片区呼吸「你在这里」，时段 `tod-*` 滤镜套底图；Dock「地图」进城市图、场景页地点名进当前片区图、热点场景卡「前往」复用交通面板、到达回场景页；视角按存档存 localStorage `mapView:<saveId>`。
 - **Wave 2 交通与车辆**：`content/transport.ts` + `content/vehicles.ts`（小羚电动车 ¥2,600 全款 / 二手朗逸 ¥38,000 / 临江牌家轿 ¥98,000，首付 30%、12/24/36 期、年利率 6%、车险 ¥120/月）+ `engine/transport.ts` 纯函数（5 种方式公式/可用性中文 reason/等车时间隐藏无 wait 字段/月供公式）；点「去哪儿」弹交通面板选方式，`travelWith` 扣钱/电量油量并走衰减+跨天；贷款月供与车险接入跨天账单生成（`kind=loan/insurance`，自动扣/逾期同 Wave 1 口径，剩余随生成递减）；手机车辆 App 完整实现（已购电量/油量条、贷款概览、车店期数选择购买），未购行点击直达车辆 App。`travelTo` 保留步行兼容。
 - **Wave 1 生活底盘 + 手机壳**：`content/balance.ts`（衰减/阈值/睡眠/账期常量）+ `content/food.ts`（7 种食物、3 处售卖点）+ `engine/life.ts`（纯函数：`applyTimeDecay`/`sleepPlan`/`billScheduleForDay`/`settleOverdueFlags`）；需求衰减接入步行/等待/吃饭/剧情推进；跨天统一入口 `rolloverIfNeeded`（逾期声誉罚 → 账期账单生成+自动扣 → 治安推进 → 清每日对话计数）接入 `waitMinutes`/`sleep`/`travelTo`/剧情推进；前端底部 Dock（地图/场景/手机）+ 手机 3×3 九 App（状态/背包/名册/相册/钱包/日程/设置与存档完整，微聊/车辆占位）。
@@ -77,6 +78,9 @@ bun run build
 | 车辆 | `getVehicles` | 已购车辆（电量/油量/车况/贷款剩余）+ 贷款概览（剩余/月供/下一还款日） |
 | 地图 | `getCityMap` | 城市大地图：7 片区徽标（坐标/颜色/九宫格 tile/是否开放/场景数/玩家所在）+ 2 地标 + `tileCount:9` |
 | 地图 | `getDistrictMap` | 片区热点（坐标/场景类型/是否到访/是否当前所在）；未开放片区返回空 hotspots |
+| 资产 | `getAssetUrl` | 统一资产读取：ready 返回 URL / 种子资产落 blobs 后返回 / missing 保持占位 |
+| 资产 | `requestSceneImage` | 手点生成场景专属图：ready 直返、生成中不重复下单、否则入队 `kind=image` |
+| 资产 | `getSceneImage` | 场景图状态 ready（URL+version）/ generating / failed / missing |
 | 剧情 | `startStory` | 由真实锚点/物件/档案构造现场并创建或复用会话（同存档同 NPC 只保留一段进行中剧情） |
 | 剧情 | `getActiveStory` | 刷新/重进时恢复最近一段 open 会话：session + `latestTurnId` + 待确认行动（如有） |
 | 剧情 | `inputStoryTurn` | **自由扮演主入口**：随便一句话。本地识别的硬动作秒出确认卡（不建回合）；其余一律建回合并入队 AI 自由演出（`purpose=free_turn`） |
@@ -88,7 +92,7 @@ bun run build
 | 剧情 | `getStoryLog` | 回看一段剧情的全部回合 |
 | 记忆 | `getNpcMemories` | 读取 NPC 记忆胶囊（程序事实 + 经校验短句） |
 | AI 队列 | `getPendingAiRequests` | 供 Muse 钩子每 5 秒轮询认领（pending 或租约过期 claimed），返回完整 payload 与说明 |
-| AI 队列 | `submitAiResult` | 供 Muse 或自有 API 写回：校验幂等键、重复提交拒绝；`free_turn` 分支解析 ops、校验钳制后落账（关系/时间/记忆/微信/待确认硬动作）；不通过标 failed 并保留离线分段 |
+| AI 队列 | `submitAiResult` | 供 Muse 或自有 API 写回：校验幂等键、重复提交拒绝；`free_turn` 分支解析 ops、校验钳制后落账（关系/时间/记忆/微信/待确认硬动作）；`image` 分支校验 base64/mime/体积后落资产库；不通过标 failed 并保留离线分段/模板底图 |
 | AI 队列 | `claimAiJob` / `releaseAiJob` | 页面启用自有 API 时：原子认领某回合的 AI 任务 / 失败放回 pending 交回 Muse 钩子 |
 | 治安 | `settlePoliceDay` | 每日治安推进（片区名额、专案组、悬案、破案通知） |
 | 生活 | `getHomeMeals` | 当前场景售卖点食物 + 背包食物（`source: shop/bag`） |

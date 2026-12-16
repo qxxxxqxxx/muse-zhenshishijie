@@ -7,6 +7,14 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type ApiResponse } from "../api";
 import { backdropOf } from "../backdrops";
 import { NeedBar, fmtClockOfDay, fmtMinute, glowClass, initialOf, paletteClass } from "../life";
+import { clearImageCache, imageCacheCount, useAssetImage } from "../imageCache";
+
+/** 名册头像照片层（Wave 4）：资产就绪后淡入覆盖字母占位 */
+function RosterAvatarImg({ avatarId }: { avatarId: string }) {
+  const url = useAssetImage(avatarId);
+  if (!url) return null;
+  return <img className="portrait-img" src={url} alt="" draggable={false} />;
+}
 
 type GameView = ApiResponse<typeof api, "getGameState">;
 type MealsView = ApiResponse<typeof api, "getHomeMeals">;
@@ -77,6 +85,18 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
   const [schedule, setSchedule] = useState<ScheduleView | null>(null);
   const [album, setAlbum] = useState<AlbumView | null>(null);
   const [vehicles, setVehicles] = useState<VehiclesView | null>(null);
+  const [cacheCount, setCacheCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (app !== "settings") return;
+    let alive = true;
+    void imageCacheCount().then((n) => {
+      if (alive) setCacheCount(n);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [app]);
   const [vehicleShop, setVehicleShop] = useState<VehicleShopView | null>(null);
   /** 车店每个车型的付款选择：0=全款，其余为贷款期数 */
   const [payChoice, setPayChoice] = useState<Record<string, number>>({});
@@ -338,6 +358,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 <div key={person.npcId} className="roster-card">
                   <div className={`person-card roster-portrait ${paletteClass(person.npcId)} ${glowClass(person.glow)}`}>
                     <span className="portrait">{initialOf(person.name)}</span>
+                    <RosterAvatarImg avatarId={person.avatarId} />
                     {person.appearanceScore > 0 && (
                       <span className={`score-pill ${person.glow ? `t-${person.glow}` : ""}`}>{person.appearanceScore}</span>
                     )}
@@ -643,11 +664,24 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               </div>
             </section>
             <section className="phone-card">
-              <div className="phone-card-title">本机缓存</div>
-              <div className="phone-card-sub">图片缓存将在生图接入后开放清理。</div>
+              <div className="phone-card-title">本机图片缓存</div>
+              <div className="phone-card-sub">
+                头像 / 地图 / 场景图缓存在本机（IndexedDB）
+                {cacheCount !== null ? `，当前 ${cacheCount} 张` : ""}。清理后下次打开会重新拉取。
+              </div>
               <div className="life-btn-row">
-                <button className="btn-ghost" disabled={busy} onClick={() => onToast("缓存清理下一步开放")}>
-                  清理本机缓存
+                <button
+                  className="btn-ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    void (async () => {
+                      await clearImageCache();
+                      setCacheCount(0);
+                      onToast("本机图片缓存已清理");
+                    })();
+                  }}
+                >
+                  清理图片缓存
                 </button>
               </div>
             </section>

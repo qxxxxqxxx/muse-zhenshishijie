@@ -2911,3 +2911,108 @@ input:focus {
   font-family: inherit;
   cursor: pointer;
 }
+
+/* ------------------------------------------------------------------------- */
+/* Wave 4 生图与资产：头像照片层 / 场景专属图按钮 / 地图资产图                  */
+/* ------------------------------------------------------------------------- */
+
+@keyframes imgFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 人物卡/名册头像照片：覆盖字母占位，彩光外框与底部信息条保留在其上 */
+.portrait-img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  animation: imgFadeIn 0.45s ease both;
+}
+
+/* 剧情立绘照片 */
+.standee-img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  animation: imgFadeIn 0.45s ease both;
+}
+
+/* 场景专属图淡入 */
+.backdrop-fade {
+  animation: imgFadeIn 0.7s ease both;
+}
+
+/* 场景页右下角小玻璃按钮 [✨ 场景图]（Dock 上方） */
+.scene-img-btn {
+  position: absolute;
+  right: 14px;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  z-index: 6;
+  padding: 7px 13px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--glass-strong);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(16px) saturate(1.3);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.scene-img-btn:active {
+  transform: scale(0.95);
+}
+
+.scene-img-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.scene-img-btn.busy {
+  animation: glowBreathe 1.6s ease-in-out infinite;
+}
+
+/* 地图资产图：覆盖程序化 SVG 兜底（标签层仍在其上） */
+.map-asset-fill {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.map-asset-img {
+  animation: imgFadeIn 0.5s ease both;
+}
+
+.map-tiles {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  pointer-events: none;
+}
+
+.map-tile {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

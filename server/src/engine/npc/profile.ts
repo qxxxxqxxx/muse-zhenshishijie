@@ -90,6 +90,16 @@ export function ageBandIndex(age: number): number {
   return 8;
 }
 
+/**
+ * 头像模板 id（Wave 4，162 张：2 性别 × 9 年龄档 × 9 张）。
+ * 公式与在场系统 avatarIdFor 一致：同 seed+NPC 永远同一张模板。
+ */
+export function avatarIdOf(seed: string, npcId: string, gender: string, age: number): string {
+  const band = AGE_BAND_IDS[ageBandIndex(age)] ?? "18_22";
+  const slot = (mix32(seed, npcId, "avatar") % 9) + 1;
+  return `av_${gender}_${band}_${String(slot).padStart(2, "0")}`;
+}
+
 export function ageBandOf(age: number): AgeBand {
   return AGE_BANDS.find((b) => age >= b.min && age <= b.max) ?? AGE_BANDS[AGE_BANDS.length - 1]!;
 }

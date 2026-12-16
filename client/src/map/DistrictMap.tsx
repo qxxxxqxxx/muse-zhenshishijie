@@ -8,6 +8,7 @@ import { api, type ApiResponse } from "../api";
 import { timeOfDay } from "../backdrops";
 import { MapControls } from "./CityMap";
 import { DistrictFallbackSvg } from "./mapFallback";
+import { useAssetImage } from "../imageCache";
 import { usePanZoom, type MapViewState } from "./usePanZoom";
 
 export type DistrictMapView = ApiResponse<typeof api, "getDistrictMap">;
@@ -47,6 +48,7 @@ export function DistrictMap({
   onGo: (sceneId: string) => void;
 }) {
   const [selected, setSelected] = useState<HotspotRow | null>(null);
+  const districtImgUrl = useAssetImage(`district_map:${data.district.id}`);
   const current = data.hotspots.find((h) => h.current);
   const pz = usePanZoom({
     minScale: 1,
@@ -61,6 +63,9 @@ export function DistrictMap({
     <div className="map-screen" ref={pz.viewportRef} {...pz.handlers}>
       <div className="map-world" ref={pz.worldRef}>
         <DistrictFallbackSvg districtId={data.district.id} color={data.district.color} />
+        {districtImgUrl && (
+          <img className="map-asset-fill map-asset-img" src={districtImgUrl} alt="" draggable={false} />
+        )}
       </div>
       <div className={`map-tint tod-${timeOfDay(minute)}`} />
       <div className="map-labels" ref={pz.labelsRef}>

@@ -28,9 +28,33 @@ const SCENE_BACKDROPS: Record<string, BackdropDef> = {
   scene_univ_tutor_center: { photo: "cafe" },
 };
 
-/** 场景 → 背景图 data URI（覆盖整屏） */
-export function backdropOf(sceneId: string): string {
-  const def = SCENE_BACKDROPS[sceneId];
+/**
+ * 场景类型 → 默认底图（Wave 4 底图池）：新场景只要类型对得上就自动套用，
+ * 不必逐个登记 SCENE_BACKDROPS；开发机扩充 photoData 模板时在这里补类型映射即可。
+ */
+const TYPE_BACKDROPS: Record<string, BackdropDef> = {
+  commercial_street: { art: "street" },
+  alley: { art: "alley" },
+  residential_gate: { art: "gate" },
+  residential_building: { art: "building" },
+  residence_interior: { art: "home" },
+  residential_corner: { art: "corner" },
+  campus_gate: { art: "campus_gate" },
+  campus_path: { art: "campus_path" },
+  dormitory: { photo: "dorm" },
+  canteen: { photo: "canteen" },
+  classroom: { photo: "classroom" },
+  convenience_store: { photo: "convenience" },
+  office: { photo: "cafe" },
+  library: { photo: "library" },
+  cafe: { photo: "cafe" },
+  milk_tea: { photo: "cafe" },
+  restaurant: { photo: "canteen" },
+};
+
+/** 场景 → 背景图 data URI（覆盖整屏）：专属登记优先，其次按 sceneType 默认，最后街道兜底 */
+export function backdropOf(sceneId: string, sceneType?: string): string {
+  const def = SCENE_BACKDROPS[sceneId] ?? (sceneType ? TYPE_BACKDROPS[sceneType] : undefined);
   if (!def) return BACKDROP_ARTS.street;
   if ("photo" in def) return BACKDROP_PHOTOS[def.photo];
   return BACKDROP_ARTS[def.art];
