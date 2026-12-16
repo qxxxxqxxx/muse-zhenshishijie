@@ -1,7 +1,7 @@
-# 临江日常（linjiang-daily）
+# 临江日常（muse-zhenshishijie）
 
 模拟真实世界竖版文字互动游戏 · Muse 空间（TypeScript web artifact）。
-GitHub 仓库：`https://github.com/qxxxxqxxx/linjiang-daily`（分支 `main`）。**给 Muse 的同步/构建/发布步骤见 [`MUSE-BUILD.md`](./MUSE-BUILD.md)**。
+GitHub 仓库：`https://github.com/qxxxxqxxx/muse-zhenshishijie`（分支 `main`）。**给 Muse 的同步/构建/发布步骤见 [`MUSE-BUILD.md`](./MUSE-BUILD.md)**。
 
 当前状态：**阶段 1 纵切已打通**（开档 → 场景「附近的人」按真实在场/容量/日程模型显示 → 开始剧情 → 行动确认 → 规则结算 → AI 演出队列/超时兜底 → 退出落回真实地图场景）；
 规则引擎与在场系统只依赖纯代码，AI 离线/失败时全程用模板页可玩。
@@ -87,7 +87,7 @@ bun run build
 ## 目录
 
 ```
-linjiang-daily/
+muse-zhenshishijie/
 ├─ client/            # React 19 + Tailwind 4（Muse SDK 构建）：api.ts + App.tsx
 ├─ server/src/        # actions.ts / schema.ts / content/（世界/物品/在场配置/作息）/ engine/（story 剧情、npc 档案与在场）
 ├─ server/test/       # 引擎、世界构建器与在场系统测试（node:test）

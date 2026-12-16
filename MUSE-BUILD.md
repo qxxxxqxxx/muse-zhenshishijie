@@ -1,22 +1,22 @@
 # MUSE-BUILD · 给 Muse 的同步与构建说明
 
-> 仓库：`https://github.com/qxxxxqxxx/linjiang-daily`（分支 `main`）
-> 这是一个 Muse 空间（web artifact）源码根目录：`space.json` 里 `runtime: "typescript"`、`slug: "linjiang-daily"`、`entry: "client/dist/index.html"`。
+> 仓库：`https://github.com/qxxxxqxxx/muse-zhenshishijie`（分支 `main`）
+> 这是一个 Muse 空间（web artifact）源码根目录：`space.json` 里 `runtime: "typescript"`、`slug: "muse-zhenshishijie"`、`entry: "client/dist/index.html"`。
 > 本仓库只含源码；不含 `node_modules`、`dist`、`app.db`、`blobs`、任何 API key。
 
 ## 1. 同步源码到 Muse 空间目录
 
-Muse 的空间目录约定为 `~/workspace/ts-spaces/<slug>`，本空间 slug 是 `linjiang-daily`。
+Muse 的空间目录约定为 `~/workspace/ts-spaces/<slug>`，本空间 slug 是 `muse-zhenshishijie`。
 
 ```bash
 # 若空间目录还不存在：
-git clone https://github.com/qxxxxqxxx/linjiang-daily.git ~/workspace/ts-spaces/linjiang-daily
-cd ~/workspace/ts-spaces/linjiang-daily
+git clone https://github.com/qxxxxqxxx/muse-zhenshishijie.git ~/workspace/ts-spaces/muse-zhenshishijie
+cd ~/workspace/ts-spaces/muse-zhenshishijie
 
 # 若空间目录已存在（注意先保留线上 app.db / blobs，不要覆盖或删除）：
-cd ~/workspace/ts-spaces/linjiang-daily
+cd ~/workspace/ts-spaces/muse-zhenshishijie
 git init -b main 2>/dev/null || true
-git remote add origin https://github.com/qxxxxqxxx/linjiang-daily.git 2>/dev/null || true
+git remote add origin https://github.com/qxxxxqxxx/muse-zhenshishijie.git 2>/dev/null || true
 git fetch origin main
 git checkout -f -B main origin/main        # 只覆盖源码；.gitignore 已排除 app.db / dist / node_modules / blobs
 ```
@@ -64,7 +64,7 @@ bun run build
 ```
 
 - `bun run build` 只做本地构建自检，**不会发布**。按本仓库 `AGENTS.md`，发布/上线请由 Muse 的 web-artifact 工具（builder）完成：构建 `client/dist/index.html` + `server/dist/actions.js` 并打开预览，确认后再发布到空间。
-- `space.json` 的 `slug`（`linjiang-daily`）、`entry`（`client/dist/index.html`）、`platformVersion`（`33`）、`runtime`（`typescript`）不要改。
+- `space.json` 的 `slug`（`muse-zhenshishijie`）、`entry`（`client/dist/index.html`）、`platformVersion`（`33`）、`runtime`（`typescript`）不要改。
 
 ## 6. AI 钩子（Muse 侧）
 
