@@ -15,6 +15,9 @@ import {
   type TransportPlansView,
 } from "./life";
 import { PhoneShell } from "./phone/PhoneShell";
+import { CityMap, type CityMapView, type DistrictRow } from "./map/CityMap";
+import { DistrictMap, type DistrictMapView } from "./map/DistrictMap";
+import type { MapViewState } from "./map/usePanZoom";
 
 type SaveRow = ApiResponse<typeof api, "listSaves">["saves"][number];
 type GameView = ApiResponse<typeof api, "getGameState">;
@@ -346,6 +349,14 @@ export function App() {
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [phoneInitialApp, setPhoneInitialApp] = useState<"vehicle" | null>(null);
   const [transportPlans, setTransportPlans] = useState<TransportPlansView | null>(null);
+  // 地图（Wave 3）：城市/片区两级，视角按存档存 localStorage mapView:<saveId>
+  const [mapLevel, setMapLevel] = useState<"city" | "district" | null>(null);
+  const [cityMap, setCityMap] = useState<CityMapView | null>(null);
+  const [districtMap, setDistrictMap] = useState<DistrictMapView | null>(null);
+  const [mapViews, setMapViews] = useState<{ city: MapViewState | null; district: MapViewState | null }>({
+    city: null,
+    district: null,
+  });
   const [apiCfg, setApiCfg] = useState<ApiConfig>(() => loadApiConfig());
 
   const apiCfgRef = useRef(apiCfg);
@@ -802,6 +813,72 @@ export function App() {
     }
   }
 
+  function loadMapViews(sid: number) {
+    try {
+      const raw = localStorage.getItem(`mapView:${sid}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { city?: MapViewState; district?: MapViewState };
+        setMapViews({ city: parsed.city ?? null, district: parsed.district ?? null });
+        return;
+      }
+    } catch {
+      /* 视角记录损坏则用默认视角 */
+    }
+    setMapViews({ city: null, district: null });
+  }
+
+  function saveMapView(level: "city" | "district", view: MapViewState) {
+    setMapViews((prev) => {
+      const next = { ...prev, [level]: view };
+      if (saveId !== null) {
+        try {
+          localStorage.setItem(`mapView:${saveId}`, JSON.stringify(next));
+        } catch {
+          /* 存储不可用时只保留内存视角 */
+        }
+      }
+      return next;
+    });
+  }
+
+  /** Dock「地图」：城市大地图 */
+  async function openCityMap() {
+    if (saveId === null || busy) return;
+    if (mapLevel === "city") return;
+    setBusy(true);
+    setError("");
+    try {
+      loadMapViews(saveId);
+      setCityMap(await api.getCityMap({ saveId }));
+      setMapLevel("city");
+    } catch (e) {
+      setToast(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** 进片区地图（城市徽标 / 场景页地点名） */
+  async function openDistrictMap(districtId: string) {
+    if (saveId === null || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      loadMapViews(saveId);
+      const res = await api.getDistrictMap({ saveId, districtId });
+      if (!res.district.available) {
+        setToast("该片区尚未开放");
+        return;
+      }
+      setDistrictMap(res);
+      setMapLevel("district");
+    } catch (e) {
+      setToast(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function pickTransport(plan: TransportPlanRow) {
     if (saveId === null || busy || !transportPlans) return;
     setBusy(true);
@@ -813,6 +890,7 @@ export function App() {
         mode: plan.mode as "walk" | "bus" | "ridehail" | "ebike" | "car",
       });
       setTransportPlans(null);
+      setMapLevel(null);
       setExitInfo(null);
       setShowAll(false);
       await refreshGame();
@@ -1031,10 +1109,16 @@ export function App() {
             <button className="icon-btn" onClick={backToSaves} aria-label="返回存档列表">
               <IconBack />
             </button>
-            <div className="scene-title">
+            <button
+              className="scene-title scene-title-btn"
+              onClick={() => void openDistrictMap(p.currentDistrictId)}
+              aria-label={`打开${p.currentDistrictName}地图`}
+            >
               <h1>{p.currentSceneName}</h1>
-              <p>{p.timeText} · 临江市</p>
-            </div>
+              <p>
+                {p.timeText} · {p.currentDistrictName} · 点这里看地图
+              </p>
+            </button>
             <button className="icon-btn" onClick={() => setApiOpen(true)} aria-label="AI 接口设置">
               <IconGear />
             </button>
@@ -1154,10 +1238,35 @@ export function App() {
             )}
           </main>
         </div>
+        {mapLevel === "city" && cityMap && (
+          <CityMap
+            data={cityMap}
+            minute={p.gameMinute}
+            initialView={mapViews.city}
+            onViewChange={(v) => saveMapView("city", v)}
+            onDistrict={(d: DistrictRow) => void openDistrictMap(d.id)}
+            onToast={setToast}
+          />
+        )}
+        {mapLevel === "district" && districtMap && (
+          <DistrictMap
+            key={districtMap.district.id}
+            data={districtMap}
+            minute={p.gameMinute}
+            busy={busy}
+            initialView={mapViews.district}
+            onViewChange={(v) => saveMapView("district", v)}
+            onBack={() => void openCityMap()}
+            onGo={(sceneId) => void openTransport(sceneId)}
+          />
+        )}
         <Dock
-          active={phoneOpen ? "phone" : "scene"}
-          onMap={() => setToast("地图开发中")}
-          onScene={() => setPhoneOpen(false)}
+          active={phoneOpen ? "phone" : mapLevel ? "map" : "scene"}
+          onMap={() => void openCityMap()}
+          onScene={() => {
+            setPhoneOpen(false);
+            setMapLevel(null);
+          }}
           onPhone={() => {
             setPhoneInitialApp(null);
             setPhoneOpen(true);

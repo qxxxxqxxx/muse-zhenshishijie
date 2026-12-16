@@ -31,6 +31,7 @@ import {
 import { AGE_BAND_IDS, ageBandIndex, generateNpcProfile, type NpcProfile } from "./engine/npc/profile.ts";
 import { getScenePresence, glowOf } from "./engine/npc/presence.ts";
 import { districtLabel, travelOptionsFrom, walkMinutes } from "./engine/movement.ts";
+import { DISTRICTS, MAP_LANDMARKS, MAP_TILE_COUNT, districtOf, hotspotsOf, sceneCountOf } from "./content/map.ts";
 import {
   downPaymentFor,
   monthlyPaymentFor,
@@ -952,6 +953,8 @@ export const Actions = {
         timeText: z.string(),
         currentSceneId: z.string(),
         currentSceneName: z.string(),
+        currentDistrictId: z.string(),
+        currentDistrictName: z.string(),
         hungry: z.boolean(),
         exhausted: z.boolean(),
       }),
@@ -994,6 +997,8 @@ export const Actions = {
           timeText: formatDayTime(player.gameMinute),
           currentSceneId: player.currentSceneId,
           currentSceneName: sceneName(player.currentSceneId),
+          currentDistrictId: SCENES[player.currentSceneId]?.districtId ?? "oldtown",
+          currentDistrictName: districtLabel(SCENES[player.currentSceneId]?.districtId ?? "oldtown"),
           ...needFlags(player.satiety, player.energy),
         },
         police: { activeCases, solvedCases },
@@ -2080,6 +2085,115 @@ export const Actions = {
         });
       }
       return { scenes };
+    },
+  }),
+
+  // -----------------------------------------------------------------------
+  // 地图（Wave 3）：城市大地图 + 片区热点；前往复用 listTransportPlans/travelWith
+  // -----------------------------------------------------------------------
+
+  getCityMap: defineAction({
+    description: "城市大地图：7 片区徽标（坐标/颜色/是否开放/场景数/玩家所在片区）+ 2 地标，拼图 9 块。",
+    request: z.object({ saveId: z.number().int().positive() }),
+    response: z.object({
+      districts: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          x: z.number(),
+          y: z.number(),
+          color: z.string(),
+          tile: z.number(),
+          available: z.boolean(),
+          sceneCount: z.number(),
+          current: z.boolean(),
+        }),
+      ),
+      landmarks: z.array(z.object({ name: z.string(), x: z.number(), y: z.number() })),
+      playerDistrictId: z.string(),
+      tileCount: z.number(),
+    }),
+    async handler(ctx, args) {
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const playerDistrictId = SCENES[player.currentSceneId]?.districtId ?? "oldtown";
+      return {
+        districts: DISTRICTS.map((d) => ({
+          id: d.id,
+          name: d.name,
+          x: d.x,
+          y: d.y,
+          color: d.color,
+          tile: d.tile,
+          available: d.available,
+          sceneCount: sceneCountOf(d.id),
+          current: d.id === playerDistrictId,
+        })),
+        landmarks: MAP_LANDMARKS.map((l) => ({ ...l })),
+        playerDistrictId,
+        tileCount: MAP_TILE_COUNT,
+      };
+    },
+  }),
+
+  getDistrictMap: defineAction({
+    description: "片区地图：场景热点（坐标/类型/是否到访/是否当前所在）；未开放片区返回空 hotspots。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      districtId: z.string().trim().min(1).max(40),
+    }),
+    response: z.object({
+      district: z.object({
+        id: z.string(),
+        name: z.string(),
+        color: z.string(),
+        available: z.boolean(),
+      }),
+      hotspots: z.array(
+        z.object({
+          sceneId: z.string(),
+          name: z.string(),
+          x: z.number(),
+          y: z.number(),
+          type: z.string(),
+          visited: z.boolean(),
+          current: z.boolean(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const district = districtOf(args.districtId);
+      if (!district) throw new Error("片区不存在。");
+      const db = ctx.db<typeof schema>();
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      if (!district.available) {
+        return {
+          district: { id: district.id, name: district.name, color: district.color, available: false },
+          hotspots: [],
+        };
+      }
+      const rows = await db
+        .select({ sceneId: schema.sceneStates.sceneId, visited: schema.sceneStates.visited })
+        .from(schema.sceneStates)
+        .where(eq(schema.sceneStates.saveId, args.saveId));
+      const visitedSet = new Set(rows.filter((r) => r.visited !== 0).map((r) => r.sceneId));
+      const hotspots = hotspotsOf(district.id)
+        .filter((h) => SCENES[h.sceneId])
+        .map((h) => {
+          const scene = SCENES[h.sceneId]!;
+          return {
+            sceneId: scene.id,
+            name: scene.name,
+            x: h.x,
+            y: h.y,
+            type: scene.type,
+            visited: visitedSet.has(scene.id) || scene.id === player.currentSceneId,
+            current: scene.id === player.currentSceneId,
+          };
+        });
+      return {
+        district: { id: district.id, name: district.name, color: district.color, available: true },
+        hotspots,
+      };
     },
   }),
 
