@@ -4,7 +4,16 @@ import { backdropOf, landingBackdrop, timeOfDay } from "./backdrops";
 import { callCustomAi, testCustomAi, type ApiConfig } from "./directAi";
 import { buildTurnSegments, type StorySegment } from "./segments";
 import { clearResume, loadApiConfig, loadResume, saveApiConfig, saveResume } from "./storage";
-import { Dock, fmtMinute, glowClass, initialOf, paletteClass } from "./life";
+import {
+  Dock,
+  TransportSheet,
+  fmtMinute,
+  glowClass,
+  initialOf,
+  paletteClass,
+  type TransportPlanRow,
+  type TransportPlansView,
+} from "./life";
 import { PhoneShell } from "./phone/PhoneShell";
 
 type SaveRow = ApiResponse<typeof api, "listSaves">["saves"][number];
@@ -335,6 +344,8 @@ export function App() {
   const [toast, setToast] = useState("");
   const [apiOpen, setApiOpen] = useState(false);
   const [phoneOpen, setPhoneOpen] = useState(false);
+  const [phoneInitialApp, setPhoneInitialApp] = useState<"vehicle" | null>(null);
+  const [transportPlans, setTransportPlans] = useState<TransportPlansView | null>(null);
   const [apiCfg, setApiCfg] = useState<ApiConfig>(() => loadApiConfig());
 
   const apiCfgRef = useRef(apiCfg);
@@ -776,17 +787,43 @@ export function App() {
     }
   }
 
-  async function goTravel(sceneId: string) {
+  /** 点「去哪儿」目的地：先弹交通面板选方式（Wave 2），不再直接步行 */
+  async function openTransport(sceneId: string) {
     if (saveId === null || busy) return;
     if (travel && sceneId === travel.currentSceneId) return;
     setBusy(true);
     setError("");
     try {
-      const res = await api.travelTo({ saveId, sceneId });
+      setTransportPlans(await api.listTransportPlans({ saveId, sceneId }));
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pickTransport(plan: TransportPlanRow) {
+    if (saveId === null || busy || !transportPlans) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api.travelWith({
+        saveId,
+        sceneId: transportPlans.toSceneId,
+        mode: plan.mode as "walk" | "bus" | "ridehail" | "ebike" | "car",
+      });
+      setTransportPlans(null);
       setExitInfo(null);
       setShowAll(false);
       await refreshGame();
-      setToast([`步行 ${res.minutes} 分钟，来到 ${res.sceneName}`, ...res.notifications].join("；"));
+      const notes = [...res.notifications];
+      if (res.vehicle && res.vehicle.kind === "ebike" && res.vehicle.batteryOrFuel < 15) {
+        notes.push(`电动车电量只剩 ${res.vehicle.batteryOrFuel}%，记得充电`);
+      }
+      if (res.vehicle && res.vehicle.kind === "car" && res.vehicle.batteryOrFuel < 15) {
+        notes.push(`汽车油量只剩 ${res.vehicle.batteryOrFuel}%，记得加油`);
+      }
+      setToast([`${res.label} ${res.minutes} 分钟，来到 ${res.sceneName}`, ...notes].join("；"));
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -1057,7 +1094,7 @@ export function App() {
             {travel && travel.options.length > 0 && (
               <div className="travel-row">
                 {travel.options.map((o) => (
-                  <button key={o.sceneId} className="travel-chip" disabled={busy} onClick={() => goTravel(o.sceneId)}>
+                  <button key={o.sceneId} className="travel-chip" disabled={busy} onClick={() => openTransport(o.sceneId)}>
                     {o.name}
                     <em>{o.minutes}′</em>
                   </button>
@@ -1121,10 +1158,27 @@ export function App() {
           active={phoneOpen ? "phone" : "scene"}
           onMap={() => setToast("地图开发中")}
           onScene={() => setPhoneOpen(false)}
-          onPhone={() => setPhoneOpen(true)}
+          onPhone={() => {
+            setPhoneInitialApp(null);
+            setPhoneOpen(true);
+          }}
         />
+        {transportPlans && (
+          <TransportSheet
+            plans={transportPlans}
+            busy={busy}
+            onPick={(plan) => void pickTransport(plan)}
+            onBuyHint={() => {
+              setTransportPlans(null);
+              setPhoneInitialApp("vehicle");
+              setPhoneOpen(true);
+            }}
+            onClose={() => setTransportPlans(null)}
+          />
+        )}
         {phoneOpen && saveId !== null && (
           <PhoneShell
+            initialApp={phoneInitialApp}
             saveId={saveId}
             game={game}
             onClose={() => setPhoneOpen(false)}

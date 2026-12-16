@@ -1,6 +1,6 @@
 /**
  * 手机壳（Wave 1）：全屏浅色玻璃抽屉 + 3×3 九 App。
- * 完整实现：状态/背包/名册/相册/钱包/日程/设置与存档；微聊/车辆占位「下一步开放」。
+ * 完整实现：状态/背包/名册/相册/钱包/日程/设置与存档；Wave 2 车辆完整实现；微聊占位。
  * 状态源在 App.tsx，这里通过 props 注入 saveId/game 与刷新回调。
  */
 import { useCallback, useEffect, useState } from "react";
@@ -15,6 +15,8 @@ type InventoryView = ApiResponse<typeof api, "getInventory">;
 type RosterView = ApiResponse<typeof api, "getRoster">;
 type ScheduleView = ApiResponse<typeof api, "getSchedule">;
 type AlbumView = ApiResponse<typeof api, "getAlbum">;
+type VehiclesView = ApiResponse<typeof api, "getVehicles">;
+type VehicleShopView = ApiResponse<typeof api, "getVehicleShop">;
 
 type AppKey = "status" | "bag" | "roster" | "album" | "chat" | "schedule" | "wallet" | "vehicle" | "settings";
 
@@ -51,6 +53,8 @@ function relationStage(affection: number, contactAdded: boolean): string {
 }
 
 export interface PhoneShellProps {
+  /** 打开手机时直接进的 App（交通面板未购车辆引导用） */
+  initialApp?: "vehicle" | null;
   saveId: number;
   game: GameView;
   onClose: () => void;
@@ -62,8 +66,8 @@ export interface PhoneShellProps {
   apiEnabled: boolean;
 }
 
-export function PhoneShell({ saveId, game, onClose, onRefresh, onToast, onBackToSaves, onOpenApiSettings, apiEnabled }: PhoneShellProps) {
-  const [app, setApp] = useState<AppKey | null>(null);
+export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToast, onBackToSaves, onOpenApiSettings, apiEnabled }: PhoneShellProps) {
+  const [app, setApp] = useState<AppKey | null>(initialApp ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [meals, setMeals] = useState<MealsView | null>(null);
@@ -72,6 +76,10 @@ export function PhoneShell({ saveId, game, onClose, onRefresh, onToast, onBackTo
   const [roster, setRoster] = useState<RosterView | null>(null);
   const [schedule, setSchedule] = useState<ScheduleView | null>(null);
   const [album, setAlbum] = useState<AlbumView | null>(null);
+  const [vehicles, setVehicles] = useState<VehiclesView | null>(null);
+  const [vehicleShop, setVehicleShop] = useState<VehicleShopView | null>(null);
+  /** 车店每个车型的付款选择：0=全款，其余为贷款期数 */
+  const [payChoice, setPayChoice] = useState<Record<string, number>>({});
 
   const p = game.player;
   const atHome = p.currentSceneId === game.home.homeSceneId;
@@ -87,6 +95,14 @@ export function PhoneShell({ saveId, game, onClose, onRefresh, onToast, onBackTo
         else if (key === "roster") setRoster(await api.getRoster({ saveId }));
         else if (key === "schedule") setSchedule(await api.getSchedule({ saveId }));
         else if (key === "album") setAlbum(await api.getAlbum({ saveId }));
+        else if (key === "vehicle") {
+          const [owned, shop] = await Promise.all([
+            api.getVehicles({ saveId }),
+            api.getVehicleShop({ saveId }),
+          ]);
+          setVehicles(owned);
+          setVehicleShop(shop);
+        }
       } catch (e) {
         setError(errText(e));
       }
@@ -137,6 +153,18 @@ export function PhoneShell({ saveId, game, onClose, onRefresh, onToast, onBackTo
     act(async () => {
       const res = await api.travelTo({ saveId, sceneId: game.home.homeSceneId });
       return [`步行 ${res.minutes} 分钟，回到 ${res.sceneName}`, ...res.notifications].join("；");
+    });
+
+  const buyVehicle = (modelId: string, months: number) =>
+    act(async () => {
+      const res = await api.buyVehicle({
+        saveId,
+        modelId,
+        ...(months > 0 ? { months } : {}),
+      });
+      return res.loan
+        ? `买了${res.vehicle.name}：首付 ¥${res.paidNow}，月供 ¥${res.loan.monthlyPayment}，现金剩 ¥${res.money}`
+        : `买了${res.vehicle.name} ¥${res.paidNow}，现金剩 ¥${res.money}`;
     });
 
   const payBill = (billId: number) =>
@@ -400,9 +428,10 @@ export function PhoneShell({ saveId, game, onClose, onRefresh, onToast, onBackTo
                     {wallet.loans.map((loan) => (
                       <div key={loan.id} className="meal-row">
                         <span className="meal-info">
-                          <b>{loan.kind}</b>
+                          <b>购车贷款</b>
                           <em>
-                            剩余 ¥{loan.remaining} · 月供 ¥{loan.monthlyPayment} · {loan.status}
+                            剩余 ¥{loan.remaining} · 月供 ¥{loan.monthlyPayment} ·{" "}
+                            {loan.status === "paid" ? "已还清" : `下次还款第${loan.nextDueDay + 1}天`}
                           </em>
                         </span>
                       </div>
@@ -456,12 +485,133 @@ export function PhoneShell({ saveId, game, onClose, onRefresh, onToast, onBackTo
           </main>
         )}
 
-        {(app === "chat" || app === "vehicle") && (
+        {app === "vehicle" && (
+          <main className="phone-sub">
+            {!vehicles && <div className="empty-state">正在看车库…</div>}
+            {vehicles && (
+              <section className="phone-card">
+                <div className="phone-card-title">我的车</div>
+                {vehicles.vehicles.length === 0 && (
+                  <div className="empty-state">还没有车。步行、公交、网约车先凑合，或在下面买一辆。</div>
+                )}
+                {vehicles.vehicles.map((vehicle) => (
+                  <div key={vehicle.id} className="vehicle-row">
+                    <div className="meal-row">
+                      <span className="meal-info">
+                        <b>{vehicle.name}</b>
+                        <em>
+                          {vehicle.kind === "ebike" ? "电动车" : "汽车"} · 车况 {vehicle.condition} · 购入 ¥
+                          {vehicle.purchasePrice}
+                          {vehicle.loanRemaining !== undefined && vehicle.loanRemaining > 0
+                            ? ` · 贷款剩余 ¥${vehicle.loanRemaining}`
+                            : ""}
+                        </em>
+                      </span>
+                    </div>
+                    <NeedBar
+                      label={vehicle.kind === "ebike" ? "电量" : "油量"}
+                      value={vehicle.batteryOrFuel}
+                      warnBelow={15}
+                    />
+                    {vehicle.kind === "ebike" && vehicle.batteryOrFuel < 15 && (
+                      <div className="phone-card-sub">电量低于 15% 骑不了，记得充电。</div>
+                    )}
+                  </div>
+                ))}
+                {vehicles.loans.length > 0 && (
+                  <>
+                    <div className="phone-card-title vehicle-loan-title">贷款</div>
+                    {vehicles.loans.map((loan) => (
+                      <div key={loan.id} className="meal-row">
+                        <span className="meal-info">
+                          <b>购车贷款</b>
+                          <em>
+                            剩余 ¥{loan.remaining} · 月供 ¥{loan.monthlyPayment} ·{" "}
+                            {loan.status === "paid" ? "已还清" : `下次还款第${loan.nextDueDay + 1}天`}
+                          </em>
+                        </span>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </section>
+            )}
+            {vehicleShop && (
+              <section className="phone-card">
+                <div className="phone-card-title">车店 · 现金 ¥{vehicleShop.money}</div>
+                {vehicleShop.models.map((model) => {
+                  const choice = payChoice[model.modelId] ?? (model.canLoan ? 24 : 0);
+                  const payNow = choice > 0 ? model.downPayment : model.price;
+                  const monthly =
+                    model.monthlyByMonths.find((m) => m.months === choice)?.monthlyPayment ?? 0;
+                  const affordable = vehicleShop.money >= payNow;
+                  return (
+                    <div key={model.modelId} className="vehicle-shop-row">
+                      <div className="meal-row">
+                        <span className="meal-info">
+                          <b>
+                            {model.name}
+                            {model.owned ? " · 已购" : ""}
+                          </b>
+                          <em>
+                            ¥{model.price}
+                            {model.canLoan ? ` · 首付 ¥${model.downPayment} · 车险 ¥120/月` : " · 无贷款"}
+                          </em>
+                          <em>{model.desc}</em>
+                        </span>
+                      </div>
+                      {model.canLoan && (
+                        <div className="life-btn-row">
+                          <button
+                            className={`chip ${choice === 0 ? "on" : ""}`}
+                            disabled={busy}
+                            onClick={() => setPayChoice((prev) => ({ ...prev, [model.modelId]: 0 }))}
+                          >
+                            全款
+                          </button>
+                          {model.monthsOptions.map((months) => (
+                            <button
+                              key={months}
+                              className={`chip ${choice === months ? "on" : ""}`}
+                              disabled={busy}
+                              onClick={() =>
+                                setPayChoice((prev) => ({ ...prev, [model.modelId]: months }))
+                              }
+                            >
+                              {months} 期
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="life-btn-row">
+                        <span className="phone-card-sub vehicle-pay-note">
+                          {choice > 0
+                            ? `现在付首付 ¥${payNow}，之后月供 ¥${monthly}`
+                            : `现在付全款 ¥${payNow}`}
+                          {affordable ? "" : " · 现金不够"}
+                        </span>
+                        <button
+                          className="btn-gold small"
+                          disabled={busy || !affordable}
+                          onClick={() => buyVehicle(model.modelId, choice)}
+                        >
+                          购买
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+          </main>
+        )}
+
+        {app === "chat" && (
           <main className="phone-sub">
             <div className="placeholder-app">
-              <div className="placeholder-glyph">{app === "chat" ? "聊" : "车"}</div>
+              <div className="placeholder-glyph">聊</div>
               <b>{appName} · 下一步开放</b>
-              <span>{app === "chat" ? "加了微信的人，之后能在这里聊天。" : "公交、网约车与买车，之后在这里管理。"}</span>
+              <span>加了微信的人，之后能在这里聊天。</span>
             </div>
           </main>
         )}

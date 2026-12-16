@@ -1,7 +1,8 @@
 /**
  * 生活底盘前端小件（Wave 1）：底部 Dock、需求条、头像小工具。
- * 沿用淡色玻璃主题变量，样式在 theme.css 末尾「Wave 1」段。
+ * Wave 2 追加交通方式面板。沿用淡色玻璃主题变量，样式在 theme.css 末尾。
  */
+import { api, type ApiResponse } from "./api";
 
 export function initialOf(name: string): string {
   return name.trim().slice(0, 1) || "？";
@@ -115,6 +116,133 @@ export function NeedBar({
         <span className={`need-fill ${warn ? "warn" : ""}`} style={{ width: `${v}%` }} />
       </span>
       <span className={`need-value ${warn ? "warn" : ""}`}>{value}</span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 交通方式面板（Wave 2）：去哪儿点目的地后弹出，5 种方式固定列全
+// ---------------------------------------------------------------------------
+
+export type TransportPlansView = ApiResponse<typeof api, "listTransportPlans">;
+export type TransportPlanRow = TransportPlansView["plans"][number];
+
+function IconMode({ mode }: { mode: string }) {
+  const common = {
+    width: 20,
+    height: 20,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    "aria-hidden": true,
+  } as const;
+  if (mode === "bus") {
+    return (
+      <svg {...common}>
+        <rect x="4" y="3.5" width="16" height="13" rx="2.5" />
+        <path d="M4 10h16M8 20l1.2-3.5M16 20l-1.2-3.5" />
+        <circle cx="8" cy="13.6" r="0.6" fill="currentColor" />
+        <circle cx="16" cy="13.6" r="0.6" fill="currentColor" />
+      </svg>
+    );
+  }
+  if (mode === "ridehail" || mode === "car") {
+    return (
+      <svg {...common}>
+        <path d="M4.5 16.5 6 9.8A2 2 0 0 1 8 8.2h8a2 2 0 0 1 2 1.6l1.5 6.7" />
+        <path d="M3.5 16.5h17v3h-2.2M3.5 19.5h2.2M8.4 19.5h7.2" />
+        <circle cx="7.2" cy="19.5" r="1.7" />
+        <circle cx="16.8" cy="19.5" r="1.7" />
+      </svg>
+    );
+  }
+  if (mode === "ebike") {
+    return (
+      <svg {...common}>
+        <circle cx="5.5" cy="17" r="3.2" />
+        <circle cx="18.5" cy="17" r="3.2" />
+        <path d="M5.5 17 9.5 9h4l2 5.5M9.5 9 8 5.5H5.8M15.5 14.5 18.5 17M13.5 9l1.8-3.5h2.2" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <circle cx="13" cy="4.2" r="1.9" />
+      <path d="M12.5 7.5 10 11l2.2 2.4.8 4.6M10 11l-2.6 1.8M12.2 13.4 9 16.2l-.7 4.3M12.5 7.5l2.3 1.6 2.4.6" />
+    </svg>
+  );
+}
+
+export function TransportSheet({
+  plans,
+  busy,
+  onPick,
+  onBuyHint,
+  onClose,
+}: {
+  plans: TransportPlansView;
+  busy: boolean;
+  onPick: (plan: TransportPlanRow) => void;
+  /** 点未购买的电动车/汽车行：引导去手机车辆 App */
+  onBuyHint: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="transport-mask" onClick={onClose}>
+      <div className="transport-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="phone-grab" />
+        <div className="transport-title">
+          去 {plans.toSceneName} · 约 {plans.km} km
+        </div>
+        <div className="transport-sub">步行距离 {plans.distanceMin} 分钟，选一种方式出发</div>
+        <div className="transport-list">
+          {plans.plans.map((plan) => {
+            const unowned = (plan.mode === "ebike" || plan.mode === "car") && plan.owned === false;
+            return (
+              <button
+                key={plan.mode}
+                className={`transport-row ${plan.available ? "" : "off"}`}
+                disabled={busy}
+                onClick={() => {
+                  if (plan.available) onPick(plan);
+                  else if (unowned) onBuyHint();
+                }}
+              >
+                <span className="transport-icon">
+                  <IconMode mode={plan.mode} />
+                </span>
+                <span className="transport-info">
+                  <b>
+                    {plan.label}
+                    {plan.owned && <em className="owned-tag">已购</em>}
+                  </b>
+                  {!plan.available && plan.reason && (
+                    <span className="transport-reason">
+                      {plan.reason}
+                      {unowned ? " · 点这里去手机车辆里买" : ""}
+                    </span>
+                  )}
+                  {plan.available && plan.mode === "ebike" && plan.batteryUse !== undefined && (
+                    <span className="transport-reason">耗电 {plan.batteryUse}%</span>
+                  )}
+                  {plan.available && plan.mode === "car" && plan.fuelUse !== undefined && (
+                    <span className="transport-reason">耗油 {plan.fuelUse}%</span>
+                  )}
+                </span>
+                <span className="transport-cost">
+                  {plan.minutes} 分 · ¥{plan.cost}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <button className="btn-ghost transport-cancel" disabled={busy} onClick={onClose}>
+          先不去了
+        </button>
+      </div>
     </div>
   );
 }

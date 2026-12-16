@@ -14,8 +14,8 @@ GitHub 仓库：`https://github.com/qxxxxqxxx/muse-zhenshishijie`（分支 `main
 > 本机（开发机）没有 bun；以下测试用 Node 22 的类型剥离直接跑。构建/联调在 Muse 环境用 bun，步骤见上级目录 `MUSE-接入与构建说明.md`。
 
 ```bash
-# 单元测试（45 项：12 项引擎/治安 + 7 项世界构建器/居民档案/AI 演出校验 + 8 项在场/容量/日程/彩光 + 7 项自由扮演规则 + 2 项步行移动 + 9 项生活底盘/账单）
-node --experimental-strip-types --test server/test/story.test.ts server/test/world.test.ts server/test/presence.test.ts server/test/freeform.test.ts server/test/travel.test.ts server/test/life.test.ts
+# 单元测试（52 项：12 项引擎/治安 + 7 项世界构建器/居民档案/AI 演出校验 + 8 项在场/容量/日程/彩光 + 7 项自由扮演规则 + 2 项步行移动 + 9 项生活底盘/账单 + 7 项交通/车辆/贷款）
+node --experimental-strip-types --test server/test/story.test.ts server/test/world.test.ts server/test/presence.test.ts server/test/freeform.test.ts server/test/travel.test.ts server/test/life.test.ts server/test/transport.test.ts
 
 # 仅引擎+内容配置的严格类型检查（需要 tsc 5.6+）
 tsc -p tsconfig.engine.json
@@ -56,6 +56,7 @@ bun run build
   - `segments.ts` — 解析 `【她】/【她·情绪】/【你】/【旁白】` 分段；`storage.ts` — 本机存档/剧情恢复（刷新不再跳回存档页）+ API 配置存储；`directAi.ts` — 自有 OpenAI 兼容 API 直连（流式关闭、超时 120s、容错解析）；
   - `theme.css` — 淡色半透明玻璃主题（`backdrop-filter` 玻璃卡、9:16 头像卡、`glowBreathe` 彩光呼吸、时段滤镜蒙版、弹层与动效）。
 - `server/src/schema.ts` + `drizzle/0001_init.sql` + `drizzle/meta/_journal.json`：19 张表（`story_sessions` / `story_turns` / `npc_memories` / `police_cases` / `ai_requests` 等）。
+- **Wave 2 交通与车辆**：`content/transport.ts` + `content/vehicles.ts`（小羚电动车 ¥2,600 全款 / 二手朗逸 ¥38,000 / 临江牌家轿 ¥98,000，首付 30%、12/24/36 期、年利率 6%、车险 ¥120/月）+ `engine/transport.ts` 纯函数（5 种方式公式/可用性中文 reason/等车时间隐藏无 wait 字段/月供公式）；点「去哪儿」弹交通面板选方式，`travelWith` 扣钱/电量油量并走衰减+跨天；贷款月供与车险接入跨天账单生成（`kind=loan/insurance`，自动扣/逾期同 Wave 1 口径，剩余随生成递减）；手机车辆 App 完整实现（已购电量/油量条、贷款概览、车店期数选择购买），未购行点击直达车辆 App。`travelTo` 保留步行兼容。
 - **Wave 1 生活底盘 + 手机壳**：`content/balance.ts`（衰减/阈值/睡眠/账期常量）+ `content/food.ts`（7 种食物、3 处售卖点）+ `engine/life.ts`（纯函数：`applyTimeDecay`/`sleepPlan`/`billScheduleForDay`/`settleOverdueFlags`）；需求衰减接入步行/等待/吃饭/剧情推进；跨天统一入口 `rolloverIfNeeded`（逾期声誉罚 → 账期账单生成+自动扣 → 治安推进 → 清每日对话计数）接入 `waitMinutes`/`sleep`/`travelTo`/剧情推进；前端底部 Dock（地图/场景/手机）+ 手机 3×3 九 App（状态/背包/名册/相册/钱包/日程/设置与存档完整，微聊/车辆占位）。
 
 ## actions 清单（server/src/actions.ts）
@@ -68,6 +69,11 @@ bun run build
 | 场景 | `getScenePeople` | 「附近的人」：按真实在场/容量/日程模型返回此刻该场景可见的人（固定名单 + 容量访客）；同一分钟可复现、逐日逐时段浮动；带 `capacity / candidateCount / fixedCount / overflow / role / pinned / avatarId / met / affection / familiarity / appearanceScore / focus / glow` |
 | 移动 | `listTravelOptions` | 「去哪儿」：从当前场景可步行前往的全部场景（同片区优先、耗时升序）与是否到访过 |
 | 移动 | `travelTo` | 步行前往另一场景：校验 → 按步行耗时推进分钟（含需求衰减/跨天结算）→ 更新玩家位置、到访记录与 `event_log` 流水；返回附 `money/satiety/energy/hungry/exhausted/notifications` |
+| 移动 | `listTransportPlans` | 去某场景的 5 种交通方案（步行/公交/网约车/电动车/汽车）：总耗时+花费（等车隐藏、无 wait 字段）、不可用中文 `reason`、已购标记与电量/油量消耗 |
+| 移动 | `travelWith` | 用指定方式出行：校验可用/现金/车辆 → 扣钱或电量油量 → 推进时间（衰减+跨天）→ 位置/到访/流水；返回附 `label/hungry/exhausted/notifications/vehicle?` |
+| 车辆 | `getVehicleShop` | 车型价格/首付/可贷款期数/各期月供/是否已购 |
+| 车辆 | `buyVehicle` | 买车：电动车全款，汽车全款或贷款（首付 30%、12/24/36 期、年利率 6%）；汽车自动带车险账单周期 |
+| 车辆 | `getVehicles` | 已购车辆（电量/油量/车况/贷款剩余）+ 贷款概览（剩余/月供/下一还款日） |
 | 剧情 | `startStory` | 由真实锚点/物件/档案构造现场并创建或复用会话（同存档同 NPC 只保留一段进行中剧情） |
 | 剧情 | `getActiveStory` | 刷新/重进时恢复最近一段 open 会话：session + `latestTurnId` + 待确认行动（如有） |
 | 剧情 | `inputStoryTurn` | **自由扮演主入口**：随便一句话。本地识别的硬动作秒出确认卡（不建回合）；其余一律建回合并入队 AI 自由演出（`purpose=free_turn`） |
@@ -86,7 +92,7 @@ bun run build
 | 生活 | `eatMeal` | 吃东西：扣钱或扣背包、耗时衰减后加饱食/心情、写 `event_log` |
 | 生活 | `waitMinutes` | 等待 5/15/30/60/120 分钟（衰减 + 跨天结算） |
 | 生活 | `sleep` | 在家/宿舍睡到下一个 07:00（精力回满、跨天账单/治安结算） |
-| 生活 | `getWallet` | 现金 + 账单（30 天一期房租/水电/话费，自动扣/逾期）+ 流水 + 贷款 |
+| 生活 | `getWallet` | 现金 + 账单（30 天一期房租/水电/话费 + 贷款月供/车险，自动扣/逾期）+ 流水 + 贷款（含下一还款日） |
 | 生活 | `payBill` | 补缴未付账单 |
 | 生活 | `getInventory` | 背包物品（食物可直接吃） |
 | 生活 | `getRoster` | 已认识的人：头像档/彩光/好感信任/是否已加微信/已知线索 |

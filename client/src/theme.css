@@ -2381,3 +2381,171 @@ input:focus {
   background: var(--glass);
   border: 1px dashed rgba(58, 42, 22, 0.28);
 }
+
+/* Wave 2：交通方式面板 + 车辆 App（淡色玻璃，沿用主题变量） */
+.transport-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgba(74, 54, 32, 0.28);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  animation: fadeIn 0.2s ease both;
+}
+
+.transport-sheet {
+  width: 100%;
+  max-width: 460px;
+  max-height: 88dvh;
+  overflow-y: auto;
+  border-radius: 26px 26px 0 0;
+  background: var(--glass-strong);
+  border: 1px solid var(--line);
+  border-bottom: none;
+  backdrop-filter: blur(26px) saturate(1.4);
+  -webkit-backdrop-filter: blur(26px) saturate(1.4);
+  box-shadow: var(--shadow);
+  padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
+  animation: slideUp 0.28s ease both;
+}
+
+.transport-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  text-align: center;
+}
+
+.transport-sub {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  text-align: center;
+  margin: 3px 0 12px;
+}
+
+.transport-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.transport-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.transport-row:active {
+  transform: scale(0.98);
+}
+
+.transport-row.off {
+  opacity: 0.55;
+}
+
+.transport-icon {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: rgba(224, 104, 58, 0.12);
+}
+
+.transport-row.off .transport-icon {
+  color: var(--ink-3);
+  background: rgba(58, 42, 22, 0.07);
+}
+
+.transport-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.transport-info b {
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.owned-tag {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff8f1;
+  background: var(--accent);
+  border-radius: 999px;
+  padding: 1.5px 7px;
+}
+
+.transport-reason {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.transport-cost {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.transport-cancel {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.chip.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff8f1;
+  font-weight: 700;
+}
+
+.vehicle-row {
+  padding: 4px 0 8px;
+  border-bottom: 1px dashed rgba(58, 42, 22, 0.14);
+}
+
+.vehicle-row:last-child {
+  border-bottom: none;
+}
+
+.vehicle-loan-title {
+  margin-top: 14px;
+}
+
+.vehicle-shop-row {
+  padding: 8px 0;
+  border-bottom: 1px dashed rgba(58, 42, 22, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vehicle-shop-row:last-child {
+  border-bottom: none;
+}
+
+.vehicle-pay-note {
+  flex: 1;
+}

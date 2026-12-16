@@ -23,6 +23,7 @@ import {
   billScheduleForDay,
   clampStat,
   crossedDays,
+  loanDueForDay,
   needFlags,
   settleOverdueFlags,
   sleepPlan,
@@ -30,6 +31,24 @@ import {
 import { AGE_BAND_IDS, ageBandIndex, generateNpcProfile, type NpcProfile } from "./engine/npc/profile.ts";
 import { getScenePresence, glowOf } from "./engine/npc/presence.ts";
 import { districtLabel, travelOptionsFrom, walkMinutes } from "./engine/movement.ts";
+import {
+  downPaymentFor,
+  monthlyPaymentFor,
+  nextLoanDueDay,
+  transportPlans,
+  type TransportMode,
+  type TransportPlan,
+} from "./engine/transport.ts";
+import {
+  CAR_INSURANCE_MONTHLY,
+  LOAN_ANNUAL_RATE,
+  LOAN_EXAMPLE_MONTHS,
+  LOAN_KIND,
+  LOAN_MONTHS_OPTIONS,
+  VEHICLE_BILL_CYCLE_DAYS,
+  VEHICLE_MODELS,
+  vehicleModelOf,
+} from "./content/vehicles.ts";
 import { parseIntent } from "./engine/story/parser.ts";
 import { exitStory as exitStoryState, previewAction, resolveAction } from "./engine/story/engine.ts";
 import {
@@ -443,50 +462,85 @@ async function rolloverIfNeeded(
       out.notifications.push(text);
     }
 
-    // 账期账单：生成即到期，autoPay 且余额够自动扣，否则逾期
-    for (const draft of billScheduleForDay(save.seed, 0, day)) {
-      const existing = billRows.find((r) => r.kind === draft.kind && r.dueGameDay === day);
-      if (existing && existing.status === "paid") continue;
-      if (existing && existing.status === "overdue") continue;
-      let billId = existing?.id;
-      if (!existing) {
+    // 生成一张账单并尝试自动扣：生成即到期，余额够自动扣，否则逾期（Wave 1 口径）
+    const generateBill = async (kind: string, amount: number, existingId?: number) => {
+      let billId = existingId;
+      if (billId === undefined) {
         const [inserted] = await db
           .insert(schema.bills)
-          .values({ saveId, kind: draft.kind, amount: draft.amount, dueGameDay: day, status: "pending", autoPay: 1 })
+          .values({ saveId, kind, amount, dueGameDay: day, status: "pending", autoPay: 1 })
           .returning();
         billId = inserted?.id;
       }
-      if (billId === undefined) continue;
-      const label = billLabel(draft.kind);
-      if (money >= draft.amount) {
-        money -= draft.amount;
-        await db
-          .update(schema.bills)
-          .set({ status: "paid", paidAt: nowMs() })
-          .where(eq(schema.bills.id, billId));
+      if (billId === undefined) return;
+      const label = billLabel(kind);
+      if (money >= amount) {
+        money -= amount;
+        await db.update(schema.bills).set({ status: "paid", paidAt: nowMs() }).where(eq(schema.bills.id, billId));
         await db.insert(schema.eventLog).values({
           saveId,
           gameMinute: day * 1440,
           type: "bill_paid",
-          text: `自动缴纳${label} ¥${draft.amount}`,
-          dataJson: JSON.stringify({ kind: draft.kind, amount: draft.amount, day, delta: -draft.amount }),
+          text: `自动缴纳${label} ¥${amount}`,
+          dataJson: JSON.stringify({ kind, amount, day, delta: -amount }),
         });
-        out.bills.push({ kind: draft.kind, amount: draft.amount, paid: true });
-        out.notifications.push(`已自动缴纳${label} ¥${draft.amount}`);
+        out.bills.push({ kind, amount, paid: true });
+        out.notifications.push(`已自动缴纳${label} ¥${amount}`);
       } else {
         await db.update(schema.bills).set({ status: "overdue" }).where(eq(schema.bills.id, billId));
-        const text = `${label} ¥${draft.amount} 余额不足自动缴纳失败，已逾期，请到钱包补缴`;
+        const text = `${label} ¥${amount} 余额不足自动缴纳失败，已逾期，请到钱包补缴`;
         await notify(ctx, saveId, "bill", text, "wallet");
         await db.insert(schema.eventLog).values({
           saveId,
           gameMinute: day * 1440,
           type: "bill_overdue",
           text,
-          dataJson: JSON.stringify({ kind: draft.kind, amount: draft.amount, day }),
+          dataJson: JSON.stringify({ kind, amount, day }),
         });
-        out.bills.push({ kind: draft.kind, amount: draft.amount, paid: false });
+        out.bills.push({ kind, amount, paid: false });
         out.notifications.push(text);
       }
+    };
+
+    // 账期账单（房租/水电/话费）：同 kind 同日已生成过则不重复
+    for (const draft of billScheduleForDay(save.seed, 0, day)) {
+      const existing = billRows.find((r) => r.kind === draft.kind && r.dueGameDay === day);
+      if (existing && existing.status === "paid") continue;
+      if (existing && existing.status === "overdue") continue;
+      await generateBill(draft.kind, draft.amount, existing?.id);
+    }
+
+    // 贷款月供（Wave 2）：购车 day 起每 30 天一个还款日，生成 kind='loan' 账单，
+    // remaining 随生成递减（债务转到账单上），≤0 置 paid。多笔贷款同日到期时
+    // 按已生成张数幂等（bills 无 loan_id，靠张数对齐）。
+    const loanRows = await db
+      .select()
+      .from(schema.loans)
+      .where(eq(schema.loans.saveId, saveId))
+      .orderBy(asc(schema.loans.id));
+    const dueLoans = loanRows.filter((loan) => loanDueForDay(loan, day));
+    const existingLoanBills = billRows.filter((r) => r.kind === "loan" && r.dueGameDay === day).length;
+    for (const loan of dueLoans.slice(existingLoanBills)) {
+      const amount = Math.min(loan.monthlyPayment, loan.remaining);
+      const remaining = Math.max(0, loan.remaining - amount);
+      await db
+        .update(schema.loans)
+        .set({ remaining, status: remaining <= 0 ? "paid" : loan.status })
+        .where(eq(schema.loans.id, loan.id));
+      await generateBill("loan", amount);
+    }
+
+    // 车险（Wave 2）：每辆汽车购车日起每 30 天 ¥120，insured_until 存下一到期 dayIndex，
+    // 生成后推进 30 天（推进本身即幂等标记）。
+    const vehicleRows = await db.select().from(schema.vehicles).where(eq(schema.vehicles.saveId, saveId));
+    for (const vehicle of vehicleRows) {
+      if (vehicle.kind !== "car" || vehicle.insuredUntil === null) continue;
+      if (day < vehicle.insuredUntil) continue;
+      await db
+        .update(schema.vehicles)
+        .set({ insuredUntil: vehicle.insuredUntil + VEHICLE_BILL_CYCLE_DAYS })
+        .where(eq(schema.vehicles.id, vehicle.id));
+      await generateBill("insurance", CAR_INSURANCE_MONTHLY);
     }
 
     // 治安日结
@@ -525,6 +579,119 @@ async function commitTimeAdvance(
   const rollover = await rolloverIfNeeded(ctx, saveId, playerBefore, playerBefore.gameMinute, minuteAfter);
   const [fresh] = await db.select().from(schema.players).where(eq(schema.players.id, playerBefore.id)).limit(1);
   return { player: fresh ?? { ...playerBefore, ...patch, gameMinute: minuteAfter }, rollover };
+}
+
+type VehicleRow = typeof schema.vehicles.$inferSelect;
+type LoanRow = typeof schema.loans.$inferSelect;
+
+function loanView(row: LoanRow, currentDay: number) {
+  return {
+    id: row.id,
+    kind: row.kind,
+    remaining: row.remaining,
+    monthlyPayment: row.monthlyPayment,
+    dueDay: row.dueDay,
+    nextDueDay: nextLoanDueDay(row.dueDay, currentDay),
+    status: row.status,
+  };
+}
+
+function vehicleView(row: VehicleRow, loans: LoanRow[]) {
+  const loan = row.loanId !== null ? loans.find((l) => l.id === row.loanId) : undefined;
+  return {
+    id: row.id,
+    kind: row.kind,
+    name: row.name,
+    batteryOrFuel: row.batteryOrFuel,
+    condition: row.condition,
+    purchasePrice: row.purchasePrice,
+    ...(loan ? { loanRemaining: loan.remaining } : {}),
+  };
+}
+
+/** 某类车辆里电量/油量最高的一辆（出行默认用它）；没有则 null */
+function bestVehicleOfKind(rows: VehicleRow[], kind: string): VehicleRow | null {
+  const owned = rows.filter((r) => r.kind === kind);
+  if (owned.length === 0) return null;
+  return owned.reduce((best, r) => (r.batteryOrFuel > best.batteryOrFuel ? r : best));
+}
+
+async function loadVehiclesAndLoans(ctx: Ctx, saveId: number) {
+  const db = ctx.db<typeof schema>();
+  const vehicleRows = await db.select().from(schema.vehicles).where(eq(schema.vehicles.saveId, saveId));
+  const loanRows = await db.select().from(schema.loans).where(eq(schema.loans.saveId, saveId));
+  return { vehicleRows, loanRows };
+}
+
+/**
+ * 出行落库统一口（travelTo 步行版与 travelWith 共用）：
+ * 扣现金/电量油量 → 推进时间（衰减 + 跨天 rollover）→ 更新位置/到访 → event_log。
+ * 调用方须先校验 plan.available。
+ */
+async function performTravel(
+  ctx: Ctx,
+  saveId: number,
+  player: PlayerRow,
+  targetSceneId: string,
+  plan: TransportPlan,
+  vehicle: VehicleRow | null,
+) {
+  const db = ctx.db<typeof schema>();
+  const target = SCENES[targetSceneId];
+  if (!target) throw new Error("没有这个地方。");
+  const fromName = SCENES[player.currentSceneId]?.name ?? player.currentSceneId;
+  const minutes = plan.minutes;
+  const newMinute = player.gameMinute + minutes;
+  const decayed = applyTimeDecay({ satiety: player.satiety, energy: player.energy }, minutes);
+
+  let vehicleAfter: VehicleRow | null = vehicle;
+  if (vehicle && (plan.batteryUse || plan.fuelUse)) {
+    const used = plan.batteryUse ?? plan.fuelUse ?? 0;
+    const batteryOrFuel = Math.max(0, vehicle.batteryOrFuel - used);
+    await db
+      .update(schema.vehicles)
+      .set({ batteryOrFuel })
+      .where(eq(schema.vehicles.id, vehicle.id));
+    vehicleAfter = { ...vehicle, batteryOrFuel };
+  }
+
+  const { player: fresh, rollover } = await commitTimeAdvance(ctx, saveId, player, newMinute, {
+    currentSceneId: target.id,
+    satiety: decayed.satiety,
+    energy: decayed.energy,
+    money: player.money - plan.cost,
+  });
+  for (const sceneId of [player.currentSceneId, target.id]) {
+    const [sceneRow] = await db
+      .select({ id: schema.sceneStates.id })
+      .from(schema.sceneStates)
+      .where(and(eq(schema.sceneStates.saveId, saveId), eq(schema.sceneStates.sceneId, sceneId)))
+      .limit(1);
+    if (sceneRow) {
+      await db
+        .update(schema.sceneStates)
+        .set({ visited: 1, lastEnteredAt: nowMs() })
+        .where(eq(schema.sceneStates.id, sceneRow.id));
+    } else {
+      await db.insert(schema.sceneStates).values({ saveId, sceneId, visited: 1, lastEnteredAt: nowMs() });
+    }
+  }
+  await db.insert(schema.eventLog).values({
+    saveId,
+    gameMinute: newMinute,
+    type: "travel",
+    text: `${plan.label} ${minutes} 分钟：${fromName} → ${target.name}${plan.cost > 0 ? `，花费 ¥${plan.cost}` : ""}`,
+    dataJson: JSON.stringify({
+      mode: plan.mode,
+      from: player.currentSceneId,
+      to: target.id,
+      minutes,
+      cost: plan.cost,
+      ...(plan.cost > 0 ? { delta: -plan.cost } : {}),
+    }),
+  });
+  ctx.invalidateQueries();
+  return { target, fresh, rollover, vehicleAfter };
 }
 
 function avatarIdOf(seed: string, npcId: string, gender: string, age: number): string {
@@ -979,49 +1146,18 @@ export const Actions = {
       notifications: z.array(z.string()),
     }),
     async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
       const { player } = await loadSaveAndPlayer(ctx, args.saveId);
       const target = SCENES[args.sceneId];
       if (!target) throw new Error("没有这个地方。");
       if (target.id === player.currentSceneId) throw new Error("你已经在这里了。");
-      const fromName = SCENES[player.currentSceneId]?.name ?? player.currentSceneId;
       const minutes = walkMinutes(player.currentSceneId, target.id);
-      const newMinute = player.gameMinute + minutes;
-      const decayed = applyTimeDecay({ satiety: player.satiety, energy: player.energy }, minutes);
-      const { player: fresh, rollover } = await commitTimeAdvance(ctx, args.saveId, player, newMinute, {
-        currentSceneId: target.id,
-        satiety: decayed.satiety,
-        energy: decayed.energy,
-      });
-      // 到访记录：离开的场景与到达的场景都记为到访过
-      for (const sceneId of [player.currentSceneId, target.id]) {
-        const [sceneRow] = await db
-          .select({ id: schema.sceneStates.id })
-          .from(schema.sceneStates)
-          .where(and(eq(schema.sceneStates.saveId, args.saveId), eq(schema.sceneStates.sceneId, sceneId)))
-          .limit(1);
-        if (sceneRow) {
-          await db
-            .update(schema.sceneStates)
-            .set({ visited: 1, lastEnteredAt: nowMs() })
-            .where(eq(schema.sceneStates.id, sceneRow.id));
-        } else {
-          await db.insert(schema.sceneStates).values({
-            saveId: args.saveId,
-            sceneId,
-            visited: 1,
-            lastEnteredAt: nowMs(),
-          });
-        }
-      }
-      await db.insert(schema.eventLog).values({
-        saveId: args.saveId,
-        gameMinute: newMinute,
-        type: "travel",
-        text: `步行 ${minutes} 分钟：${fromName} → ${target.name}`,
-        dataJson: JSON.stringify({ from: player.currentSceneId, to: target.id, minutes }),
-      });
-      ctx.invalidateQueries();
+      const { fresh, rollover } = await performTravel(ctx, args.saveId, player, target.id, {
+        mode: "walk",
+        label: "步行",
+        minutes,
+        cost: 0,
+        available: true,
+      }, null);
       return {
         sceneId: target.id,
         sceneName: target.name,
@@ -1034,6 +1170,339 @@ export const Actions = {
         energy: fresh.energy,
         ...needFlags(fresh.satiety, fresh.energy),
         notifications: rollover.notifications,
+      };
+    },
+  }),
+
+  // -----------------------------------------------------------------------
+  // 交通与车辆（Wave 2）：5 种方式方案 / 出行 / 车店 / 购车 / 已购车辆
+  // -----------------------------------------------------------------------
+
+  listTransportPlans: defineAction({
+    description:
+      "去某场景的 5 种交通方案（步行/公交/网约车/电动车/汽车）：总耗时与花费（等车时间隐藏），不可用给出中文原因。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      sceneId: z.string().trim().min(1).max(80),
+    }),
+    response: z.object({
+      fromSceneId: z.string(),
+      toSceneId: z.string(),
+      toSceneName: z.string(),
+      distanceMin: z.number(),
+      km: z.number(),
+      plans: z.array(
+        z.object({
+          mode: z.string(),
+          label: z.string(),
+          minutes: z.number(),
+          cost: z.number(),
+          available: z.boolean(),
+          reason: z.string().optional(),
+          owned: z.boolean().optional(),
+          batteryUse: z.number().optional(),
+          fuelUse: z.number().optional(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const target = SCENES[args.sceneId];
+      if (!target) throw new Error("没有这个地方。");
+      if (target.id === player.currentSceneId) throw new Error("你已经在这里了。");
+      const { vehicleRows } = await loadVehiclesAndLoans(ctx, args.saveId);
+      const result = transportPlans(player.currentSceneId, target.id, {
+        gameMinute: player.gameMinute,
+        money: player.money,
+        ebikeBattery: bestVehicleOfKind(vehicleRows, "ebike")?.batteryOrFuel ?? null,
+        carFuel: bestVehicleOfKind(vehicleRows, "car")?.batteryOrFuel ?? null,
+      });
+      return { ...result, toSceneName: target.name };
+    },
+  }),
+
+  travelWith: defineAction({
+    description:
+      "用指定交通方式前往另一场景：校验方式可用/现金/车辆状态 → 扣钱或电量油量 → 推进时间（衰减+跨天）→ 更新位置与流水。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      sceneId: z.string().trim().min(1).max(80),
+      mode: z.enum(["walk", "bus", "ridehail", "ebike", "car"]),
+    }),
+    response: z.object({
+      mode: z.string(),
+      label: z.string(),
+      sceneId: z.string(),
+      sceneName: z.string(),
+      districtName: z.string(),
+      minutes: z.number(),
+      cost: z.number(),
+      gameMinute: z.number(),
+      timeText: z.string(),
+      money: z.number(),
+      satiety: z.number(),
+      energy: z.number(),
+      hungry: z.boolean(),
+      exhausted: z.boolean(),
+      notifications: z.array(z.string()),
+      vehicle: z
+        .object({
+          id: z.number(),
+          kind: z.string(),
+          name: z.string(),
+          batteryOrFuel: z.number(),
+          condition: z.number(),
+          purchasePrice: z.number(),
+          loanRemaining: z.number().optional(),
+        })
+        .optional(),
+    }),
+    async handler(ctx, args) {
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const target = SCENES[args.sceneId];
+      if (!target) throw new Error("没有这个地方。");
+      if (target.id === player.currentSceneId) throw new Error("你已经在这里了。");
+      const { vehicleRows, loanRows } = await loadVehiclesAndLoans(ctx, args.saveId);
+      const ebike = bestVehicleOfKind(vehicleRows, "ebike");
+      const car = bestVehicleOfKind(vehicleRows, "car");
+      const result = transportPlans(player.currentSceneId, target.id, {
+        gameMinute: player.gameMinute,
+        money: player.money,
+        ebikeBattery: ebike?.batteryOrFuel ?? null,
+        carFuel: car?.batteryOrFuel ?? null,
+      });
+      const mode = args.mode as TransportMode;
+      const plan = result.plans.find((p) => p.mode === mode);
+      if (!plan) throw new Error("没有这种出行方式。");
+      if (!plan.available) throw new Error(`${plan.label}现在用不了：${plan.reason ?? "不可用"}。`);
+      const vehicle = mode === "ebike" ? ebike : mode === "car" ? car : null;
+      const { fresh, rollover, vehicleAfter } = await performTravel(
+        ctx,
+        args.saveId,
+        player,
+        target.id,
+        plan,
+        vehicle,
+      );
+      return {
+        mode: plan.mode,
+        label: plan.label,
+        sceneId: target.id,
+        sceneName: target.name,
+        districtName: districtLabel(target.districtId),
+        minutes: plan.minutes,
+        cost: plan.cost,
+        gameMinute: fresh.gameMinute,
+        timeText: formatDayTime(fresh.gameMinute),
+        money: fresh.money,
+        satiety: fresh.satiety,
+        energy: fresh.energy,
+        ...needFlags(fresh.satiety, fresh.energy),
+        notifications: rollover.notifications,
+        ...(vehicleAfter ? { vehicle: vehicleView(vehicleAfter, loanRows) } : {}),
+      };
+    },
+  }),
+
+  getVehicleShop: defineAction({
+    description: "车店：车型价格/首付/可贷款期数与月供示例/是否已购。",
+    request: z.object({ saveId: z.number().int().positive() }),
+    response: z.object({
+      money: z.number(),
+      models: z.array(
+        z.object({
+          modelId: z.string(),
+          kind: z.string(),
+          name: z.string(),
+          desc: z.string(),
+          price: z.number(),
+          downPayment: z.number(),
+          canLoan: z.boolean(),
+          monthsOptions: z.array(z.number()),
+          monthlyExample: z.number(),
+          monthlyByMonths: z.array(
+            z.object({ months: z.number(), monthlyPayment: z.number() }),
+          ),
+          owned: z.boolean(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const { vehicleRows } = await loadVehiclesAndLoans(ctx, args.saveId);
+      const models = VEHICLE_MODELS.map((model) => {
+        const downPayment = model.canLoan ? downPaymentFor(model.price) : model.price;
+        const principal = model.price - downPayment;
+        const monthlyByMonths = model.canLoan
+          ? LOAN_MONTHS_OPTIONS.map((months) => ({
+              months,
+              monthlyPayment: monthlyPaymentFor(principal, LOAN_ANNUAL_RATE, months),
+            }))
+          : [];
+        return {
+          modelId: model.modelId,
+          kind: model.kind,
+          name: model.name,
+          desc: model.desc,
+          price: model.price,
+          downPayment,
+          canLoan: model.canLoan,
+          monthsOptions: model.canLoan ? [...LOAN_MONTHS_OPTIONS] : [],
+          monthlyExample: model.canLoan
+            ? monthlyPaymentFor(principal, LOAN_ANNUAL_RATE, LOAN_EXAMPLE_MONTHS)
+            : 0,
+          monthlyByMonths,
+          owned: vehicleRows.some((v) => v.kind === model.kind && v.name === model.name),
+        };
+      });
+      return { money: player.money, models };
+    },
+  }),
+
+  buyVehicle: defineAction({
+    description:
+      "买车：电动车全款；汽车可全款或贷款（首付 30%，12/24/36 期，年利率 6%，每月还款+车险账单）。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      modelId: z.string().trim().min(1).max(40),
+      months: z.number().int().positive().optional(),
+    }),
+    response: z.object({
+      vehicle: z.object({
+        id: z.number(),
+        kind: z.string(),
+        name: z.string(),
+        batteryOrFuel: z.number(),
+        condition: z.number(),
+        purchasePrice: z.number(),
+        loanRemaining: z.number().optional(),
+      }),
+      loan: z
+        .object({
+          id: z.number(),
+          kind: z.string(),
+          remaining: z.number(),
+          monthlyPayment: z.number(),
+          dueDay: z.number(),
+          nextDueDay: z.number(),
+          status: z.string(),
+        })
+        .optional(),
+      money: z.number(),
+      paidNow: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const model = vehicleModelOf(args.modelId);
+      if (!model) throw new Error("车店里没有这个车型。");
+      const useLoan = args.months !== undefined;
+      if (useLoan && !model.canLoan) throw new Error(`${model.name}不能贷款，只能全款。`);
+      if (useLoan && !(LOAN_MONTHS_OPTIONS as readonly number[]).includes(args.months as number)) {
+        throw new Error("贷款期数只能选 12、24 或 36 期。");
+      }
+      const downPayment = model.canLoan ? downPaymentFor(model.price) : model.price;
+      const paidNow = useLoan ? downPayment : model.price;
+      if (player.money < paidNow) {
+        throw new Error(
+          `现金不够：${useLoan ? "首付" : "全款"}要 ¥${paidNow}，你只有 ¥${player.money}。`,
+        );
+      }
+      const currentDay = dayIndex(player.gameMinute);
+      let loanRow: LoanRow | null = null;
+      if (useLoan) {
+        const principal = model.price - downPayment;
+        const [inserted] = await db
+          .insert(schema.loans)
+          .values({
+            saveId: args.saveId,
+            kind: LOAN_KIND,
+            principal,
+            remaining: principal,
+            annualRate: LOAN_ANNUAL_RATE,
+            months: args.months as number,
+            monthlyPayment: monthlyPaymentFor(principal, LOAN_ANNUAL_RATE, args.months as number),
+            dueDay: currentDay,
+            status: "active",
+          })
+          .returning();
+        loanRow = inserted ?? null;
+      }
+      const [vehicleRow] = await db
+        .insert(schema.vehicles)
+        .values({
+          saveId: args.saveId,
+          kind: model.kind,
+          name: model.name,
+          purchasePrice: model.price,
+          condition: model.condition,
+          batteryOrFuel: 100,
+          loanId: loanRow?.id ?? null,
+          insuredUntil: model.kind === "car" ? currentDay + VEHICLE_BILL_CYCLE_DAYS : null,
+        })
+        .returning();
+      if (!vehicleRow) throw new Error("购车落库失败。");
+      const money = player.money - paidNow;
+      await db.update(schema.players).set({ money }).where(eq(schema.players.id, player.id));
+      await db.insert(schema.eventLog).values({
+        saveId: args.saveId,
+        gameMinute: player.gameMinute,
+        type: "purchase",
+        text: useLoan
+          ? `贷款买了${model.name}：首付 ¥${paidNow}，${args.months} 期月供 ¥${loanRow?.monthlyPayment ?? 0}`
+          : `全款买了${model.name} ¥${paidNow}`,
+        dataJson: JSON.stringify({
+          modelId: model.modelId,
+          price: model.price,
+          paidNow,
+          months: args.months ?? null,
+          delta: -paidNow,
+        }),
+      });
+      ctx.invalidateQueries();
+      return {
+        vehicle: vehicleView(vehicleRow, loanRow ? [loanRow] : []),
+        ...(loanRow ? { loan: loanView(loanRow, currentDay) } : {}),
+        money,
+        paidNow,
+      };
+    },
+  }),
+
+  getVehicles: defineAction({
+    description: "已购车辆（电量/油量/车况/贷款剩余）与贷款概览（剩余/月供/下一还款日）。",
+    request: z.object({ saveId: z.number().int().positive() }),
+    response: z.object({
+      vehicles: z.array(
+        z.object({
+          id: z.number(),
+          kind: z.string(),
+          name: z.string(),
+          batteryOrFuel: z.number(),
+          condition: z.number(),
+          purchasePrice: z.number(),
+          loanRemaining: z.number().optional(),
+        }),
+      ),
+      loans: z.array(
+        z.object({
+          id: z.number(),
+          kind: z.string(),
+          remaining: z.number(),
+          monthlyPayment: z.number(),
+          dueDay: z.number(),
+          nextDueDay: z.number(),
+          status: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const { vehicleRows, loanRows } = await loadVehiclesAndLoans(ctx, args.saveId);
+      const currentDay = dayIndex(player.gameMinute);
+      return {
+        vehicles: vehicleRows.map((v) => vehicleView(v, loanRows)),
+        loans: loanRows.map((l) => loanView(l, currentDay)),
       };
     },
   }),
@@ -1331,6 +1800,7 @@ export const Actions = {
           remaining: z.number(),
           monthlyPayment: z.number(),
           dueDay: z.number(),
+          nextDueDay: z.number(),
           status: z.string(),
         }),
       ),
@@ -1364,14 +1834,7 @@ export const Actions = {
           const base = { minute: r.gameMinute, type: r.type, text: r.text };
           return typeof data.delta === "number" ? { ...base, delta: data.delta } : base;
         }),
-        loans: loanRows.map((r) => ({
-          id: r.id,
-          kind: r.kind,
-          remaining: r.remaining,
-          monthlyPayment: r.monthlyPayment,
-          dueDay: r.dueDay,
-          status: r.status,
-        })),
+        loans: loanRows.map((r) => loanView(r, dayIndex(player.gameMinute))),
       };
     },
   }),
