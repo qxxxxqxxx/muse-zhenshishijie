@@ -1,14 +1,35 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ApiResponse } from "./api";
+import { callCustomAi, testCustomAi, type ApiConfig } from "./directAi";
+import { buildTurnSegments, type StorySegment } from "./segments";
+import { clearResume, loadApiConfig, loadResume, saveApiConfig, saveResume } from "./storage";
 
 type SaveRow = ApiResponse<typeof api, "listSaves">["saves"][number];
 type GameView = ApiResponse<typeof api, "getGameState">;
 type PeopleView = ApiResponse<typeof api, "getScenePeople">;
+type PersonRow = PeopleView["people"][number];
 type StartView = ApiResponse<typeof api, "startStory">;
-type Proposal = NonNullable<ApiResponse<typeof api, "proposeStoryAction">["proposal"]>;
-type ConfirmView = ApiResponse<typeof api, "confirmStoryAction">;
-type TurnView = ApiResponse<typeof api, "getStoryTurn">;
+type TurnLog = ApiResponse<typeof api, "getStoryLog">["turns"][number];
+type Proposal = NonNullable<ApiResponse<typeof api, "inputStoryTurn">["pendingAction"]>;
 type ExitView = ApiResponse<typeof api, "exitStory">;
+type Phase = "boot" | "landing" | "scene" | "story";
+
+interface LivePending {
+  turnId: number;
+  turnNo: number;
+  playerText: string;
+  waitedSec: number;
+}
+
+interface PlayState {
+  turnId: number;
+  turnNo: number;
+  playerText: string;
+  segments: StorySegment[];
+  index: number;
+  chars: number;
+  done: boolean;
+}
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -18,88 +39,619 @@ function initialOf(name: string): string {
   return name.trim().slice(0, 1) || "？";
 }
 
+function avatarClass(id: string): string {
+  let h = 0;
+  for (let i = 0; i < id.length; i += 1) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return `av-${h % 6}`;
+}
+
+function fmtMinute(abs: number): string {
+  const day = Math.floor(abs / 1440) + 1;
+  const m = ((abs % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(m / 60)).padStart(2, "0");
+  const mm = String(m % 60).padStart(2, "0");
+  return `第${day}天 ${hh}:${mm}`;
+}
+
+function defaultSuggestions(npcAge: number): string[] {
+  const base = ["聊两句", "问在忙什么", "夸一句", "今天过得怎么样"];
+  if (npcAge >= 18) base.push("可以加个微信吗", "请喝杯奶茶");
+  return base;
+}
+
+// ---------------------------------------------------------------------------
+// 图标（内联 SVG，细线风格）
+// ---------------------------------------------------------------------------
+
+function IconGear() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="3.1" />
+      <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.3a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.7 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.7 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.7a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.3 9c.24.6.82 1.02 1.47 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51.97z" />
+    </svg>
+  );
+}
+
+function IconBack() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M15 18l-6-6 6-6" />
+    </svg>
+  );
+}
+
+function IconSend() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 19V5" />
+      <path d="M6 11l6-6 6 6" />
+    </svg>
+  );
+}
+
+function IconChevronRight() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 6l6 6-6 6" />
+    </svg>
+  );
+}
+
+function IconChevronDown() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+  );
+}
+
+function IconLog() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+      <path d="M5 7h14M5 12h14M5 17h9" />
+    </svg>
+  );
+}
+
+function IconX() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+      <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// API 设置弹层
+// ---------------------------------------------------------------------------
+
+function ApiSheet({ initial, onSave, onClose }: { initial: ApiConfig; onSave: (cfg: ApiConfig) => void; onClose: () => void }) {
+  const [draft, setDraft] = useState<ApiConfig>(initial);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const set = (patch: Partial<ApiConfig>) => setDraft((prev) => ({ ...prev, ...patch }));
+
+  async function runTest() {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const r = await testCustomAi(draft);
+      setTestResult(r);
+    } catch (e) {
+      setTestResult({ ok: false, message: `连接失败：${errText(e)}` });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  return (
+    <div className="sheet-mask" onClick={onClose}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-head">
+          <div>
+            <div className="sheet-title">AI 接口</div>
+            <div className="sheet-sub">接入 OpenAI 兼容 API · 密钥只保存在本机浏览器</div>
+          </div>
+          <button className="icon-btn" onClick={onClose} aria-label="关闭">
+            <IconX />
+          </button>
+        </div>
+
+        <div className="api-status">
+          <span className={`status-dot ${draft.enabled ? "on" : "gold"}`} />
+          <span>
+            {draft.enabled
+              ? "启用中：每回合优先由自有 API 直连生成，失败自动交回 Muse 队列"
+              : "当前使用 Muse 内置 AI（队列 + 5 秒轮询）"}
+          </span>
+        </div>
+
+        <div className="switch-row">
+          <div className="switch-text">
+            <b>启用自有 API</b>
+            <span>开启后，剧情生成直接请求下面的接口</span>
+          </div>
+          <button
+            className={`switch ${draft.enabled ? "on" : ""}`}
+            onClick={() => set({ enabled: !draft.enabled })}
+            aria-pressed={draft.enabled}
+            aria-label="启用自有 API"
+          />
+        </div>
+
+        <label className="form-field">
+          <span>Base URL（OpenAI 兼容）</span>
+          <input
+            value={draft.baseUrl}
+            placeholder="https://api.deepseek.com/v1"
+            onChange={(e) => set({ baseUrl: e.target.value })}
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+          />
+        </label>
+        <label className="form-field">
+          <span>API Key</span>
+          <input
+            type="password"
+            value={draft.apiKey}
+            placeholder="sk-..."
+            onChange={(e) => set({ apiKey: e.target.value })}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+        <label className="form-field">
+          <span>模型</span>
+          <input
+            value={draft.model}
+            placeholder="deepseek-chat / gpt-4o-mini / …"
+            onChange={(e) => set({ model: e.target.value })}
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+          />
+        </label>
+        <div className="two-col">
+          <label className="form-field">
+            <span>温度 {draft.temperature.toFixed(2)}</span>
+            <div className="range-field">
+              <input
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.05}
+                value={draft.temperature}
+                onChange={(e) => set({ temperature: Number(e.target.value) })}
+              />
+            </div>
+          </label>
+          <label className="form-field">
+            <span>最大输出 tokens</span>
+            <input
+              type="number"
+              min={256}
+              max={4096}
+              step={64}
+              value={draft.maxTokens}
+              onChange={(e) => set({ maxTokens: Math.max(256, Math.min(4096, Number(e.target.value) || 1400)) })}
+            />
+          </label>
+        </div>
+
+        {testResult && <div className={`test-result ${testResult.ok ? "ok" : "err"}`}>{testResult.message}</div>}
+
+        <div className="api-note">
+          <b>说明：</b>密钥只存在本机浏览器（localStorage），不会上传到服务器或写进代码。启用后每回合由页面认领 AI 任务并直连上面的接口，返回内容仍会交给服务端校验与记账；调用失败/超时会自动交回 Muse 队列，不会卡住剧情。如果浏览器提示跨域（CORS）被拦截，请改用支持浏览器直连的接口或中转地址，或关闭此项继续使用 Muse 内置 AI。
+        </div>
+
+        <div className="sheet-actions">
+          <button className="btn-ghost" onClick={runTest} disabled={testing}>
+            {testing ? "测试中…" : "测试连接"}
+          </button>
+          <button className="btn-gold" onClick={() => onSave(draft)}>
+            保存
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 剧情记录弹层
+// ---------------------------------------------------------------------------
+
+function HistorySheet({ turns, onClose }: { turns: TurnLog[]; onClose: () => void }) {
+  return (
+    <div className="sheet-mask" onClick={onClose}>
+      <div className="sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-head">
+          <div>
+            <div className="sheet-title">剧情记录</div>
+            <div className="sheet-sub">共 {turns.length} 回合</div>
+          </div>
+          <button className="icon-btn" onClick={onClose} aria-label="关闭">
+            <IconX />
+          </button>
+        </div>
+        {turns.length === 0 && <div className="empty-state">还没有回合。写下第一句话吧。</div>}
+        <div className="log-list">
+          {turns.map((t) => (
+            <div key={t.turnId} className="log-item">
+              <div className="log-player">你：{t.playerText}</div>
+              <div className="log-pages">{t.pages.join("\n")}</div>
+              {t.deltas.length > 0 && (
+                <div className="log-deltas">
+                  {t.deltas.map((d, i) => (
+                    <span key={i} className="mod-chip">
+                      {d}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 主应用
+// ---------------------------------------------------------------------------
+
 export function App() {
-  const [booting, setBooting] = useState(true);
+  const [phase, setPhase] = useState<Phase>("boot");
+
+  // 选档 / 新游戏
   const [saves, setSaves] = useState<SaveRow[]>([]);
+  const [nameInput, setNameInput] = useState("陈默");
+  const [gender, setGender] = useState<"m" | "f">("m");
+
+  // 场景
   const [saveId, setSaveId] = useState<number | null>(null);
   const [game, setGame] = useState<GameView | null>(null);
   const [people, setPeople] = useState<PeopleView | null>(null);
-  const [showAllPeople, setShowAllPeople] = useState(false);
-
-  const [story, setStory] = useState<StartView | null>(null);
-  const [proposal, setProposal] = useState<Proposal | null>(null);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [turn, setTurn] = useState<ConfirmView | null>(null);
-  const [polled, setPolled] = useState<TurnView | null>(null);
-  const [lastActionText, setLastActionText] = useState("");
+  const [showAll, setShowAll] = useState(false);
   const [exitInfo, setExitInfo] = useState<ExitView | null>(null);
 
+  // 剧情舞台
+  const [story, setStory] = useState<StartView | null>(null);
+  const [turns, setTurns] = useState<TurnLog[]>([]);
+  const [livePending, setLivePending] = useState<LivePending | null>(null);
+  const [card, setCard] = useState<Proposal | null>(null);
+  const [play, setPlay] = useState<PlayState | null>(null);
+  const [polishing, setPolishing] = useState<{ turnId: number } | null>(null);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+
+  // 输入 / 状态
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [nameInput, setNameInput] = useState("陈默");
-  const [gender, setGender] = useState<"f" | "m">("m");
+  const [toast, setToast] = useState("");
+  const [apiOpen, setApiOpen] = useState(false);
+  const [apiCfg, setApiCfg] = useState<ApiConfig>(() => loadApiConfig());
 
-  const loadSaves = useCallback(async () => {
-    const res = await api.listSaves({});
-    setSaves(res.saves);
+  const apiCfgRef = useRef(apiCfg);
+  apiCfgRef.current = apiCfg;
+  const bootedRef = useRef(false);
+  const directStartedRef = useRef<Set<number>>(new Set());
+
+  const refreshLog = useCallback(async (sessionId: string): Promise<TurnLog[]> => {
+    const res = await api.getStoryLog({ sessionId });
+    setTurns(res.turns);
+    return res.turns;
   }, []);
 
-  const loadGame = useCallback(async (id: number) => {
-    const [g, p] = await Promise.all([api.getGameState({ saveId: id }), api.getScenePeople({ saveId: id })]);
-    setGame(g);
-    setPeople(p);
-    setSaveId(id);
+  const startPlayTurn = useCallback((turn: TurnLog, npcName: string) => {
+    const segments = buildTurnSegments(turn.playerText, turn.pages, npcName);
+    setPlay({
+      turnId: turn.turnId,
+      turnNo: turn.turnNo,
+      playerText: turn.playerText,
+      segments,
+      index: 0,
+      chars: 0,
+      done: false,
+    });
   }, []);
 
-  useEffect(() => {
-    loadSaves()
-      .catch((e) => setError(errText(e)))
-      .finally(() => setBooting(false));
-  }, [loadSaves]);
-
-  // 换场景 / 刷新在场名单时，回到「先显示前 12 人」
-  useEffect(() => {
-    setShowAllPeople(false);
-  }, [people]);
-
-  // 回合演出轮询：AI 回来前先展示模板页，每 1.5 秒问一次；离开剧情/换回合自动停
-  useEffect(() => {
-    if (!story || !turn || !turn.legal || !turn.turnId) return;
-    if (turn.pagesSource !== "template") return;
-    let stopped = false;
-    let timer: number | undefined;
-    const started = Date.now();
-    const tick = async () => {
-      if (stopped || !turn.turnId) return;
+  const runDirectAi = useCallback(async (sessionId: string, turnId: number) => {
+    const cfg = apiCfgRef.current;
+    if (!cfg.enabled || !cfg.apiKey.trim() || !cfg.baseUrl.trim() || !cfg.model.trim()) return;
+    if (directStartedRef.current.has(turnId)) return;
+    directStartedRef.current.add(turnId);
+    try {
+      const job = await api.claimAiJob({ sessionId, turnId });
+      if (!job.available || job.requestId === null || !job.idempotencyKey) return;
       try {
-        const res = await api.getStoryTurn({ sessionId: story.sessionId, turnId: turn.turnId });
-        if (stopped) return;
-        setPolled(res);
-        if (res.status === "pending" && Date.now() - started < (res.timeoutSec + 5) * 1000) {
-          timer = window.setTimeout(tick, 1500);
+        const result = await callCustomAi(cfg, job.payload, job.instructions ?? "");
+        const sub = await api.submitAiResult({
+          requestId: job.requestId,
+          idempotencyKey: job.idempotencyKey,
+          result,
+        });
+        if (!sub.accepted && sub.error) setToast(`自有 API 返回未通过校验，已交回 Muse：${sub.error}`);
+      } catch (e) {
+        await api.releaseAiJob({ requestId: job.requestId, idempotencyKey: job.idempotencyKey }).catch(() => undefined);
+        setToast(`自有 API 调用失败，已交回 Muse 队列：${errText(e)}`);
+      }
+    } catch {
+      /* 认领失败（可能已被 Muse 钩子认领）则不影响轮询 */
+    }
+  }, []);
+
+  const hydrateSession = useCallback(
+    async (sid: number, sess: StartView, pendingAction: Proposal | null) => {
+      setStory(sess);
+      saveResume({ saveId: sid, sessionId: sess.sessionId });
+      setSuggestions(defaultSuggestions(sess.npc.age));
+      setPlay(null);
+      setLivePending(null);
+      setPolishing(null);
+      setCard(pendingAction);
+      setTurns([]);
+      setExitInfo(null);
+      setError("");
+      setPhase("story");
+      const logRes = await api.getStoryLog({ sessionId: sess.sessionId });
+      const list = logRes.turns;
+      if (list.length > 0) {
+        const latest = list[list.length - 1]!;
+        let stillPending = false;
+        try {
+          const t = await api.getStoryTurn({ sessionId: sess.sessionId, turnId: latest.turnId });
+          if (t.status === "pending") {
+            stillPending = true;
+            setTurns(list.slice(0, -1));
+            setLivePending({
+              turnId: latest.turnId,
+              turnNo: latest.turnNo,
+              playerText: latest.playerText,
+              waitedSec: t.waitedSec,
+            });
+            if (t.pendingAction) setCard(t.pendingAction);
+            if (t.notice) setToast(t.notice);
+          }
+        } catch {
+          /* 忽略：按已完成处理 */
         }
-      } catch {
-        if (!stopped && Date.now() - started < 180_000) {
-          timer = window.setTimeout(tick, 3000);
+        if (!stillPending) {
+          setTurns(list);
+          startPlayTurn(latest, sess.npc.name);
+        }
+      } else {
+        setTurns(list);
+      }
+    },
+    [startPlayTurn],
+  );
+
+  // 启动：拉存档列表 + 恢复上次的存档/剧情（修复刷新后跳回存档页）
+  useEffect(() => {
+    if (bootedRef.current) return;
+    bootedRef.current = true;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.listSaves({});
+        if (cancelled) return;
+        setSaves(res.saves);
+        const r = loadResume();
+        if (r && res.saves.some((s) => s.saveId === r.saveId)) {
+          try {
+            const [g, p] = await Promise.all([api.getGameState({ saveId: r.saveId }), api.getScenePeople({ saveId: r.saveId })]);
+            if (cancelled) return;
+            setGame(g);
+            setPeople(p);
+            setSaveId(r.saveId);
+            const act = await api.getActiveStory({ saveId: r.saveId });
+            if (cancelled) return;
+            if (act.active && act.session) {
+              await hydrateSession(r.saveId, { ...act.session, reused: true }, act.pendingAction);
+            } else {
+              saveResume({ saveId: r.saveId, sessionId: null });
+              setPhase("scene");
+            }
+          } catch {
+            clearResume();
+            if (cancelled) return;
+            setSaveId(null);
+            setGame(null);
+            setPeople(null);
+            setPhase("landing");
+          }
+        } else {
+          if (!cancelled) setPhase("landing");
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setError(errText(e));
+          setPhase("landing");
         }
       }
-    };
-    timer = window.setTimeout(tick, 1000);
+    })();
     return () => {
-      stopped = true;
+      cancelled = true;
+    };
+  }, [hydrateSession]);
+
+  // 新回合输入等待：轮询 getStoryTurn，AI 返回后刷新记录并开始逐段播放
+  useEffect(() => {
+    if (!story || !livePending) return;
+    const sessionId = story.sessionId;
+    const npcName = story.npc.name;
+    const turnId = livePending.turnId;
+    let cancelled = false;
+    let timer: number | undefined;
+    const started = Date.now();
+
+    const completeLive = async () => {
+      if (cancelled) return;
+      let list: TurnLog[] = [];
+      try {
+        list = await refreshLog(sessionId);
+      } catch {
+        list = [];
+      }
+      if (cancelled) return;
+      setLivePending(null);
+      const latest = list[list.length - 1];
+      if (latest) startPlayTurn(latest, npcName);
+    };
+
+    const tick = async () => {
+      try {
+        const res = await api.getStoryTurn({ sessionId, turnId });
+        if (cancelled) return;
+        if (res.status === "pending") {
+          setLivePending((prev) => (prev ? { ...prev, waitedSec: res.waitedSec } : prev));
+          if (res.pendingAction) setCard(res.pendingAction);
+          if (Date.now() - started < (res.timeoutSec + 6) * 1000) {
+            timer = window.setTimeout(tick, 1400);
+          } else {
+            await completeLive();
+          }
+        } else {
+          if (res.notice) setToast(res.notice);
+          if (res.pendingAction) setCard(res.pendingAction);
+          if (res.status === "template" && res.expired) setToast("AI 这次没来得及回，先用离线版接上了");
+          else if (res.status === "template" && res.aiFailed) setToast("AI 返回内容未通过校验，已用离线版接上");
+          await completeLive();
+        }
+      } catch {
+        if (!cancelled && Date.now() - started < 185_000) timer = window.setTimeout(tick, 2600);
+      }
+    };
+
+    timer = window.setTimeout(tick, 800);
+    if (apiCfgRef.current.enabled && apiCfgRef.current.apiKey.trim()) {
+      void runDirectAi(sessionId, turnId);
+    }
+    return () => {
+      cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [story, turn]);
+  }, [story?.sessionId, livePending?.turnId, refreshLog, runDirectAi, startPlayTurn]);
+
+  // 硬动作结算后：模板结果先展示，AI 润色好了再替换当前回合
+  useEffect(() => {
+    if (!story || !polishing) return;
+    const sessionId = story.sessionId;
+    const npcName = story.npc.name;
+    const turnId = polishing.turnId;
+    if (turnId <= 0) {
+      setPolishing(null);
+      return;
+    }
+    let cancelled = false;
+    let timer: number | undefined;
+    const started = Date.now();
+
+    const tick = async () => {
+      try {
+        const res = await api.getStoryTurn({ sessionId, turnId });
+        if (cancelled) return;
+        if (res.status === "pending") {
+          if (Date.now() - started < (res.timeoutSec + 5) * 1000) timer = window.setTimeout(tick, 1600);
+          else setPolishing(null);
+          return;
+        }
+        if (res.notice) setToast(res.notice);
+        if (res.pendingAction) setCard(res.pendingAction);
+        let list: TurnLog[] = [];
+        try {
+          list = await refreshLog(sessionId);
+        } catch {
+          list = [];
+        }
+        if (cancelled) return;
+        setPolishing(null);
+        const updated = list.find((t) => t.turnId === turnId);
+        if (updated && updated.pagesSource === "ai") {
+          setPlay((prev) => {
+            if (!prev || prev.turnId !== turnId || !prev.done) return prev;
+            return {
+              ...prev,
+              segments: buildTurnSegments(updated.playerText, updated.pages, npcName),
+              index: 0,
+              chars: 0,
+              done: false,
+            };
+          });
+        }
+      } catch {
+        if (!cancelled) timer = window.setTimeout(tick, 3000);
+      }
+    };
+
+    timer = window.setTimeout(tick, 1500);
+    if (apiCfgRef.current.enabled && apiCfgRef.current.apiKey.trim()) {
+      void runDirectAi(sessionId, turnId);
+    }
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [story?.sessionId, polishing?.turnId, refreshLog, runDirectAi]);
+
+  // 打字机：当前段逐字出现
+  useEffect(() => {
+    if (!play || play.done) return;
+    const seg = play.segments[play.index];
+    if (!seg) return;
+    if (play.chars >= seg.text.length) return;
+    const timer = window.setTimeout(() => {
+      setPlay((prev) => {
+        if (!prev || prev.done) return prev;
+        const cur = prev.segments[prev.index];
+        if (!cur) return prev;
+        return { ...prev, chars: Math.min(cur.text.length, prev.chars + 1) };
+      });
+    }, 24);
+    return () => window.clearTimeout(timer);
+  }, [play?.index, play?.chars, play?.done, play?.turnId]);
+
+  // toast 自动消失
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 4200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  function advancePlay() {
+    setPlay((prev) => {
+      if (!prev || prev.done) return prev;
+      const cur = prev.segments[prev.index];
+      if (!cur) return { ...prev, done: true };
+      if (prev.chars < cur.text.length) return { ...prev, chars: cur.text.length };
+      if (prev.index < prev.segments.length - 1) return { ...prev, index: prev.index + 1, chars: 0 };
+      return { ...prev, done: true };
+    });
+  }
+
+  function saveApiCfgAndClose(cfg: ApiConfig) {
+    setApiCfg(cfg);
+    saveApiConfig(cfg);
+    setApiOpen(false);
+    setToast(cfg.enabled ? "已启用自有 API" : "已切换为 Muse 内置 AI");
+  }
 
   async function createGame() {
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
       const nextSlot = Math.min(20, saves.reduce((m, s) => Math.max(m, s.slot), 0) + 1);
-      const res = await api.createSave({ playerName: nameInput.trim() || "陈默", gender, slot: nextSlot });
-      await loadGame(res.saveId);
-      await loadSaves();
+      const res = await api.createSave({
+        playerName: nameInput.trim().slice(0, 20) || "陈默",
+        gender,
+        slot: nextSlot,
+      });
+      await openSave(res.saveId);
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -111,7 +663,18 @@ export function App() {
     setBusy(true);
     setError("");
     try {
-      await loadGame(id);
+      const [g, p] = await Promise.all([api.getGameState({ saveId: id }), api.getScenePeople({ saveId: id })]);
+      setGame(g);
+      setPeople(p);
+      setSaveId(id);
+      setExitInfo(null);
+      setShowAll(false);
+      setPhase("scene");
+      saveResume({ saveId: id, sessionId: null });
+      const act = await api.getActiveStory({ saveId: id });
+      if (act.active && act.session) {
+        await hydrateSession(id, { ...act.session, reused: true }, act.pendingAction);
+      }
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -119,30 +682,37 @@ export function App() {
     }
   }
 
-  function backToSaves() {
+  async function backToSaves() {
+    clearResume();
     setStory(null);
-    setTurn(null);
-    setPolled(null);
-    setProposal(null);
+    setTurns([]);
+    setPlay(null);
+    setLivePending(null);
+    setCard(null);
+    setPolishing(null);
+    setHistoryOpen(false);
     setExitInfo(null);
     setSaveId(null);
     setGame(null);
     setPeople(null);
-    loadSaves().catch(() => undefined);
+    setInput("");
+    setError("");
+    setPhase("landing");
+    try {
+      const res = await api.listSaves({});
+      setSaves(res.saves);
+    } catch {
+      /* ignore */
+    }
   }
 
   async function enterStory(npcId: string) {
-    if (saveId === null) return;
+    if (saveId === null || busy) return;
     setBusy(true);
     setError("");
-    setExitInfo(null);
-    setTurn(null);
-    setPolled(null);
-    setProposal(null);
-    setSuggestions([]);
     try {
       const res = await api.startStory({ saveId, npcId });
-      setStory(res);
+      await hydrateSession(saveId, res, null);
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -150,70 +720,108 @@ export function App() {
     }
   }
 
-  async function propose(text: string) {
-    if (!story) return;
-    const t = text.trim();
-    if (!t) return;
-    setBusy(true);
-    setError("");
-    try {
-      const res = await api.proposeStoryAction({ sessionId: story.sessionId, text: t });
-      setSuggestions(res.suggestions);
-      if (res.ok && res.proposal) {
-        setProposal(res.proposal);
-      } else {
-        setProposal(null);
-        setError(res.reason ?? "这个行动现在做不了。");
-      }
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function confirmAction() {
-    if (!story || !proposal) return;
-    setBusy(true);
-    setError("");
-    try {
-      const res = await api.confirmStoryAction({ sessionId: story.sessionId });
-      if (!res.legal) {
-        setError(res.reason ?? "这个行动现在做不了。");
-        setProposal(null);
-      } else {
-        setLastActionText(proposal.text);
-        setTurn(res);
-        setPolled(null);
-        setProposal(null);
-        setInput("");
-        if (saveId !== null) {
-          api
-            .getGameState({ saveId })
-            .then(setGame)
-            .catch(() => undefined);
-        }
-      }
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function quitStory() {
-    if (!story) return;
+  async function exitStory() {
+    if (!story || busy) return;
     setBusy(true);
     setError("");
     try {
       const res = await api.exitStory({ sessionId: story.sessionId });
       setExitInfo(res);
       setStory(null);
-      setTurn(null);
-      setPolled(null);
-      setProposal(null);
-      setSuggestions([]);
-      if (saveId !== null) await loadGame(saveId);
+      setTurns([]);
+      setPlay(null);
+      setLivePending(null);
+      setCard(null);
+      setPolishing(null);
+      setHistoryOpen(false);
+      setInput("");
+      setPhase("scene");
+      if (saveId !== null) {
+        saveResume({ saveId, sessionId: null });
+        const [g, p] = await Promise.all([api.getGameState({ saveId }), api.getScenePeople({ saveId })]);
+        setGame(g);
+        setPeople(p);
+      }
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendInput(raw?: string) {
+    if (!story || busy) return;
+    if (card) {
+      setToast("先确认或取消下面的行动");
+      return;
+    }
+    const text = (raw ?? input).trim().slice(0, 500);
+    if (!text) return;
+    setBusy(true);
+    setError("");
+    setInput("");
+    try {
+      const res = await api.inputStoryTurn({ sessionId: story.sessionId, text });
+      if (res.suggestions.length > 0) setSuggestions(res.suggestions);
+      if (res.mode === "hard_confirm" && res.pendingAction) {
+        setCard(res.pendingAction);
+      } else if (res.turnId) {
+        setPlay(null);
+        setCard(null);
+        setLivePending({ turnId: res.turnId, turnNo: res.turnNo ?? 0, playerText: res.playerText, waitedSec: 0 });
+      }
+    } catch (e) {
+      setInput(text);
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmCard() {
+    if (!story || !card || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api.confirmStoryAction({ sessionId: story.sessionId });
+      if (!res.legal) {
+        setCard(null);
+        setError(res.reason ?? "这个行动现在做不了。");
+        return;
+      }
+      setCard(null);
+      let list: TurnLog[] = [];
+      try {
+        list = await refreshLog(story.sessionId);
+      } catch {
+        list = [];
+      }
+      const target =
+        (res.turnId !== undefined ? list.find((t) => t.turnId === res.turnId) : undefined) ?? list[list.length - 1];
+      if (target) {
+        startPlayTurn(target, story.npc.name);
+        setPolishing({ turnId: target.turnId });
+      }
+      if (saveId !== null) {
+        api
+          .getGameState({ saveId })
+          .then(setGame)
+          .catch(() => undefined);
+      }
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelCard() {
+    if (!story || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.cancelPendingAction({ sessionId: story.sessionId });
+      setCard(null);
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -225,376 +833,427 @@ export function App() {
   // 画面
   // -------------------------------------------------------------------------
 
-  if (booting) {
+  if (phase === "boot") {
     return (
-      <div className="mx-auto flex min-h-screen w-full max-w-[430px] items-center justify-center bg-[var(--bg)] text-sm text-[var(--dim)]">
-        正在进入临江市…
+      <div className="app-frame">
+        <div className="boot-screen">
+          <div className="boot-mark">临</div>
+          <div>正在走进临江…</div>
+        </div>
       </div>
     );
   }
 
-  if (saveId === null || !game) {
+  if (phase === "landing") {
     return (
-      <div className="mx-auto flex min-h-screen w-full max-w-[430px] flex-col bg-[var(--bg)] text-[var(--text)]">
-        <header className="border-b border-[var(--border)] px-4 py-3">
-          <div className="text-base font-semibold">临江日常</div>
-          <div className="text-xs text-[var(--dim)]">模拟真实世界 · 竖版文字互动</div>
-        </header>
-        <main className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
-            <div className="mb-2 text-xs text-[var(--accent)]">新游戏</div>
-            <div className="flex gap-2">
-              <input
-                className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm outline-none"
-                value={nameInput}
-                maxLength={20}
-                placeholder="主角名字"
-                onChange={(e) => setNameInput(e.target.value)}
-              />
-              <div className="flex overflow-hidden rounded-lg border border-[var(--border)]">
-                <button
-                  className={`px-3 py-2 text-xs ${gender === "m" ? "bg-[var(--accent)] text-[var(--on-accent)]" : ""}`}
-                  onClick={() => setGender("m")}
-                >
-                  男
-                </button>
-                <button
-                  className={`px-3 py-2 text-xs ${gender === "f" ? "bg-[var(--accent)] text-[var(--on-accent)]" : ""}`}
-                  onClick={() => setGender("f")}
-                >
-                  女
-                </button>
-              </div>
+      <div className="app-frame">
+        <div className="landing">
+          <header className="landing-top">
+            <div className="brand-mark">
+              <span className="brand-dot" />
+              临江 · LINJIANG
             </div>
-            <button
-              className="mt-2 w-full rounded-lg bg-[var(--accent)] py-2 text-sm text-[var(--on-accent)] disabled:opacity-50"
-              disabled={busy}
-              onClick={createGame}
-            >
-              {busy ? "创建中…" : "开始在临江的第一天"}
+            <button className="icon-btn" onClick={() => setApiOpen(true)} aria-label="AI 接口设置">
+              <IconGear />
             </button>
-          </section>
+          </header>
+          <main className="landing-main">
+            <section className="hero">
+              <div className="hero-kicker">TEXT LIFE SIMULATION</div>
+              <h1 className="hero-title">临江日常</h1>
+              <p className="hero-sub">在临江市醒来。走进街巷，遇见人，写下你的选择——他们会回应你。</p>
+            </section>
 
-          {error && <div className="rounded-lg bg-[var(--surface2)] px-3 py-2 text-xs text-[var(--bad)]">{error}</div>}
+            {error && <div className="error-bar">{error}</div>}
 
-          <section className="space-y-2">
-            <div className="text-xs text-[var(--accent)]">继续存档</div>
-            {saves.length === 0 && <div className="text-xs text-[var(--dim)]">还没有存档。</div>}
-            {saves.map((s) => (
-              <button
-                key={s.saveId}
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-left disabled:opacity-50"
-                disabled={busy}
-                onClick={() => openSave(s.saveId)}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium">
-                    {s.playerName} · {s.name}
-                  </span>
-                  <span className="text-[11px] text-[var(--dim)]">档位 {s.slot}</span>
+            {saves.length > 0 && (
+              <section>
+                <div className="section-cap">继续故事</div>
+                <div className="save-list">
+                  {saves.map((s) => (
+                    <button key={s.saveId} className="save-card" disabled={busy} onClick={() => openSave(s.saveId)}>
+                      <span className="save-avatar">{initialOf(s.playerName)}</span>
+                      <span className="save-info">
+                        <span className="save-name">
+                          {s.playerName} · {s.name}
+                        </span>
+                        <span className="save-meta">
+                          {s.currentSceneName} · {s.timeText} · 档位 {s.slot}
+                        </span>
+                      </span>
+                      <span className="save-enter">
+                        进入 <IconChevronRight />
+                      </span>
+                    </button>
+                  ))}
                 </div>
-                <div className="mt-1 flex items-center justify-between text-xs text-[var(--dim)]">
-                  <span>{s.currentSceneName}</span>
-                  <span>{s.timeText}</span>
+              </section>
+            )}
+
+            <section className="glass new-card">
+              <div className="section-cap">新的开始</div>
+              <div className="new-row">
+                <label className="field">
+                  <span>你的名字</span>
+                  <input
+                    value={nameInput}
+                    placeholder="陈默"
+                    onChange={(e) => setNameInput(e.target.value.slice(0, 20))}
+                  />
+                </label>
+                <div className="gender-toggle" role="group" aria-label="主角性别">
+                  <button className={gender === "m" ? "on" : ""} onClick={() => setGender("m")}>
+                    男
+                  </button>
+                  <button className={gender === "f" ? "on" : ""} onClick={() => setGender("f")}>
+                    女
+                  </button>
                 </div>
+              </div>
+              <button className="btn-gold wide" disabled={busy} onClick={createGame}>
+                {busy ? "正在抵达临江…" : "开始第一天"}
               </button>
-            ))}
-          </section>
-        </main>
+            </section>
+
+            <div className="landing-foot">
+              AI 接口：{apiCfg.enabled && apiCfg.apiKey.trim() ? "自有 API" : "Muse 内置"} · 点右上角可配置
+            </div>
+          </main>
+        </div>
+        {apiOpen && (
+          <ApiSheet initial={apiCfg} onSave={saveApiCfgAndClose} onClose={() => setApiOpen(false)} />
+        )}
       </div>
     );
   }
 
-  // —— 剧情行动页 / 演出页 ——
-  if (story) {
-    const pages = polled?.pages ?? turn?.pages ?? [];
-    const statusText = !turn
-      ? ""
-      : polled
-        ? polled.status === "ai"
-          ? "AI 演出"
-          : polled.status === "pending"
-            ? `AI 正在写…（已等 ${polled.waitedSec} 秒，${polled.timeoutSec} 秒后改用模板页）`
-            : polled.expired
-              ? "AI 超时，已使用模板页"
-              : polled.aiFailed
-                ? "AI 结果不合法，已使用模板页"
-                : "模板页"
-        : "模板页（先看结果，AI 演出随后替换）";
-
+  if (phase === "scene") {
+    if (!game) {
+      return (
+        <div className="app-frame">
+          <div className="boot-screen">正在载入…</div>
+        </div>
+      );
+    }
+    const nearby = people?.people ?? [];
+    const shown = showAll ? nearby : nearby.slice(0, 12);
+    const p = game.player;
     return (
-      <div className="mx-auto flex min-h-screen w-full max-w-[430px] flex-col bg-[var(--bg)] text-[var(--text)]">
-        <header className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
-          <div>
-            <div className="text-sm font-semibold">
-              {story.npc.name}
-              <span className="ml-1 text-xs font-normal text-[var(--dim)]">
-                {story.npc.title} · {story.npc.age}岁
+      <div className="app-frame">
+        <div className="scene-screen">
+          <header className="scene-top">
+            <button className="icon-btn" onClick={backToSaves} aria-label="返回存档列表">
+              <IconBack />
+            </button>
+            <div className="scene-title">
+              <h1>{p.currentSceneName}</h1>
+              <p>{p.timeText} · 临江市</p>
+            </div>
+            <button className="icon-btn" onClick={() => setApiOpen(true)} aria-label="AI 接口设置">
+              <IconGear />
+            </button>
+          </header>
+
+          <div className="resource-ribbon">
+            <span className="res-chip">
+              现金 <b>¥{p.money}</b>
+            </span>
+            <span className={`res-chip ${p.health < 60 ? "warn" : ""}`}>
+              健康 <b>{p.health}</b>
+            </span>
+            <span className="res-chip">
+              精力 <b>{p.energy}</b>
+            </span>
+            <span className="res-chip">
+              饱食 <b>{p.satiety}</b>
+            </span>
+            <span className="res-chip">
+              心情 <b>{p.mood}</b>
+            </span>
+            {p.injuries.length > 0 && (
+              <span className="res-chip warn">
+                伤势 <b>{p.injuries.join("、")}</b>
+              </span>
+            )}
+          </div>
+
+          <main className="scene-main">
+            {exitInfo && (
+              <div className="banner">
+                <span>
+                  你回到了 <b>{exitInfo.sceneName}</b> · {exitInfo.anchorName}
+                  <br />
+                  <span style={{ color: "var(--ink-faint)", fontSize: 11.5 }}>当前时间 {exitInfo.timeText}</span>
+                </span>
+              </div>
+            )}
+
+            {error && <div className="error-bar">{error}</div>}
+
+            <div className="people-cap">
+              <span className="cap-title">此刻在这里的人</span>
+              <span>
+                {nearby.length} 人{people && nearby.length > 0 ? ` · 容量 ${people.capacity}` : ""}
               </span>
             </div>
-            <div className="text-xs text-[var(--dim)]">
-              {story.location.sceneName} · {story.location.anchorName}
-            </div>
+
+            {shown.length === 0 && (
+              <div className="empty-state">
+                此刻这里很安静，没有别人。
+                <br />
+                换个地方或时段再看看吧。
+              </div>
+            )}
+
+            {shown.map((person: PersonRow) => (
+              <button
+                key={person.npcId}
+                className="person-card"
+                disabled={busy}
+                onClick={() => enterStory(person.npcId)}
+              >
+                <span className={`avatar ${avatarClass(person.npcId)} ${person.focus ? "focus" : ""}`}>
+                  {initialOf(person.name)}
+                  {person.focus && <span className="avatar-star">✦</span>}
+                </span>
+                <span className="person-main">
+                  <span className="person-line1">
+                    <span className="person-name">{person.name}</span>
+                    <span className="person-sub">
+                      {person.gender === "f" ? "女" : "男"} · {person.age}岁
+                    </span>
+                    {person.gender === "f" && person.appearanceScore > 0 && (
+                      <span className="badge gold">容貌 {person.appearanceScore}</span>
+                    )}
+                  </span>
+                  <span className="person-line2">
+                    {person.title}
+                    {person.tagline ? ` · ${person.tagline}` : ""}
+                    {person.pinned ? ` · ${person.role}` : ""}
+                  </span>
+                </span>
+                <span className="person-tags" style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+                  {person.met && <span className="badge">已认识</span>}
+                  <span className="person-go">
+                    搭话 <IconChevronRight />
+                  </span>
+                </span>
+              </button>
+            ))}
+
+            {nearby.length > 12 && (
+              <button className="expand-btn" onClick={() => setShowAll((v) => !v)}>
+                {showAll ? "收起" : `展开全部 ${nearby.length} 人`}
+              </button>
+            )}
+          </main>
+        </div>
+        {apiOpen && (
+          <ApiSheet initial={apiCfg} onSave={saveApiCfgAndClose} onClose={() => setApiOpen(false)} />
+        )}
+        {toast && <div className="toast">{toast}</div>}
+      </div>
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // 剧情舞台（story）
+  // -------------------------------------------------------------------------
+  if (!story) {
+    return (
+      <div className="app-frame">
+        <div className="boot-screen">正在载入…</div>
+      </div>
+    );
+  }
+
+  const latestTurn = turns[turns.length - 1];
+  const displayMinute = latestTurn ? latestTurn.minuteAfter : story.minute;
+  const currentSeg = play ? play.segments[play.index] : undefined;
+  const segLen = currentSeg?.text.length ?? 0;
+  const segComplete = !play || play.chars >= segLen;
+  const speaker: StorySegment["speaker"] = livePending ? "narrator" : currentSeg?.speaker ?? "narrator";
+  const npcSpeaking = !livePending && speaker === "npc";
+  const portraitDim = livePending !== null || (play !== null && !play.done && !npcSpeaking);
+  const stageDone = !livePending && (!play || play.done);
+  const showCardNow = !!card && stageDone;
+  const showInputDock = !livePending && stageDone && !card;
+  const shownText = play && currentSeg ? currentSeg.text.slice(0, play.chars) : "";
+  const nameLabel = speaker === "npc" ? story.npc.name : speaker === "player" ? "你" : "旁白";
+  const introText = `${story.location.sceneName} · ${story.location.anchorName}。${story.npc.name}（${story.npc.title}）就在你面前。写下你想说的话，或者想做的事…`;
+
+  return (
+    <div className="app-frame">
+      <div className="story-screen">
+        <div className="story-bg" />
+
+        <header className="story-topbar">
+          <button className="icon-btn" disabled={busy} onClick={exitStory} aria-label="退出剧情">
+            <IconBack />
+          </button>
+          <div className="story-loc">
+            <b>
+              {story.npc.name} · {story.npc.title} · {story.npc.age}岁
+            </b>
+            {story.location.sceneName} · {story.location.anchorName} · {fmtMinute(displayMinute)}
           </div>
-          <div className="text-right text-xs text-[var(--dim)]">
-            <div>{turn?.timeText ?? story.timeText}</div>
-            <div className="mt-0.5">剧情模式</div>
+          <div className="story-top-actions">
+            <button className="icon-btn" onClick={() => setHistoryOpen(true)} aria-label="剧情记录">
+              <IconLog />
+            </button>
+            <button className="icon-btn" onClick={() => setApiOpen(true)} aria-label="AI 接口设置">
+              <IconGear />
+            </button>
           </div>
         </header>
 
-        <main className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
-          {!turn && (
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-sm leading-relaxed">
-              <div className="mb-1 text-xs text-[var(--dim)]">现场</div>
-              <p>
-                你在{story.location.sceneName}·{story.location.anchorName}，面前是 {story.npc.name}（{story.npc.title}）。
-                直接写你想做的动作，系统先给出判定与成功率，确认后执行。
-              </p>
-              <div className="mt-2 flex flex-wrap gap-1 text-[11px] text-[var(--dim)]">
-                {story.npc.tags.map((t) => (
-                  <span key={t} className="rounded bg-[var(--surface2)] px-1.5 py-0.5">
-                    {t}
-                  </span>
-                ))}
+        <main className="stage-main" onClick={advancePlay}>
+          <div className={`portrait ${npcSpeaking ? "speaking" : ""} ${portraitDim ? "dim" : ""}`}>
+            <div className="portrait-orb">
+              <span className="portrait-initial">{initialOf(story.npc.name)}</span>
+            </div>
+            <div>
+              <div className="portrait-name">{story.npc.name}</div>
+              <div className="portrait-sub">
+                {story.npc.title} · {story.npc.age}岁{story.npc.tags.length > 0 ? ` · ${story.npc.tags.slice(0, 3).join(" / ")}` : ""}
               </div>
             </div>
+          </div>
+
+          {livePending && (
+            <section className="thinking-card">
+              <div className="thinking-you">你说：{livePending.playerText}</div>
+              <div className="thinking-row">
+                <span className="dots">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                <span>
+                  {story.npc.name}正在回应… 已等 {livePending.waitedSec}s
+                </span>
+              </div>
+            </section>
           )}
 
-          {turn && (
-            <>
-              <div className="text-right">
-                <span className="inline-block rounded-lg bg-[var(--user-bg)] px-3 py-2 text-sm">你的行动：{lastActionText}</span>
+          {!livePending && play && currentSeg && (
+            <section className={`dialogue-box ${speaker}`}>
+              <div className={`dialogue-nameplate ${speaker === "npc" ? "" : speaker}`}>
+                {nameLabel}
+                {currentSeg.emotion && <span className="emo">{currentSeg.emotion}</span>}
               </div>
-              <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
-                <div className="mb-1 flex items-center justify-between text-xs">
-                  <span className="text-[var(--accent)]">
-                    判定：{turn.tierLabel}
-                    {turn.chance !== null && turn.chance !== undefined ? `（成功率 ${turn.chance}%）` : ""}
-                    {turn.roll !== null && turn.roll !== undefined ? ` · 掷骰 ${turn.roll}` : ""}
+              <div className="dialogue-text">
+                {shownText}
+                {play.chars < segLen && <span className="caret" />}
+              </div>
+              <div className="dialogue-foot">
+                <span>
+                  {play.index + 1} / {play.segments.length}
+                </span>
+                {segComplete && !play.done && (
+                  <span className="next-hint">
+                    点击继续 <IconChevronDown />
                   </span>
-                  <span className="text-[var(--dim)]">{statusText}</span>
-                </div>
-                {pages.map((p, i) => (
-                  <p key={i} className="mb-1.5 text-sm leading-relaxed">
-                    {p}
-                  </p>
-                ))}
-              </div>
-              <div className="rounded-xl border border-dashed border-[var(--border)] p-2">
-                <div className="mb-1 text-xs text-[var(--dim)]">结算条（规则引擎，AI 不可修改）</div>
-                <ul className="space-y-0.5 text-xs">
-                  {turn.deltas.length === 0 && <li className="text-[var(--dim)]">没有数值变化</li>}
-                  {turn.deltas.map((d, i) => (
-                    <li key={i}>· {d}</li>
-                  ))}
-                </ul>
-                {turn.police && (
-                  <div className="mt-1 border-t border-[var(--border)] pt-1 text-[11px] text-[var(--dim)]">
-                    治安：{turn.police.note}
-                  </div>
                 )}
               </div>
-            </>
+            </section>
           )}
 
-          {proposal && (
-            <div className="rounded-xl border border-[var(--accent)] bg-[var(--surface)] p-3">
-              <div className="mb-1 text-xs text-[var(--accent)]">行动确认</div>
-              <div className="text-sm font-medium">你将：{proposal.summary}</div>
-              <div className="mt-1 text-xs">
-                成功率：{proposal.chance}%（{proposal.chanceLabel}）
-              </div>
-              {proposal.modifiers.length > 0 && (
-                <ul className="mt-1 flex flex-wrap gap-1 text-[11px] text-[var(--dim)]">
-                  {proposal.modifiers.map((m, i) => (
-                    <li key={i} className="rounded bg-[var(--surface2)] px-1.5 py-0.5">
-                      {m.label} {m.delta > 0 ? `+${m.delta}` : m.delta}
-                    </li>
-                  ))}
-                </ul>
+          {!livePending && !play && (
+            <section className="dialogue-box narrator">
+              <div className="dialogue-nameplate narrator">场景</div>
+              <div className="dialogue-text">{introText}</div>
+              {card && !stageDone && (
+                <div className="dialogue-foot">
+                  <span>1 / 1</span>
+                  <span className="next-hint">
+                    点击继续 <IconChevronDown />
+                  </span>
+                </div>
               )}
-              <div className="mt-2 flex gap-2">
-                <button
-                  className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs text-[var(--on-accent)] disabled:opacity-50"
-                  disabled={busy}
-                  onClick={confirmAction}
-                >
-                  执行
+            </section>
+          )}
+        </main>
+
+        <footer className="story-dock">
+          {error && <div className="error-bar">{error}</div>}
+
+          {showCardNow && card && (
+            <div className="confirm-card">
+              <div className="confirm-head">
+                <span className="confirm-kicker">行动确认</span>
+                <span className="confirm-chance">
+                  {card.chanceLabel} · 成功率 {card.chance}%
+                </span>
+              </div>
+              {card.text && <div className="confirm-quote">「{card.text}」</div>}
+              <div className="confirm-summary">你将：{card.summary || card.text}</div>
+              {card.modifiers.length > 0 && (
+                <div className="mod-row">
+                  {card.modifiers.map((m, i) => (
+                    <span key={i} className="mod-chip">
+                      {m.label} {m.delta > 0 ? `+${m.delta}` : m.delta}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="chance-meter">
+                <span style={{ width: `${Math.max(4, Math.min(100, card.chance))}%` }} />
+              </div>
+              <div className="confirm-actions">
+                <button className="btn-ghost" disabled={busy} onClick={cancelCard}>
+                  算了
                 </button>
-                <button
-                  className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs"
-                  disabled={busy}
-                  onClick={() => setProposal(null)}
-                >
-                  取消
+                <button className="btn-gold" disabled={busy} onClick={confirmCard}>
+                  {busy ? "结算中…" : "执行"}
                 </button>
               </div>
             </div>
           )}
 
-          {error && <div className="rounded-lg bg-[var(--surface2)] px-3 py-2 text-xs text-[var(--bad)]">{error}</div>}
-        </main>
-
-        <footer className="space-y-2 border-t border-[var(--border)] bg-[var(--surface)] p-3">
-          {turn ? (
-            <button
-              className="w-full rounded-lg bg-[var(--accent)] py-2 text-sm text-[var(--on-accent)]"
-              onClick={() => {
-                setTurn(null);
-                setPolled(null);
-              }}
-            >
-              继续行动
-            </button>
-          ) : (
+          {showInputDock && (
             <>
-              <div className="flex flex-wrap gap-1">
-                {(suggestions.length > 0 ? suggestions : ["和她聊几句", "威胁她", "搜她的身", "跟去她家"]).map((s) => (
-                  <button
-                    key={s}
-                    className="rounded-full border border-[var(--border)] px-2 py-1 text-[11px] disabled:opacity-50"
-                    disabled={busy}
-                    onClick={() => propose(s)}
-                  >
+              <div className="chip-row">
+                {(suggestions.length > 0 ? suggestions : defaultSuggestions(story.npc.age)).map((s) => (
+                  <button key={s} className="chip" disabled={busy} onClick={() => sendInput(s)}>
                     {s}
                   </button>
                 ))}
               </div>
-              <div className="flex gap-2">
+              <div className="input-row">
                 <input
-                  className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm outline-none"
-                  placeholder="你想做什么？（例：我掏出刀威胁她）"
                   value={input}
-                  maxLength={500}
-                  onChange={(e) => setInput(e.target.value)}
+                  placeholder="说点什么，或写下你想做的事…"
+                  onChange={(e) => setInput(e.target.value.slice(0, 500))}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !busy) propose(input);
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy) {
+                      e.preventDefault();
+                      void sendInput();
+                    }
                   }}
                 />
-                <button
-                  className="rounded-lg bg-[var(--accent)] px-3 py-2 text-sm text-[var(--on-accent)] disabled:opacity-50"
-                  disabled={busy}
-                  onClick={() => propose(input)}
-                >
-                  提议
+                <button className="send-btn" disabled={busy || input.trim().length === 0} onClick={() => sendInput()} aria-label="发送">
+                  <IconSend />
                 </button>
               </div>
             </>
           )}
-          <button
-            className="w-full rounded-lg border border-[var(--border)] py-2 text-xs disabled:opacity-50"
-            disabled={busy}
-            onClick={quitStory}
-          >
-            退出剧情（回到最近的真实位置）
-          </button>
+
+          {livePending && <div className="dock-hint">她正在组织回应…（等不及可以继续看画面）</div>}
+
+          {!livePending && play && !play.done && (
+            <div className="dock-hint">轻点画面，继续阅读</div>
+          )}
+
+          {!livePending && play && play.done && card && (
+            <div className="dock-hint">点击画面，继续阅读</div>
+          )}
         </footer>
       </div>
-    );
-  }
 
-  // —— 场景页：附近的人 ——
-  const nearby = people?.people ?? [];
-  const shownPeople = showAllPeople ? nearby : nearby.slice(0, 12);
-  return (
-    <div className="mx-auto flex min-h-screen w-full max-w-[430px] flex-col bg-[var(--bg)] text-[var(--text)]">
-      <header className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
-        <div>
-          <div className="text-sm font-semibold">
-            {game.player.currentSceneName}
-            <span className="ml-1 text-xs font-normal text-[var(--dim)]">· 临江</span>
-          </div>
-          <div className="text-xs text-[var(--dim)]">{game.player.timeText}</div>
-        </div>
-        <button className="rounded-full border border-[var(--border)] px-3 py-1 text-xs" onClick={backToSaves}>
-          存档
-        </button>
-      </header>
-
-      <section className="border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-xs">
-        <div className="flex justify-between">
-          <span>
-            {game.player.name}（{game.player.gender === "f" ? "女" : "男"}）
-          </span>
-          <span>
-            现金 ¥{game.player.money} · 健康 {game.player.health}
-          </span>
-        </div>
-        <div className="mt-1 flex justify-between text-[var(--dim)]">
-          <span>
-            精力 {game.player.energy} · 饱食 {game.player.satiety} · 心情 {game.player.mood}
-          </span>
-          <span>{game.player.injuries.length > 0 ? `伤势：${game.player.injuries.join("、")}` : "无伤"}</span>
-        </div>
-      </section>
-
-      <main className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
-        {exitInfo && (
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-sm">
-            <div className="mb-1 text-xs text-[var(--accent)]">已退出剧情</div>
-            <p>
-              你回到真实地图：{exitInfo.sceneName} · {exitInfo.anchorName}
-            </p>
-            <p className="mt-1 text-xs text-[var(--dim)]">当前时间 {exitInfo.timeText}</p>
-          </div>
-        )}
-
-        {error && <div className="rounded-lg bg-[var(--surface2)] px-3 py-2 text-xs text-[var(--bad)]">{error}</div>}
-
-        <div className="flex items-center justify-between">
-          <div className="text-xs text-[var(--accent)]">
-            附近的人 · 共 {nearby.length} 人
-            {nearby.length > 0 && people ? ` · 此刻容量 ${people.capacity}` : ""}
-          </div>
-          <div className="text-[11px] text-[var(--dim)]">点人物开始剧情</div>
-        </div>
-
-        {shownPeople.map((p) => (
-          <button
-            key={p.npcId}
-            className="flex w-full items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-left disabled:opacity-50"
-            disabled={busy}
-            onClick={() => enterStory(p.npcId)}
-          >
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--surface2)] text-base font-semibold text-[var(--accent)]">
-              {initialOf(p.name)}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1.5">
-                <span className="text-sm font-medium">{p.name}</span>
-                <span className="text-[11px] text-[var(--dim)]">
-                  {p.gender === "f" ? "女" : "男"} · {p.age}岁
-                </span>
-                {p.focus && (
-                  <span className="rounded bg-[var(--surface2)] px-1 text-[10px] text-[var(--accent)]">❖ 焦点</span>
-                )}
-                {p.pinned && (
-                  <span className="rounded bg-[var(--surface2)] px-1 text-[10px] text-[var(--dim)]">{p.role}</span>
-                )}
-                {p.met && (
-                  <span className="rounded bg-[var(--surface2)] px-1 text-[10px] text-[var(--accent)]">已认识</span>
-                )}
-                {p.gender === "f" && p.appearanceScore > 0 && (
-                  <span className="text-[10px] text-[var(--dim)]">容貌 {p.appearanceScore}</span>
-                )}
-              </span>
-              <span className="mt-0.5 block truncate text-xs text-[var(--dim)]">
-                {p.title} · {p.tagline}
-              </span>
-            </span>
-            <span className="text-xs text-[var(--accent)]">{busy ? "…" : "搭话"}</span>
-          </button>
-        ))}
-
-        {nearby.length > 12 && (
-          <button
-            className="w-full rounded-lg border border-[var(--border)] py-2 text-xs text-[var(--accent)]"
-            onClick={() => setShowAllPeople((v) => !v)}
-          >
-            {showAllPeople ? "收起" : `展开全部 ${nearby.length} 人`}
-          </button>
-        )}
-      </main>
+      {apiOpen && <ApiSheet initial={apiCfg} onSave={saveApiCfgAndClose} onClose={() => setApiOpen(false)} />}
+      {historyOpen && <HistorySheet turns={turns} onClose={() => setHistoryOpen(false)} />}
+      {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }

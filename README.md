@@ -3,16 +3,18 @@
 模拟真实世界竖版文字互动游戏 · Muse 空间（TypeScript web artifact）。
 GitHub 仓库：`https://github.com/qxxxxqxxx/muse-zhenshishijie`（分支 `main`）。**给 Muse 的同步/构建/发布步骤见 [`MUSE-BUILD.md`](./MUSE-BUILD.md)**。
 
-当前状态：**阶段 1 纵切已打通**（开档 → 场景「附近的人」按真实在场/容量/日程模型显示 → 开始剧情 → 行动确认 → 规则结算 → AI 演出队列/超时兜底 → 退出落回真实地图场景）；
-规则引擎与在场系统只依赖纯代码，AI 离线/失败时全程用模板页可玩。
+当前状态：**阶段 1 纵切 + AI 主笔自由扮演（Galgame 对话舞台）已接通**：
+开档 → 场景「附近的人」（真实在场/容量/日程）→ 点人进入剧情舞台 → 玩家随便输入一段文字 → **AI 整体理解并扩写续写成剧本，切成多段（`pages`）** → 舞台像 Galgame 一样：逐字浮现、点击推进下一段、旁白/【她】对白/【你】分开显示、旁白侧立绘（头像位）高亮/变暗；
+软互动由 AI 演出并提议轻量数值（服务端钳制落账）；硬动作（抢/打/翻找/跟随/藏匿/递物/用物等）照旧由规则引擎确认卡 + 掷骰结算，AI 只写结果剧情。
+页面刷新会自动恢复当前存档与剧情；设置里可接入自有 OpenAI 兼容 API（密钥只存本机，失败自动交回 Muse 队列）。AI 离线/失败时用 Galgame 离线分段兜底，不再出现“没听明白”。
 
 ## 跑起来
 
 > 本机（开发机）没有 bun；以下测试用 Node 22 的类型剥离直接跑。构建/联调在 Muse 环境用 bun，步骤见上级目录 `MUSE-接入与构建说明.md`。
 
 ```bash
-# 单元测试（26 项：12 项引擎/治安 + 7 项世界构建器/居民档案/AI 演出校验 + 7 项在场/容量/日程）
-node --experimental-strip-types --test server/test/story.test.ts server/test/world.test.ts server/test/presence.test.ts
+# 单元测试（33 项：12 项引擎/治安 + 7 项世界构建器/居民档案/AI 演出校验 + 7 项在场/容量/日程 + 7 项自由扮演规则）
+node --experimental-strip-types --test server/test/story.test.ts server/test/world.test.ts server/test/presence.test.ts server/test/freeform.test.ts
 
 # 仅引擎+内容配置的严格类型检查（需要 tsc 5.6+）
 tsc -p tsconfig.engine.json
@@ -39,12 +41,16 @@ bun run build
   - `parser.ts` — 本地自由文本解析（动词/目标/工具/锚点）。
   - `engine.ts` — `previewAction`（合法性+成功率+修正项）、`resolveAction`（掷骰+结算+结算条+模板页）、`exitStory`（落回最近真实地图场景）。
   - `world.ts` — 由真实锚点/物件/居民档案构建 `StoryState`（含同街区可达锚点、背包映射、目标去向）。
-  - `aiTurn.ts` — AI 演出 payload 组装、输出说明、结果校验（页数/字数/禁止状态字段/标签）+ 通用 narration 校验。
+  - `aiTurn.ts` — 两套 payload：`buildStoryTurnPayload`（硬动作结算后，`purpose=story_turn`）与 `buildFreeTurnPayload`（自由输入，`purpose=free_turn`：带 NPC 人设、关系、记忆、最近对话、玩家原话、Galgame 分段 + ops 协议提示词）；`validateStoryTurnResult` / 通用 narration 校验。
+  - `freeform.ts` — 自由扮演规则层：解析 AI 返回第一页的 `[[ops]]{...}[[/ops]]` 操作标记（先剥离再展示）；`social` 轻量提议钳制（好感 ±3、信任 ±1、熟悉度 0–2、时间 1–5；未成年强制只能普通互动、禁止要联系方式/调情/邀约；微信 `contact_added` 只由成年 + `ask_contact` 产生）；`hard` 动作意图白名单（10 个硬动词）；`validateFreeTurnResult` 校验分段剧本（≤12 段、每段 ≤160 字、全文 ≤1200 字、禁状态字段/脚本）；`buildOfflineFreePages` Galgame 离线兜底。
   - `memory.ts` — 记忆胶囊校验（数字/知情边界/事实矛盾 → 回退模板句）。
   - `police.ts` — 临江市治安规则（7 片区警力、严重度四档、报案/受案/侦办/悬案、抽样自检）。
   - `demo.ts` — 单元测试用的固定现场。
 - `server/src/actions.ts` — Drizzle + zod 的完整接口面（见下）。
-- `client/src/api.ts` / `client/src/App.tsx` — 手机竖屏前端接上 actions：选档/开档 → 场景「附近的人」→ 剧情模式（提议 → 行动确认卡 → 演出分页 → 结算条 → 轮询 AI → 退出落点）。
+- `client/src/` — **全新前端（不沿用参考样本样式）**：
+  - `App.tsx` — 深色暖金「沉浸剧场」界面：选档页 / 场景「附近的人」/ **Galgame 剧情舞台**（立绘位头像光环 + 名牌对话窗 + 逐字打字机 + 点击/轻点推进下一段 + 旁白/她/你三种窗样式 + 行动确认卡 + 快捷短语 + 自由输入栏 + 剧情记录 + AI 接口设置）；
+  - `segments.ts` — 解析 `【她】/【她·情绪】/【你】/【旁白】` 分段；`storage.ts` — 本机存档/剧情恢复（刷新不再跳回存档页）+ API 配置存储；`directAi.ts` — 自有 OpenAI 兼容 API 直连（流式关闭、超时 120s、容错解析）；
+  - `theme.css` — 重新设计的深色玻璃拟态主题与动效。
 - `server/src/schema.ts` + `drizzle/0001_init.sql` + `drizzle/meta/_journal.json`：19 张表（`story_sessions` / `story_turns` / `npc_memories` / `police_cases` / `ai_requests` 等）。
 
 ## actions 清单（server/src/actions.ts）
@@ -56,24 +62,29 @@ bun run build
 | 存档 | `getGameState` | 主角数值/位置/时间/伤势 + 治安案件计数 |
 | 场景 | `getScenePeople` | 「附近的人」：按真实在场/容量/日程模型返回此刻该场景可见的人（固定名单 + 容量访客）；同一分钟可复现、逐日逐时段浮动；带 `capacity / candidateCount / fixedCount / overflow / role / pinned / avatarId / met / affection / familiarity` |
 | 剧情 | `startStory` | 由真实锚点/物件/档案构造现场并创建或复用会话（同存档同 NPC 只保留一段进行中剧情） |
-| 剧情 | `proposeStoryAction` | 本地解析 → 合法性 + 成功率预览（行动确认卡），不消耗时间不落账 |
-| 剧情 | `confirmStoryAction` | 掷骰 → 规则结算 → 写回合/记忆事实/治安卷宗/玩家与 NPC 状态 → 入队 AI 演出请求 |
-| 剧情 | `getStoryTurn` | 轮询：`pending`（先看模板页）/ `ai`（AI 版已替换）/ `template`（离线、失败或 120 秒超时） |
+| 剧情 | `getActiveStory` | 刷新/重进时恢复最近一段 open 会话：session + `latestTurnId` + 待确认行动（如有） |
+| 剧情 | `inputStoryTurn` | **自由扮演主入口**：随便一句话。本地识别的硬动作秒出确认卡（不建回合）；其余一律建回合并入队 AI 自由演出（`purpose=free_turn`） |
+| 剧情 | `cancelPendingAction` | 取消待确认行动（不消耗时间不落账） |
+| 剧情 | `proposeStoryAction` | 旧版：本地解析 → 合法性与成功率预览（确认卡），保留兼容 / 测试 |
+| 剧情 | `confirmStoryAction` | 执行待确认行动：掷骰 → 规则结算 → 写回合/记忆事实/治安卷宗/玩家与 NPC 状态 → 入队 AI 演出请求（`purpose=story_turn`） |
+| 剧情 | `getStoryTurn` | 轮询：`pending` / `ai` / `template`（120 秒超时或失败）；新增返回 `freeTurn`、`pendingAction`（AI hard 提议的确认卡）、`notice` |
 | 剧情 | `exitStory` | 退出并落回当前锚点最近真实场景；幂等 |
 | 剧情 | `getStoryLog` | 回看一段剧情的全部回合 |
 | 记忆 | `getNpcMemories` | 读取 NPC 记忆胶囊（程序事实 + 经校验短句） |
 | AI 队列 | `getPendingAiRequests` | 供 Muse 钩子每 5 秒轮询认领（pending 或租约过期 claimed），返回完整 payload 与说明 |
-| AI 队列 | `submitAiResult` | 供 Muse 写回：校验幂等键、重复提交拒绝、结构/事实校验；不通过标 failed 并保留模板页 |
+| AI 队列 | `submitAiResult` | 供 Muse 或自有 API 写回：校验幂等键、重复提交拒绝；`free_turn` 分支解析 ops、校验钳制后落账（关系/时间/记忆/微信/待确认硬动作）；不通过标 failed 并保留离线分段 |
+| AI 队列 | `claimAiJob` / `releaseAiJob` | 页面启用自有 API 时：原子认领某回合的 AI 任务 / 失败放回 pending 交回 Muse 钩子 |
 | 治安 | `settlePoliceDay` | 每日治安推进（片区名额、专案组、悬案、破案通知） |
 
 ## ai_requests 接口说明
 
 - 表：`ai_requests`（`id`、`kind` dialogue/narration/image、`save_id`、`payload`、`status` pending/claimed/done/failed、`result`、`idempotency_key`、`error`、`created_at`、`claimed_at`、`done_at`）。
-- 本阶段只用 `kind="narration"` + `payload.purpose="story_turn"`：
-  - payload 包含：NPC 摘要、现场/时间、玩家行动与判定（档位/成功率/掷骰）、**系统结算 deltas（事实，不可改）**、模板页、最近记忆摘要、硬约束（页数/字数/记忆句字数/`stateMutable:false`）与 `instructions`。
-  - 期望返回 JSON：`{"pages":["…"],"memorySentence":"…"}`；出现 `effects/money/stats/state` 等状态字段、超页数/字数、非法 JSON 一律拒绝。
-  - `submitAiResult` 通过后：更新 `story_turns.ai_pages_json` + `pages_source="ai"`；`memorySentence` 再经 `validateMemorySentence`（数字/知情边界/矛盾）通过才替换记忆表里的模板句。
-  - 超时（120 秒）或失败：`getStoryTurn` 返回 `template`（页面始终有模板页可看），不阻塞继续行动。
+- 只用 `kind="narration"`，两种 `payload.purpose`：
+  - **`story_turn`（硬动作结算后）**：payload 包含 NPC 摘要、现场/时间、玩家行动与判定（档位/成功率/掷骰）、**系统结算 deltas（事实，不可改）**、模板页、最近记忆摘要、硬约束与 `instructions`；AI 只写正文页。
+  - **`free_turn`（玩家自由输入）**：payload 包含 NPC 人设（姓名/年龄/性别/身份/性格标签/是否未成年）、关系（好感/信任/熟悉度/是否已加微信）、NPC 状态、现场、可碰到的东西、记忆摘要、最近 3 回合、玩家原话全文、硬约束（`maxPages:12` / `maxCharsPerPage:160` / `maxTotalChars:1200` / `stateMutable:false` / `opsMode:"proposal-only"`）与完整 `instructions`（Galgame 分段剧本 + ops 协议 + 未成年边界）。
+  - 期望返回 JSON：`{"pages":["…"],"memorySentence":"…"}`。`pages` 是 Galgame 分段：`【她】…`（可带情绪 `【她·生气】`）为 NPC 说话/动作，`【你】…` 为玩家，其余为旁白；`free_turn` 的 `pages[0]` 最前面可带 `[[ops]]{...}[[/ops]]`（`social` 轻量提议或 `hard` 动作意图），服务端解析后剥离、不展示。
+  - `submitAiResult` 通过后：`story_turn` 更新 `ai_pages_json`；`free_turn` 另外按 ops 落账（钳制后的关系/时间/记忆/微信标记/待确认硬动作），并把程序生成的结算 deltas 写入回合。`memorySentence` 需经 `validateMemorySentence` 才替换模板句。
+  - 出现 `effects/money/stats/state` 等状态字段、超页数/字数、非法 JSON 一律拒绝；超时（120 秒）或失败 → `getStoryTurn` 返回 `template`（Galgame 离线分段），不阻塞继续输入。
 - 轮询节奏：页面每 1.5 秒查 `getStoryTurn`；Muse 钩子每 5 秒查 `getPendingAiRequests`（租约 300 秒，过期可回收）。
 
 ## 尚未完成（下一步）

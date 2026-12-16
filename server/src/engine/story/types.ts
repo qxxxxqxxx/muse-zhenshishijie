@@ -208,6 +208,8 @@ export interface PendingIntent {
   text: string;
   intent: StoryIntent;
   proposedAtMinute: number;
+  /** 该待确认行动由哪个自由回合的 AI hard 提议产生（本地解析直接确认卡时无此字段） */
+  sourceTurnId?: number;
 }
 
 /** story_sessions.state_json 的完整形态：世界状态 + 待确认意图 */

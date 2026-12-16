@@ -272,3 +272,179 @@ export function validateNarrationResult(raw: unknown): { ok: boolean; pages?: st
   }
   return { ok: false, error: "缺少非空的 text 或 pages" };
 }
+
+// ===========================================================================
+// 自由扮演（AI 主笔）：自由输入 → AI 理解并演出 + 轻量 ops 提议
+// ===========================================================================
+
+import {
+  FREE_TURN_MAX_MEMORY_CHARS,
+  FREE_TURN_MAX_PAGE_CHARS,
+  FREE_TURN_MAX_PAGES,
+  FREE_TURN_MAX_TOTAL_CHARS,
+} from "./freeform.ts";
+
+export interface FreeTurnPayloadInput {
+  saveId: number;
+  sessionId: string;
+  turnId: number;
+  turnNo: number;
+  playerName: string;
+  npc: NpcRuntime;
+  relationship: { affection: number; trust: number; familiarity: number; contactAdded: boolean };
+  sceneName: string;
+  anchorName: string;
+  timeText: string;
+  nearby: string[];
+  memories: string[];
+  recentTurns: Array<{ player: string; npc: string }>;
+  playerText: string;
+}
+
+export interface FreeTurnPayload {
+  purpose: "free_turn";
+  kind: "narration";
+  formatVersion: 2;
+  saveId: number;
+  sessionId: string;
+  turnId: number;
+  turnNo: number;
+  playerName: string;
+  npc: {
+    id: string;
+    name: string;
+    age: number;
+    gender: "f" | "m";
+    title: string;
+    tags: string[];
+    isMinor: boolean;
+  };
+  relationship: { affection: number; trust: number; familiarity: number; contactAdded: boolean };
+  condition: { conscious: boolean; restrained: boolean; hidden: boolean };
+  location: { sceneName: string; anchorName: string; timeText: string };
+  nearby: string[];
+  memories: string[];
+  recentTurns: Array<{ player: string; npc: string }>;
+  playerText: string;
+  limits: {
+    maxPages: number;
+    maxCharsPerPage: number;
+    maxTotalChars: number;
+    maxMemoryChars: number;
+    timeoutSec: number;
+    stateMutable: false;
+    opsMode: "proposal-only";
+  };
+  outputFormat: { type: "json"; keys: string[]; protocol: string };
+  instructions: string;
+}
+
+const OPS_EXAMPLE_SOCIAL =
+  '[[ops]]{"social":{"kind":"chat","affection":0,"trust":0,"familiarity":1,"minutes":2,"contactAdded":false}}[[/ops]]';
+const OPS_EXAMPLE_HARD = '[[ops]]{"hard":{"verb":"take","note":"玩家想抢她的现金"}}[[/ops]]';
+
+export function buildFreeTurnPayload(input: FreeTurnPayloadInput): FreeTurnPayload {
+  const npc = input.npc;
+  const rel = input.relationship;
+  const minor = npc.age < 18;
+
+  const instructions = [
+    "你是《临江日常》的剧情演出者与角色扮演主持人（Galgame 式文字扮演）。玩家在下面输入了一段自由文字（可能含连续多个动作/对白）；请你整体理解它，扩写并续写成剧本式的剧情，切成若干段（Galgame 对话框一次点一下推进一屏）。",
+    "",
+    "【角色（NPC 档案）】",
+    `- 姓名：${npc.name}（${npc.gender === "f" ? "女" : "男"}，${npc.age}岁，${npc.title}）`,
+    `- 性格标签：${npc.tags.join("、") || "普通"}；对玩家的关系：好感 ${rel.affection}、信任 ${rel.trust}、熟悉度 ${rel.familiarity}${rel.contactAdded ? "；已交换联系方式" : ""}`,
+    `- 此刻状态：${npc.condition.conscious ? "清醒" : "昏迷"}${npc.condition.restrained ? "、被控制" : ""}${npc.condition.hidden ? "、被藏起来" : ""}`,
+    minor
+      ? "- 年龄限制：对方未满 18 岁——只能写日常/普通互动；绝对禁止恋爱、调情、亲密或性暗示内容，也不要写要微信号/约会成功之类。"
+      : "- 年龄限制：对方是成年人——感情与亲密互动可按剧情自然展开，不必刻意回避。",
+    "",
+    "【场景】",
+    `- 地点：${input.sceneName} · ${input.anchorName}；时间：${input.timeText}`,
+    `- 玩家：${input.playerName}`,
+    input.nearby.length > 0 ? `- 眼前可碰到的东西：${input.nearby.join("、")}` : "- 眼前没有特别的东西",
+    "",
+    input.memories.length > 0
+      ? `【${npc.name}记得的往事】\n${input.memories.map((m) => `- ${m}`).join("\n")}`
+      : `【${npc.name}记得的往事】\n- （初次接触或没有特别记忆）`,
+    input.recentTurns.length > 0
+      ? `【最近发生过的对话】\n${input.recentTurns.map((t) => `- 玩家说：「${t.player}」→ ${npc.name}一方：${t.npc}`).join("\n")}`
+      : "",
+    "",
+    "【玩家这一句（自由输入，什么都可能是）】",
+    `「${input.playerText}」`,
+    "",
+    "【你的任务】",
+    `1) 写出 6–12 段剧情（每段一屏，短促有力、通常 1–2 句，不超过 ${FREE_TURN_MAX_PAGE_CHARS} 字，全文不超过 ${FREE_TURN_MAX_TOTAL_CHARS} 字）：先接住玩家这段输入里的连续动作与对白，再续写${npc.name}的反应、对白与下一步进展。`,
+    "2) 分段格式（必须遵守）：旁白/动作/环境直接写，不加前缀；${npc.name}说的话或做的动作单独成段，以【她】开头（男角色用【他】），可带情绪如【她·生气】【她·害羞】【她·笑】【她·冷淡】；需要回显玩家的话时以【你】开头。每段只放一件事，像 Galgame 剧本一样一段一停，不要把大段文字塞进同一段。\n3) 用第二人称“你”称呼玩家；不要替玩家说话、做决定或添加动作；不要跳出角色解释规则；不要输出“没听明白”之类系统话——任何输入都要用剧情接住。",
+    "4) 玩家输入的是聊天、提问、调侃、撒娇、道歉、安慰、邀约、要联系方式、表达情绪等「软互动」（或连续多个软动作）时：按角色性格自然演出来，并在 page[0] 最前面放 social 操作标记。",
+    "5) 玩家输入里含「硬动作」（威胁、动手打人、抢/拿钱或东西、翻找搜身、跟随、捆绑控制、藏人/搬人、递送物品、使用工具）时：正文只写到动手前一刻的起势（1–3 段），不得写出结果（不能写抢到多少钱、有没有打晕、东西到手、位置变化、掉血数字），并在 page[0] 最前面放 hard 标记交给系统判定。",
+    "",
+    "【操作标记协议（必须遵守）】",
+    "page[0] 的最开头先放操作标记（服务端解析后会删掉，不会显示给玩家），紧接着写第一段的段首（如【她】或旁白）：",
+    OPS_EXAMPLE_SOCIAL,
+    "软互动的 kind 只能从这些里选：chat 闲聊 / comfort 安慰 / joke 玩笑 / flirt 调情(仅成年) / invite 邀约(仅成年) / ask_contact 要联系方式(仅成年) / gift 送心意 / help 帮忙 / apologize 道歉 / tease 打趣 / threaten_soft 口头吓唬 / other 其他。",
+    "数值只是给服务端的“提议”，服务端会按上限裁剪后落账：affection ∈ [-3,3]、trust ∈ [-1,1]、familiarity ∈ [0,2]、minutes ∈ [1,5]；contactAdded 仅在 kind=ask_contact、对方成年、且剧情中确实答应时设为 true。",
+    "若对方未成年：kind 不能是 flirt / invite / ask_contact，contactAdded 必须 false（程序也会强制拦截）。",
+    "硬动作标记示例：",
+    OPS_EXAMPLE_HARD,
+    "hard 的 verb 只能从这些里选：threaten 威胁 / strike 动手 / take 抢或拿钱物 / search 搜身或翻找 / follow 跟随 / restrain 捆住控制 / hide 藏人 / move 搬动带走 / give 递送物品 / use 使用物品。",
+    "一句话里既有说话又有硬动作时，按 hard 处理（正文写到动手前一刻为止），不要写结果。",
+    "",
+    "【输出格式】只输出一个 JSON 对象，不要 Markdown 代码块、不要解释：",
+    '{"pages":["【她】第一段（如带操作标记则写在最前面）","第二段旁白或【你】","…"],"memorySentence":"她事后会记住的一句短话（可选，≤60字，不要编造数字）"}',
+    "禁止输出 money / effects / stats / state / deltas / inventory 等字段；一切数值与结果由服务端裁决。",
+  ]
+    .filter((line, index, arr) => !(line === "" && arr[index - 1] === ""))
+    .join("\n");
+
+  return {
+    purpose: "free_turn",
+    kind: "narration",
+    formatVersion: 2,
+    saveId: input.saveId,
+    sessionId: input.sessionId,
+    turnId: input.turnId,
+    turnNo: input.turnNo,
+    playerName: input.playerName,
+    npc: {
+      id: npc.id,
+      name: npc.name,
+      age: npc.age,
+      gender: npc.gender,
+      title: npc.title,
+      tags: [...npc.tags],
+      isMinor: minor,
+    },
+    relationship: { ...rel },
+    condition: {
+      conscious: npc.condition.conscious,
+      restrained: npc.condition.restrained,
+      hidden: npc.condition.hidden,
+    },
+    location: {
+      sceneName: input.sceneName,
+      anchorName: input.anchorName,
+      timeText: input.timeText,
+    },
+    nearby: [...input.nearby],
+    memories: [...input.memories],
+    recentTurns: input.recentTurns.map((t) => ({ ...t })),
+    playerText: input.playerText,
+    limits: {
+      maxPages: FREE_TURN_MAX_PAGES,
+      maxCharsPerPage: FREE_TURN_MAX_PAGE_CHARS,
+      maxTotalChars: FREE_TURN_MAX_TOTAL_CHARS,
+      maxMemoryChars: FREE_TURN_MAX_MEMORY_CHARS,
+      timeoutSec: STORY_TURN_TIMEOUT_SEC,
+      stateMutable: false,
+      opsMode: "proposal-only",
+    },
+    outputFormat: {
+      type: "json",
+      keys: ["pages", "memorySentence"],
+      protocol: "第一页开头可带 [[ops]]{...}[[/ops]] 操作标记；social 提议轻量变化，hard 只登记动作意图交系统判定",
+    },
+    instructions,
+  };
+}
