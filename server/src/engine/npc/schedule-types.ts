@@ -31,6 +31,9 @@ export type ScheduleKind =
   | "homemaker"
   | "freelancer"
   | "generic"
+  | "office_worker"
+  | "day_worker"
+  | "school_student"
   | "lin";
 
 /** 一个时间块：在若干抽象场所中按权重抽一个 */

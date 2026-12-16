@@ -52,9 +52,10 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-function defaultSuggestions(npcAge: number): string[] {
+function defaultSuggestions(npcAge: number, adultMode = true): string[] {
   const base = ["聊两句", "问在忙什么", "夸一句", "今天过得怎么样"];
-  if (npcAge >= 18) base.push("可以加个微信吗", "请喝杯奶茶");
+  // 成人模式关闭时隐藏亲近向入口（未成年在任何设置下都不出现）
+  if (npcAge >= 18 && adultMode) base.push("可以加个微信吗", "请喝杯奶茶");
   return base;
 }
 
@@ -344,6 +345,7 @@ export function App() {
   const [saves, setSaves] = useState<SaveRow[]>([]);
   const [nameInput, setNameInput] = useState("陈默");
   const [gender, setGender] = useState<"m" | "f">("m");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   // 场景
   const [saveId, setSaveId] = useState<number | null>(null);
@@ -370,7 +372,10 @@ export function App() {
   const [toast, setToast] = useState("");
   const [apiOpen, setApiOpen] = useState(false);
   const [phoneOpen, setPhoneOpen] = useState(false);
-  const [phoneInitialApp, setPhoneInitialApp] = useState<"vehicle" | null>(null);
+  const [phoneInitialApp, setPhoneInitialApp] = useState<"vehicle" | "chat" | "wallet" | "status" | null>(null);
+  // 通知（Wave 5）
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<ApiResponse<typeof api, "getNotifications"> | null>(null);
   const [transportPlans, setTransportPlans] = useState<TransportPlansView | null>(null);
   // 地图（Wave 3）：城市/片区两级，视角按存档存 localStorage mapView:<saveId>
   const [mapLevel, setMapLevel] = useState<"city" | "district" | null>(null);
@@ -412,6 +417,46 @@ export function App() {
     setPeople(p);
     setTravel(t);
   }, [saveId]);
+
+  const openNotifications = useCallback(async () => {
+    if (saveId === null) return;
+    setNotifOpen(true);
+    try {
+      setNotifications(await api.getNotifications({ saveId }));
+    } catch (e) {
+      setToast(errText(e));
+    }
+  }, [saveId]);
+
+  const jumpNotification = useCallback(
+    async (item: { id: number; target: string | null }) => {
+      if (saveId === null) return;
+      try {
+        await api.markNotificationsRead({ saveId, ids: [item.id] });
+        setNotifications(await api.getNotifications({ saveId }));
+        await refreshGame();
+      } catch {
+        /* 标记失败不阻塞跳转 */
+      }
+      setNotifOpen(false);
+      if (item.target === "wallet" || item.target === "chat" || item.target === "status" || item.target === "police") {
+        setPhoneInitialApp(item.target === "police" ? "status" : item.target);
+        setPhoneOpen(true);
+      }
+    },
+    [saveId, refreshGame],
+  );
+
+  const markAllNotifications = useCallback(async () => {
+    if (saveId === null) return;
+    try {
+      await api.markNotificationsRead({ saveId });
+      setNotifications(await api.getNotifications({ saveId }));
+      await refreshGame();
+    } catch (e) {
+      setToast(errText(e));
+    }
+  }, [saveId, refreshGame]);
 
   /** 把已就绪的场景图写入本机缓存（@v<version> + 无版本别名供快速命中）并显示 */
   const adoptSceneImage = useCallback(async (sceneId: string, url: string, version?: number) => {
@@ -825,13 +870,35 @@ export function App() {
     setBusy(true);
     setError("");
     try {
-      const nextSlot = Math.min(20, saves.reduce((m, s) => Math.max(m, s.slot), 0) + 1);
+      const maxSlot = saves.reduce((m, s) => Math.max(m, s.slot), 0);
+      if (maxSlot >= 20) {
+        setError("档位已满（20 个），先删掉一个旧档再新建。");
+        return;
+      }
+      const nextSlot = maxSlot + 1;
       const res = await api.createSave({
         playerName: nameInput.trim().slice(0, 20) || "陈默",
         gender,
         slot: nextSlot,
       });
       await openSave(res.saveId);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteSaveFromLanding(id: number) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.deleteSave({ saveId: id });
+      setConfirmDeleteId(null);
+      const res = await api.listSaves({});
+      setSaves(res.saves);
+      setToast("存档已删除");
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -1170,20 +1237,44 @@ export function App() {
                 <div className="section-cap">继续故事</div>
                 <div className="save-list">
                   {saves.map((s) => (
-                    <button key={s.saveId} className="save-card" disabled={busy} onClick={() => openSave(s.saveId)}>
-                      <span className={`save-avatar ${paletteClass(`save:${s.saveId}`)}`}>{initialOf(s.playerName)}</span>
-                      <span className="save-info">
-                        <span className="save-name">
-                          {s.playerName} · {s.name}
+                    <div key={s.saveId} className="save-card-wrap">
+                      <button className="save-card" disabled={busy} onClick={() => openSave(s.saveId)}>
+                        <span className={`save-avatar ${paletteClass(`save:${s.saveId}`)}`}>{initialOf(s.playerName)}</span>
+                        <span className="save-info">
+                          <span className="save-name">
+                            {s.playerName} · {s.name}
+                          </span>
+                          <span className="save-meta">
+                            {s.currentSceneName} · {s.timeText} · 档位 {s.slot}
+                          </span>
                         </span>
-                        <span className="save-meta">
-                          {s.currentSceneName} · {s.timeText} · 档位 {s.slot}
+                        <span className="save-enter">
+                          进入 <IconChevronRight />
                         </span>
-                      </span>
-                      <span className="save-enter">
-                        进入 <IconChevronRight />
-                      </span>
-                    </button>
+                      </button>
+                      {confirmDeleteId === s.saveId ? (
+                        <span className="save-delete-confirm">
+                          <button
+                            className="btn-danger small"
+                            disabled={busy}
+                            onClick={() => void deleteSaveFromLanding(s.saveId)}
+                          >
+                            确认删除
+                          </button>
+                          <button className="btn-ghost small" disabled={busy} onClick={() => setConfirmDeleteId(null)}>
+                            取消
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          className="btn-ghost small save-delete"
+                          disabled={busy}
+                          onClick={() => setConfirmDeleteId(s.saveId)}
+                        >
+                          删除
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
               </section>
@@ -1312,6 +1403,14 @@ export function App() {
                 账单未缴 <b>{game.billsSummary.unpaidCount} 张</b>
               </span>
             )}
+            {p.wanted && (
+              <span className="res-chip warn">
+                被通缉
+              </span>
+            )}
+            <button className="res-chip chip-btn" onClick={() => void openNotifications()} aria-label="打开通知">
+              通知{game.unreadNotifications > 0 ? <b>{game.unreadNotifications}</b> : ""}
+            </button>
             {p.injuries.length > 0 && (
               <span className="res-chip warn">
                 伤势 <b>{p.injuries.join("、")}</b>
@@ -1419,6 +1518,7 @@ export function App() {
           />
         )}
         <Dock
+          phoneBadge={game.unreadNotifications}
           active={phoneOpen ? "phone" : mapLevel ? "map" : "scene"}
           onMap={() => void openCityMap()}
           onScene={() => {
@@ -1460,10 +1560,64 @@ export function App() {
               setApiOpen(true);
             }}
             apiEnabled={apiCfg.enabled && apiCfg.apiKey.trim().length > 0}
+            notificationsUnread={game.unreadNotifications}
+            onOpenNotifications={() => {
+              setPhoneOpen(false);
+              void openNotifications();
+            }}
           />
         )}
         {apiOpen && (
           <ApiSheet initial={apiCfg} onSave={saveApiCfgAndClose} onClose={() => setApiOpen(false)} />
+        )}
+        {notifOpen && (
+          <div className="phone-mask" onClick={() => setNotifOpen(false)}>
+            <div className="phone-panel notif-panel" onClick={(e) => e.stopPropagation()}>
+              <div className="phone-grab" />
+              <header className="phone-top">
+                <span className="phone-back-spacer" />
+                <div className="phone-title">通知</div>
+                <div className="phone-status">
+                  {notifications && notifications.unread > 0 ? `${notifications.unread} 条未读` : "没有未读"}
+                </div>
+                <button className="phone-close" onClick={() => setNotifOpen(false)} aria-label="关闭通知">
+                  ✕
+                </button>
+              </header>
+              <main className="phone-sub">
+                {!notifications && <div className="empty-state">正在加载通知…</div>}
+                {notifications && notifications.items.length === 0 && (
+                  <div className="empty-state">还没有通知。账单、治安和系统消息会出现在这里。</div>
+                )}
+                {notifications?.items.map((item) => (
+                  <button
+                    key={item.id}
+                    className={`notif-row ${item.read ? "" : "unread"}`}
+                    onClick={() => void jumpNotification(item)}
+                  >
+                    <span className="notif-dot" />
+                    <span className="notif-text">{item.text}</span>
+                    <span className="notif-target">
+                      {item.target === "wallet"
+                        ? "钱包 ›"
+                        : item.target === "chat"
+                          ? "微聊 ›"
+                          : item.target === "police"
+                            ? "治安 ›"
+                            : ""}
+                    </span>
+                  </button>
+                ))}
+                {notifications && notifications.unread > 0 && (
+                  <div className="life-btn-row">
+                    <button className="btn-ghost" onClick={() => void markAllNotifications()}>
+                      全部标为已读
+                    </button>
+                  </div>
+                )}
+              </main>
+            </div>
+          </div>
         )}
         {toast && <div className="toast">{toast}</div>}
       </div>
@@ -1639,7 +1793,12 @@ export function App() {
           {showInputDock && (
             <>
               <div className="chip-row">
-                {(suggestions.length > 0 ? suggestions : defaultSuggestions(story.npc.age)).map((s) => (
+                {(suggestions.length > 0
+                  ? suggestions.filter(
+                      (s) => game?.settings.adultMode !== false || (!s.includes("微信") && !s.includes("奶茶")),
+                    )
+                  : defaultSuggestions(story.npc.age, game?.settings.adultMode !== false)
+                ).map((s) => (
                   <button key={s} className="chip" disabled={busy} onClick={() => sendInput(s)}>
                     {s}
                   </button>

@@ -125,8 +125,8 @@ test("食物与售卖点：三处售卖点有货，其它场景不出售", () =>
   assert.deepEqual(foodsAtScene("scene_univ_dorm_3"), []);
 });
 
-test("玩家出租屋场景：14 个场景，合租小屋 fixedOnly 且 0 人", () => {
-  assert.equal(Object.keys(SCENES).length, 14);
+test("玩家出租屋场景：440 个场景，合租小屋 fixedOnly 且 0 人", () => {
+  assert.equal(Object.keys(SCENES).length, 440);
   const rental = SCENES.scene_oldtown_rental!;
   assert.equal(rental.name, "站前·合租小屋");
   assert.equal(rental.type, "residence_interior");

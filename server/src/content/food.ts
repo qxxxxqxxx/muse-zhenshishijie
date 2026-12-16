@@ -33,8 +33,25 @@ export const FOOD_SHOPS: Record<string, string[]> = {
   scene_oldtown_street: ["food_rice_ball", "food_bread", "food_water", "item_milk_tea", "food_beef_noodles"],
 };
 
-export function foodsAtScene(sceneId: string): FoodDef[] {
-  return (FOOD_SHOPS[sceneId] ?? []).map((id) => FOODS[id]!).filter(Boolean);
+/**
+ * 按场景类型售卖（Wave 7 平衡/可用性）：Wave 6 扩到 440 场景后，
+ * 若只认 3 个手写售卖点，玩家在 7 片区绝大多数地方买不到吃的。
+ * 手写售卖点优先（原 3 处菜单不变），其余按类型给菜单。
+ */
+export const FOOD_SHOP_TYPES: Record<string, string[]> = {
+  convenience_store: ["food_rice_ball", "food_bread", "food_instant_noodles", "food_water", "item_milk_tea"],
+  supermarket: ["food_rice_ball", "food_bread", "food_instant_noodles", "food_water"],
+  canteen: ["food_canteen_set", "food_beef_noodles", "food_water"],
+  restaurant: ["food_canteen_set", "food_beef_noodles", "food_water", "item_milk_tea"],
+  cafe: ["food_bread", "food_water", "item_milk_tea"],
+  milk_tea: ["item_milk_tea", "food_water"],
+  commercial_street: ["food_rice_ball", "food_bread", "food_water", "item_milk_tea", "food_beef_noodles"],
+  mall: ["food_canteen_set", "food_beef_noodles", "food_water", "item_milk_tea"],
+};
+
+export function foodsAtScene(sceneId: string, sceneType?: string): FoodDef[] {
+  const ids = FOOD_SHOPS[sceneId] ?? (sceneType ? FOOD_SHOP_TYPES[sceneType] : undefined) ?? [];
+  return ids.map((id) => FOODS[id]!).filter(Boolean);
 }
 
 export function foodOf(itemId: string): FoodDef | null {

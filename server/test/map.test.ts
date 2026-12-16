@@ -11,7 +11,7 @@ import {
 } from "../src/content/map.ts";
 import { SCENES } from "../src/content/world.ts";
 
-test("城市图：7 片区坐标在 0–1、九宫格 tile 不重复、仅老城/大学城开放", () => {
+test("城市图：7 片区坐标在 0–1、九宫格 tile 不重复、七片区全部开放", () => {
   assert.equal(DISTRICTS.length, 7);
   assert.equal(MAP_TILE_COUNT, 9);
   const tiles = new Set<number>();
@@ -25,7 +25,7 @@ test("城市图：7 片区坐标在 0–1、九宫格 tile 不重复、仅老城
   }
   assert.deepEqual(
     DISTRICTS.filter((d) => d.available).map((d) => d.id).sort(),
-    ["oldtown", "university"],
+    ["anping", "binjiang", "downtown", "linjiangtown", "liuxi", "oldtown", "university"],
   );
   // 方案坐标抽查
   assert.deepEqual([districtOf("university")!.x, districtOf("university")!.y], [0.2, 0.22]);
@@ -36,11 +36,11 @@ test("城市图：7 片区坐标在 0–1、九宫格 tile 不重复、仅老城
   }
 });
 
-test("片区热点：14 场景全覆盖、id 存在于 world、坐标 0–1、片区归属一致", () => {
+test("片区热点：440 场景全覆盖、id 存在于 world、坐标 0–1、片区归属一致、主要热点标记", () => {
   const all = Object.entries(DISTRICT_HOTSPOTS).flatMap(([districtId, hs]) =>
     hs.map((h) => ({ districtId, ...h })),
   );
-  assert.equal(all.length, 14);
+  assert.equal(all.length, 440);
   assert.equal(all.length, Object.keys(SCENES).length);
   const seen = new Set<string>();
   for (const h of all) {
@@ -48,6 +48,7 @@ test("片区热点：14 场景全覆盖、id 存在于 world、坐标 0–1、�
     assert.ok(scene, `热点场景不存在 ${h.sceneId}`);
     assert.equal(scene!.districtId, h.districtId, `${h.sceneId} 片区归属`);
     assert.ok(h.x >= 0 && h.x <= 1 && h.y >= 0 && h.y <= 1, `${h.sceneId} 坐标`);
+    assert.equal(typeof h.major, "boolean", `${h.sceneId} major`);
     assert.ok(!seen.has(h.sceneId), `${h.sceneId} 重复热点`);
     seen.add(h.sceneId);
   }
@@ -58,13 +59,21 @@ test("片区热点：14 场景全覆盖、id 存在于 world、坐标 0–1、�
   assert.deepEqual([rental.x, rental.y], [0.34, 0.7]);
 });
 
-test("场景计数与未开放片区：老城 7/大学城 7，其余 0 且无热点", () => {
-  assert.equal(sceneCountOf("oldtown"), 7);
-  assert.equal(sceneCountOf("university"), 7);
+test("场景计数：七片区 40/20/100/90/70/65/55，热点数与场景数一致", () => {
+  const expected: Record<string, number> = {
+    oldtown: 40,
+    university: 20,
+    downtown: 100,
+    binjiang: 90,
+    anping: 70,
+    linjiangtown: 65,
+    liuxi: 55,
+  };
   for (const d of DISTRICTS) {
-    if (d.available) continue;
-    assert.equal(sceneCountOf(d.id), 0, d.id);
-    assert.deepEqual(hotspotsOf(d.id), [], d.id);
+    assert.equal(sceneCountOf(d.id), expected[d.id], d.id);
+    assert.equal(hotspotsOf(d.id).length, expected[d.id], `${d.id} hotspots`);
+    assert.ok(hotspotsOf(d.id).some((h) => h.major), `${d.id} 应有主要热点`);
+    assert.ok(hotspotsOf(d.id).filter((h) => h.major).length < expected[d.id]!, `${d.id} 主要热点应少于全部`);
   }
   assert.equal(districtOf("不存在的片区"), undefined);
 });

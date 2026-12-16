@@ -5,10 +5,10 @@
  * 性能：全城 5 万居民按片区懒生成「轻档案索引」（LRU）；查询只遍历当前场景的候选倒排列表；
  * 结果按（seed, 场景, 分钟）缓存；同一分钟重复查看一致，换天/换时段自然浮动。
  */
-import { mix32, seededRandom, clamp } from "../rng.ts";
+import { mix32, seededRandom, clamp, Rng } from "../rng.ts";
 import { dayIndex, minuteOfDay, isWeekend } from "../time.ts";
 import { SCENES } from "../../content/world.ts";
-import { generateNpcProfile, avatarIdOf, isAuthoredNpc, type NpcProfile } from "./profile.ts";
+import { generateResidentLightBase, avatarIdOf, type ResidentLightBase } from "./profile.ts";
 import {
   SCENE_TYPE_CAPACITY,
   SCENE_CAPACITY_OVERRIDES,
@@ -17,7 +17,10 @@ import {
   CLASS_ROSTERS,
   DISTRICT_QUOTA,
   DISTRICT_PLACE_SCENE,
+  DISTRICT_SCENE_POOLS,
   SPECIAL_RESIDENT_IDS,
+  type ScenePoolEntry,
+  type WorkCategory,
   type CapacityRule,
   type FixedSlotDef,
 } from "../../content/presence.ts";
@@ -41,6 +44,8 @@ export interface ResidentLight {
   homeSceneId: string | null;
   workSceneId: string | null;
   hangoutSceneIds: string[];
+  /** Wave 6 新片区：日程抽象场所对应的具体场景（每人确定性分配） */
+  placeSceneIds?: Partial<Record<PlaceTag, string>>;
 }
 
 export interface DistrictIndex {
@@ -99,10 +104,90 @@ function pickHangouts(seed: string, npcId: string, districtId: string): string[]
   return chosen;
 }
 
-function deriveKindAndPlaces(
-  profile: NpcProfile,
+// Wave 6 候选池：累积权重预计算，单居民用一个 Rng 顺序取数，避免逐次字符串哈希。
+interface CumulativePool {
+  entries: ScenePoolEntry[];
+  cumulative: number[];
+  total: number;
+}
+function cumulativePool(entries: ScenePoolEntry[]): CumulativePool {
+  const cumulative: number[] = [];
+  let total = 0;
+  for (const entry of entries) {
+    total += entry.weight;
+    cumulative.push(total);
+  }
+  return { entries, cumulative, total };
+}
+const POOL_INDEX = new Map<string, {
+  hangout: CumulativePool;
+  home: CumulativePool;
+  work: Record<WorkCategory, CumulativePool>;
+  place: Partial<Record<PlaceTag, CumulativePool>>;
+}>();
+for (const [districtId, pools] of Object.entries(DISTRICT_SCENE_POOLS)) {
+  POOL_INDEX.set(districtId, {
+    hangout: cumulativePool(pools.hangout),
+    home: cumulativePool(pools.home),
+    work: Object.fromEntries(
+      Object.entries(pools.work).map(([category, entries]) => [category, cumulativePool(entries)]),
+    ) as Record<WorkCategory, CumulativePool>,
+    place: Object.fromEntries(
+      Object.entries(pools.place).map(([place, entries]) => [place, cumulativePool(entries ?? [])]),
+    ) as Partial<Record<PlaceTag, CumulativePool>>,
+  });
+}
+function pickPool(rng: Rng, pool: CumulativePool | undefined, exclude?: Set<string>): string | null {
+  if (!pool || pool.total <= 0) return null;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const roll = rng.next() * pool.total;
+    let lo = 0;
+    let hi = pool.cumulative.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pool.cumulative[mid]! <= roll) lo = mid + 1;
+      else hi = mid;
+    }
+    const sceneId = pool.entries[lo]!.sceneId;
+    if (!exclude?.has(sceneId)) return sceneId;
+  }
+  return pool.entries.find((entry) => !exclude?.has(entry.sceneId))?.sceneId ?? null;
+}
+function pickExpandedHangouts(
+  seed: string,
+  npcId: string,
   districtId: string,
-): { kind: ScheduleKind; workSceneId: string | null; homeSceneId: string | null } {
+  legacy: string[],
+  sharedRng?: Rng,
+): string[] {
+  const pool = POOL_INDEX.get(districtId)?.hangout;
+  if (!pool) return legacy;
+  const rng = sharedRng ?? new Rng(mix32(seed, npcId, "wave6-hangouts"));
+  const chosen = [...legacy];
+  const exclude = new Set(chosen);
+  const extra = districtId === "oldtown" || districtId === "university"
+    ? 2 + Math.floor(rng.next() * 2)
+    : 3 + Math.floor(rng.next() * 3);
+  for (let i = 0; i < extra; i += 1) {
+    const sceneId = pickPool(rng, pool, exclude);
+    if (!sceneId) break;
+    chosen.push(sceneId);
+    exclude.add(sceneId);
+  }
+  return chosen;
+}
+
+function deriveKindAndPlaces(
+  profile: ResidentLightBase,
+  districtId: string,
+  seed: string,
+  sharedRng?: Rng,
+): {
+  kind: ScheduleKind;
+  workSceneId: string | null;
+  homeSceneId: string | null;
+  placeSceneIds?: Partial<Record<PlaceTag, string>>;
+} {
   const id = profile.id;
   const t = profile.title;
   if (id === "npc_lin") return { kind: "lin", workSceneId: null, homeSceneId: "scene_xingfuli_b3_502" };
@@ -137,6 +222,42 @@ function deriveKindAndPlaces(
     return { kind: "commuter", workSceneId: null, homeSceneId: null };
   }
 
+  // Wave 6 新片区：按身份分配具体工作/住处/日程落点，居民分布到全片区场景。
+  if (districtId !== "oldtown") {
+    const pools = POOL_INDEX.get(districtId);
+    const rng = sharedRng ?? new Rng(mix32(seed, id, "wave6-places"));
+    const placeSceneIds: Partial<Record<PlaceTag, string>> = {};
+    for (const place of ["street", "gate", "alley", "trash", "building", "canteen", "convenience", "road", "dorm", "class"] as PlaceTag[]) {
+      const sceneId = pickPool(rng, pools?.place[place]);
+      if (sceneId) placeSceneIds[place] = sceneId;
+    }
+    const homeSceneId = pickPool(rng, pools?.home);
+    const workCategory: WorkCategory | null =
+      t.includes("医生") || t.includes("护士") ? "medical"
+      : t.includes("教师") || t.includes("老师") ? "education"
+      : t.includes("公务员") ? "public"
+      : t.includes("银行") || t.includes("工程师") || t.includes("设计师") || t.includes("上班族") || t.includes("公司职员") ? "office"
+      : t.includes("工厂") ? "industrial"
+      : t.includes("物流") ? "logistics"
+      : t.includes("农户") || t.includes("合作社") ? "agriculture"
+      : t.includes("店主") ? "retail"
+      : t.includes("店员") || t.includes("服务员") || t.includes("摊主") || t.includes("收银") ? "service"
+      : t.includes("职工") ? "industrial"
+      : null;
+    const workSceneId = workCategory ? pickPool(rng, pools?.work[workCategory]) : null;
+    let kind: ScheduleKind = "generic";
+    if (t.includes("小学生") || t.includes("初中生") || t.includes("高中生") || t.includes("中专生")) kind = "school_student";
+    else if (t.includes("大学生") || t.includes("研究生")) kind = "school_student";
+    else if (t.includes("骑手")) kind = "rider";
+    else if (t.includes("退休")) kind = "retiree";
+    else if (t.includes("主妇")) kind = "homemaker";
+    else if (t.includes("自由职业")) kind = "freelancer";
+    else if (workCategory === "industrial" || workCategory === "logistics" || workCategory === "agriculture") kind = "day_worker";
+    else if (workCategory === "service" || workCategory === "retail") kind = "service";
+    else if (workCategory) kind = "office_worker";
+    return { kind, workSceneId, homeSceneId, placeSceneIds };
+  }
+
   // 老城
   if (t.includes("大学生") || t.includes("研究生")) {
     return { kind: "college_live_home", workSceneId: null, homeSceneId: null };
@@ -164,21 +285,36 @@ function deriveKindAndPlaces(
   return { kind: "generic", workSceneId: null, homeSceneId: null };
 }
 
-function toLight(profile: NpcProfile, districtId: string, seed: string): ResidentLight {
-  const { kind, workSceneId, homeSceneId } = deriveKindAndPlaces(profile, districtId);
+function toLight(profile: ResidentLightBase, districtId: string, seed: string): ResidentLight {
+  const sharedRng = districtId === "oldtown" || districtId === "university"
+    ? undefined
+    : new Rng(mix32(seed, profile.id, "wave6-places"));
+  const { kind, workSceneId, homeSceneId, placeSceneIds } = deriveKindAndPlaces(
+    profile,
+    districtId,
+    seed,
+    sharedRng,
+  );
   return {
     id: profile.id,
     name: profile.name,
     gender: profile.gender,
     age: profile.age,
     title: profile.title,
-    trait: profile.tags[0] ?? profile.title,
+    trait: profile.trait,
     appearanceScore: profile.appearanceScore,
     kind,
-    authored: isAuthoredNpc(profile.id),
+    authored: profile.authored,
     homeSceneId,
     workSceneId,
-    hangoutSceneIds: pickHangouts(seed, profile.id, districtId),
+    hangoutSceneIds: pickExpandedHangouts(
+      seed,
+      profile.id,
+      districtId,
+      pickHangouts(seed, profile.id, districtId),
+      sharedRng,
+    ),
+    ...(placeSceneIds ? { placeSceneIds } : {}),
   };
 }
 
@@ -197,22 +333,27 @@ export function getDistrictIndex(seed: string, districtId: string): DistrictInde
   const quota = DISTRICT_QUOTA[districtId] ?? 0;
   for (let i = 0; i < quota; i += 1) {
     const npcId = `npc_${districtId}_${String(i + 1).padStart(4, "0")}`;
-    const profile = generateNpcProfile(seed, npcId, districtId);
+    const profile = generateResidentLightBase(seed, npcId, districtId);
     residents.set(npcId, toLight(profile, districtId, seed));
   }
   for (const npcId of SPECIAL_RESIDENT_IDS[districtId] ?? []) {
     if (residents.has(npcId)) continue;
-    const profile = generateNpcProfile(seed, npcId, districtId);
+    const profile = generateResidentLightBase(seed, npcId, districtId);
     residents.set(npcId, toLight(profile, districtId, seed));
   }
 
   const byScene = new Map<string, ResidentLight[]>();
+  const placeKeys: PlaceTag[] = ["street", "gate", "alley", "trash", "building", "canteen", "convenience", "road", "dorm", "class"];
   for (const light of residents.values()) {
-    const scenes = new Set<string>();
-    if (light.homeSceneId && SCENES[light.homeSceneId]) scenes.add(light.homeSceneId);
-    if (light.workSceneId && SCENES[light.workSceneId]) scenes.add(light.workSceneId);
-    for (const sceneId of light.hangoutSceneIds) {
-      if (SCENES[sceneId]) scenes.add(sceneId);
+    const scenes: string[] = [];
+    const addScene = (sceneId: string | null | undefined) => {
+      if (sceneId && SCENES[sceneId] && !scenes.includes(sceneId)) scenes.push(sceneId);
+    };
+    addScene(light.homeSceneId);
+    addScene(light.workSceneId);
+    for (const sceneId of light.hangoutSceneIds) addScene(sceneId);
+    if (light.placeSceneIds) {
+      for (const place of placeKeys) addScene(light.placeSceneIds[place]);
     }
     for (const sceneId of scenes) {
       let list = byScene.get(sceneId);
@@ -373,8 +514,7 @@ export function scheduledSceneOf(
     const hRoll = seededRandom(seed, light.id, "hang", day, idx);
     return light.hangoutSceneIds[Math.floor(hRoll * light.hangoutSceneIds.length)] ?? null;
   }
-  const mapped = DISTRICT_PLACE_SCENE[districtId]?.[place];
-  return mapped ?? null;
+  return light.placeSceneIds?.[place] ?? DISTRICT_PLACE_SCENE[districtId]?.[place] ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -529,7 +669,7 @@ export function getScenePresence(seed: string, sceneId: string, absMinute: numbe
   for (const entry of fixed) {
     let light = index.residents.get(entry.npcId);
     if (!light) {
-      const profile = generateNpcProfile(seed, entry.npcId, districtId);
+      const profile = generateResidentLightBase(seed, entry.npcId, districtId);
       light = toLight(profile, districtId, seed);
     }
     people.push(makePerson(seed, light, entry.role, true));

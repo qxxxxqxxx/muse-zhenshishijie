@@ -70,11 +70,14 @@ export function Dock({
   onMap,
   onScene,
   onPhone,
+  phoneBadge = 0,
 }: {
   active: DockKey;
   onMap: () => void;
   onScene: () => void;
   onPhone: () => void;
+  /** 手机未读通知数（Wave 5 红点） */
+  phoneBadge?: number;
 }) {
   return (
     <nav className="dock" aria-label="底部导航">
@@ -89,6 +92,7 @@ export function Dock({
       <button className={`dock-btn ${active === "phone" ? "on" : ""}`} onClick={onPhone}>
         <IconPhone />
         手机
+        {phoneBadge > 0 && <span className="dock-badge">{phoneBadge > 99 ? "99+" : phoneBadge}</span>}
       </button>
     </nav>
   );

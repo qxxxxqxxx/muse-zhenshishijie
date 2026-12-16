@@ -169,6 +169,33 @@ export async function imageCacheCount(): Promise<number> {
   });
 }
 
+/** 缓存条数 + 占用字节（Wave 7 设置页显示包体/缓存占用） */
+export async function imageCacheStats(): Promise<{ count: number; bytes: number }> {
+  const db = await openDb();
+  if (!db) return { count: 0, bytes: 0 };
+  return new Promise((resolve) => {
+    try {
+      let count = 0;
+      let bytes = 0;
+      const req = db.transaction(STORE, "readonly").objectStore(STORE).openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve({ count, bytes });
+          return;
+        }
+        const entry = cursor.value as CacheEntry;
+        count += 1;
+        bytes += entry?.size ?? entry?.blob?.size ?? 0;
+        cursor.continue();
+      };
+      req.onerror = () => resolve({ count, bytes });
+    } catch {
+      resolve({ count: 0, bytes: 0 });
+    }
+  });
+}
+
 /** 清空本机图片缓存（设置页）；之后头像/地图/场景图会重新拉取 */
 export async function clearImageCache(): Promise<void> {
   for (const url of objectUrls.values()) URL.revokeObjectURL(url);

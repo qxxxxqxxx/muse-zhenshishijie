@@ -6,6 +6,7 @@
  *  - areaId 相同的锚点之间可自由走动/搬运/藏匿；areaReach 表示同一片可步行关联的街区（如小区 ↔ 门口商业街）。
  */
 import type { WorldObject } from "../engine/story/types.ts";
+import { EXPANDED_SCENES } from "./world-expand.generated.ts";
 
 export interface SceneDef {
   id: string;
@@ -30,7 +31,7 @@ export interface AnchorDef {
   lighting: "bright" | "dim" | "dark";
 }
 
-export const SCENES: Record<string, SceneDef> = {
+const LEGACY_SCENES: Record<string, SceneDef> = {
   // 老城·站前
   scene_oldtown_street: {
     id: "scene_oldtown_street",
@@ -134,7 +135,7 @@ export const SCENES: Record<string, SceneDef> = {
   },
 };
 
-export const ANCHORS: Record<string, AnchorDef> = {
+const LEGACY_ANCHORS: Record<string, AnchorDef> = {
   // —— 站前商业街 ——
   a_street: {
     id: "a_street",
@@ -355,10 +356,131 @@ export const ANCHORS: Record<string, AnchorDef> = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// Wave 6 扩容展开：生成元组 → 场景 / 锚点 / 物件（现有 14 场景不改）
+// ---------------------------------------------------------------------------
+
+interface ExpandedAnchorSpec {
+  label: string;
+  suffix: string;
+  tags: string[];
+  indoor: boolean;
+  private: boolean;
+  lighting: AnchorDef["lighting"];
+  object: [slug: string, name: string, type: string, tags: string[]];
+  secondary?: [suffix: string, tags: string[], isPrivate: boolean];
+}
+
+const EXPANDED_ANCHOR_SPECS: Record<string, ExpandedAnchorSpec> = {
+  commercial_street: { label: "商业街", suffix: "街口", tags: ["公共", "室外", "街道", "商业"], indoor: false, private: false, lighting: "bright", object: ["sign", "街牌", "misc", ["标识"]] },
+  alley: { label: "街巷", suffix: "巷口", tags: ["公共", "室外", "后巷", "可藏"], indoor: false, private: false, lighting: "dim", object: ["trash_bin", "垃圾桶", "container", ["容器", "可藏"]] },
+  residential_gate: { label: "小区门口", suffix: "", tags: ["小区", "室外", "门岗"], indoor: false, private: false, lighting: "bright", object: ["gate", "小区大门", "door", ["门"]] },
+  residential_building: { label: "居民楼", suffix: "", tags: ["小区", "楼下", "室外"], indoor: false, private: false, lighting: "dim", object: ["mailbox", "信报箱", "container", ["容器", "可开"]] },
+  residence_interior: { label: "住处", suffix: "客厅", tags: ["室内", "住宅", "客厅"], indoor: true, private: true, lighting: "bright", object: ["drawer", "客厅抽屉", "container", ["容器", "可开"]], secondary: ["卧室", ["室内", "住宅", "卧室"], true] },
+  residential_corner: { label: "小区角落", suffix: "", tags: ["小区", "室外", "角落"], indoor: false, private: false, lighting: "dim", object: ["trash_bin", "垃圾桶", "container", ["容器", "可藏"]] },
+  convenience_store: { label: "便利店", suffix: "门口", tags: ["商业", "室外", "店门口"], indoor: false, private: false, lighting: "bright", object: ["fridge", "冷柜", "container", ["容器", "可开"]], secondary: ["收银台", ["商业", "室内", "店铺"], false] },
+  restaurant: { label: "餐馆", suffix: "大厅", tags: ["商业", "室内", "餐饮"], indoor: true, private: false, lighting: "bright", object: ["counter", "收银台", "furniture", ["柜台"]], secondary: ["包间", ["商业", "室内", "包间"], true] },
+  cafe: { label: "咖啡馆", suffix: "窗边", tags: ["商业", "室内", "咖啡"], indoor: true, private: false, lighting: "bright", object: ["table", "靠窗小桌", "furniture", ["桌子"]], secondary: ["里间座位", ["商业", "室内", "安静"], false] },
+  milk_tea: { label: "奶茶店", suffix: "取餐口", tags: ["商业", "室内", "茶饮"], indoor: true, private: false, lighting: "bright", object: ["counter", "取餐柜台", "furniture", ["柜台"]] },
+  supermarket: { label: "超市市场", suffix: "入口", tags: ["商业", "室内", "购物"], indoor: true, private: false, lighting: "bright", object: ["shelf", "货架", "container", ["容器", "商品"]], secondary: ["生鲜区", ["商业", "室内", "生鲜"], false] },
+  mall: { label: "商场", suffix: "中庭", tags: ["商业", "室内", "商场"], indoor: true, private: false, lighting: "bright", object: ["directory", "导览牌", "misc", ["标识"]], secondary: ["休息区", ["商业", "室内", "休息"], false] },
+  park: { label: "公园", suffix: "湖边长椅", tags: ["公共", "室外", "公园"], indoor: false, private: false, lighting: "bright", object: ["bench", "长椅", "furniture", ["座椅"]] },
+  plaza: { label: "广场", suffix: "中央", tags: ["公共", "室外", "广场"], indoor: false, private: false, lighting: "bright", object: ["bench", "广场长椅", "furniture", ["座椅"]] },
+  bus_stop: { label: "公交站", suffix: "候车亭", tags: ["公共", "室外", "交通"], indoor: false, private: false, lighting: "bright", object: ["timetable", "线路牌", "misc", ["标识"]] },
+  bank: { label: "银行", suffix: "大厅", tags: ["商业", "室内", "银行"], indoor: true, private: false, lighting: "bright", object: ["counter", "业务柜台", "furniture", ["柜台"]], secondary: ["自助区", ["商业", "室内", "自助"], false] },
+  hotel: { label: "酒店", suffix: "大堂", tags: ["商业", "室内", "住宿"], indoor: true, private: false, lighting: "bright", object: ["front_desk", "前台", "furniture", ["柜台"]], secondary: ["客房走廊", ["室内", "走廊", "住宿"], true] },
+  office_lobby: { label: "写字楼", suffix: "大堂", tags: ["商业", "室内", "办公"], indoor: true, private: false, lighting: "bright", object: ["front_desk", "物业前台", "furniture", ["柜台"]], secondary: ["电梯厅", ["室内", "电梯", "办公"], false] },
+  office: { label: "办公场所", suffix: "前台", tags: ["商业", "室内", "办公"], indoor: true, private: false, lighting: "bright", object: ["desk", "办公桌", "furniture", ["桌子"]], secondary: ["工位区", ["室内", "办公", "工位"], false] },
+  gov: { label: "政务场所", suffix: "办事大厅", tags: ["公共", "室内", "政务"], indoor: true, private: false, lighting: "bright", object: ["counter", "办事窗口", "furniture", ["柜台"]], secondary: ["等候区", ["公共", "室内", "等候"], false] },
+  hospital: { label: "医院", suffix: "候诊区", tags: ["公共", "室内", "医疗"], indoor: true, private: false, lighting: "bright", object: ["bench", "候诊长椅", "furniture", ["座椅"]], secondary: ["诊室走廊", ["室内", "医疗", "走廊"], false] },
+  library: { label: "图书馆", suffix: "阅览区", tags: ["公共", "室内", "阅读"], indoor: true, private: false, lighting: "bright", object: ["bookshelf", "书架", "container", ["容器", "书籍"]], secondary: ["自习区", ["公共", "室内", "自习"], false] },
+  stadium: { label: "体育场馆", suffix: "看台", tags: ["公共", "室外", "运动"], indoor: false, private: false, lighting: "bright", object: ["bench", "看台座椅", "furniture", ["座椅"]] },
+  internet_cafe: { label: "网咖", suffix: "前台", tags: ["商业", "室内", "上网"], indoor: true, private: false, lighting: "dim", object: ["computer", "电脑桌", "furniture", ["桌子", "电脑"]], secondary: ["包间", ["商业", "室内", "包间"], true] },
+  billiards: { label: "台球厅", suffix: "球台边", tags: ["商业", "室内", "台球"], indoor: true, private: false, lighting: "dim", object: ["pool_table", "台球桌", "furniture", ["桌子"]] },
+  bar: { label: "酒馆", suffix: "吧台", tags: ["商业", "室内", "酒馆"], indoor: true, private: false, lighting: "dim", object: ["bar_counter", "吧台", "furniture", ["柜台"]], secondary: ["卡座", ["商业", "室内", "卡座"], true] },
+  primary_school: { label: "小学", suffix: "校门口", tags: ["校园", "室外", "小学"], indoor: false, private: false, lighting: "bright", object: ["gate", "校门", "door", ["门"]] },
+  middle_school: { label: "中学", suffix: "校门口", tags: ["校园", "室外", "中学"], indoor: false, private: false, lighting: "bright", object: ["gate", "校门", "door", ["门"]] },
+  high_school: { label: "高中", suffix: "校门口", tags: ["校园", "室外", "高中"], indoor: false, private: false, lighting: "bright", object: ["gate", "校门", "door", ["门"]] },
+  vocational_school: { label: "职校", suffix: "实训楼门口", tags: ["校园", "室外", "职校"], indoor: false, private: false, lighting: "bright", object: ["notice_board", "公告栏", "misc", ["标识"]] },
+  school_gate: { label: "校门", suffix: "", tags: ["校园", "室外", "门口"], indoor: false, private: false, lighting: "bright", object: ["gate", "校门", "door", ["门"]] },
+  university_gate: { label: "大学校门", suffix: "", tags: ["校园", "室外", "门口"], indoor: false, private: false, lighting: "bright", object: ["gate", "校门", "door", ["门"]] },
+  campus_path: { label: "校园小道", suffix: "", tags: ["校园", "室外", "小路"], indoor: false, private: false, lighting: "dim", object: ["bench", "路边长椅", "furniture", ["座椅"]] },
+  dormitory: { label: "宿舍楼", suffix: "楼下", tags: ["宿舍", "楼下", "室外"], indoor: false, private: false, lighting: "dim", object: ["notice_board", "宿舍公告栏", "misc", ["标识"]], secondary: ["寝室", ["室内", "宿舍", "私密"], true] },
+  canteen: { label: "食堂", suffix: "窗口", tags: ["校园", "室内", "食堂"], indoor: true, private: false, lighting: "bright", object: ["counter", "打饭窗口", "furniture", ["柜台"]] },
+  classroom: { label: "教室", suffix: "", tags: ["校园", "室内", "教室"], indoor: true, private: false, lighting: "bright", object: ["desk", "课桌", "furniture", ["桌子"]] },
+  factory: { label: "工厂", suffix: "厂门口", tags: ["工业", "室外", "工厂"], indoor: false, private: false, lighting: "bright", object: ["gate", "厂门", "door", ["门"]], secondary: ["车间", ["室内", "工业", "车间"], false] },
+  logistics: { label: "物流场所", suffix: "装卸区", tags: ["工业", "室外", "物流"], indoor: false, private: false, lighting: "bright", object: ["crate", "周转箱", "container", ["容器"]], secondary: ["仓库", ["室内", "仓储", "物流"], false] },
+  rural: { label: "乡野", suffix: "田埂边", tags: ["乡野", "室外", "农田"], indoor: false, private: false, lighting: "bright", object: ["shed", "农具棚", "container", ["容器", "农具"]] },
+  village_gate: { label: "村口", suffix: "", tags: ["乡村", "室外", "村口"], indoor: false, private: false, lighting: "bright", object: ["notice_board", "村务公告栏", "misc", ["标识"]] },
+};
+
+export function expandedAnchorId(sceneId: string): string {
+  return `a_${sceneId.replace(/^scene_/, "")}`;
+}
+
+const expandedScenes: Record<string, SceneDef> = {};
+const expandedAnchors: Record<string, AnchorDef> = {};
+const expandedAnchorObjects: Record<string, WorldObject[]> = {};
+
+for (const [sceneId, name, districtId, type, , , , areaId] of EXPANDED_SCENES) {
+  const spec = EXPANDED_ANCHOR_SPECS[type] ?? EXPANDED_ANCHOR_SPECS.commercial_street!;
+  const anchorId = expandedAnchorId(sceneId);
+  expandedScenes[sceneId] = { id: sceneId, name, districtId, type, defaultAnchorId: anchorId };
+  expandedAnchors[anchorId] = {
+    id: anchorId,
+    name: spec.suffix && !name.endsWith(spec.suffix) ? `${name}${spec.suffix}` : name,
+    districtId,
+    aliases: [spec.label, name],
+    sceneId,
+    areaId,
+    tags: [...spec.tags],
+    indoor: spec.indoor,
+    private: spec.private,
+    lighting: spec.lighting,
+  };
+  const [objectSlug, objectName, objectType, objectTags] = spec.object;
+  expandedAnchorObjects[anchorId] = [
+    {
+      id: `obj_${sceneId.replace(/^scene_/, "")}_${objectSlug}`,
+      name: objectName,
+      aliases: [objectName],
+      type: objectType,
+      tags: [...objectTags],
+      state: objectType === "door" ? { locked: false } : {},
+      atAnchorId: anchorId,
+    },
+  ];
+  if (spec.secondary) {
+    const [suffix, tags, isPrivate] = spec.secondary;
+    const insideId = `${anchorId}_inside`;
+    expandedAnchors[insideId] = {
+      id: insideId,
+      name: `${name}${suffix}`,
+      districtId,
+      aliases: [suffix, spec.label],
+      sceneId,
+      areaId,
+      parentId: anchorId,
+      tags: [...tags],
+      indoor: true,
+      private: isPrivate,
+      lighting: spec.lighting,
+    };
+  }
+}
+
+export const SCENES: Record<string, SceneDef> = { ...LEGACY_SCENES, ...expandedScenes };
+export const ANCHORS: Record<string, AnchorDef> = { ...LEGACY_ANCHORS, ...expandedAnchors };
+
 /** 同一街区可步行互达的 areaId（双向自动补全，用 areaReachOf 查询） */
 const AREA_PAIRS: Array<[string, string]> = [
   ["oldtown_street", "xingfuli"],
   ["univ_campus", "univ_street"],
+  // Wave 6：每个生成街区的 a/b 两半互达；不同街区不连通，避免剧情现场
+  // 一次装入整片区上百个锚点。
+  ...[...new Set(EXPANDED_SCENES.map((t) => t[7].replace(/_[ab]$/, "")))].map(
+    (base): [string, string] => [`${base}_a`, `${base}_b`],
+  ),
 ];
 
 export function reachableAreas(areaId: string): string[] {
@@ -381,18 +503,26 @@ export function reachableAreas(areaId: string): string[] {
 }
 
 /** 没有手写住处的路人，往片区默认落脚点走（follow 用） */
+function defaultRouteOf(districtId: string, preferredTypes: string[]): string | null {
+  for (const type of preferredTypes) {
+    const scene = EXPANDED_SCENES.find((t) => t[2] === districtId && t[3] === type);
+    if (scene) return expandedAnchorId(scene[0]);
+  }
+  return null;
+}
+
 export const DISTRICT_DEFAULT_ROUTE: Record<string, string | null> = {
   oldtown: "a_gate",
   university: "a_univ_dorm3",
-  cbd: null,
-  binjiang: null,
-  anping: null,
-  linjiangtown: null,
-  liuxicun: null,
+  downtown: defaultRouteOf("downtown", ["residential_gate", "plaza"]),
+  binjiang: defaultRouteOf("binjiang", ["residential_gate", "plaza"]),
+  anping: defaultRouteOf("anping", ["residential_gate", "plaza"]),
+  linjiangtown: defaultRouteOf("linjiangtown", ["residential_gate", "village_gate", "plaza"]),
+  liuxi: defaultRouteOf("liuxi", ["village_gate", "residential_gate", "plaza"]),
 };
 
 /** 锚点上的固定物件（可翻找的抽屉、垃圾桶、门、冷柜等） */
-export const ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
+const LEGACY_ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
   a_502_living: [
     {
       id: "drawer_502",
@@ -499,6 +629,11 @@ export const ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
       ownerNpcId: "npc_univ_roommate",
     },
   ],
+};
+
+export const ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
+  ...LEGACY_ANCHOR_OBJECTS,
+  ...expandedAnchorObjects,
 };
 
 /** 场景菜单里「楼内子场景/锚点」展示顺序 */

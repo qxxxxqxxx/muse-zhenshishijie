@@ -301,6 +301,47 @@ const LIN_WEEKEND: TimeSegment[] = [
   seg(hm(19, 30), hm(24), ["home", 100]),
 ];
 
+
+// Wave 6 新片区复用模板：白天去已分配的工作/学校场景，晚上回到街区生活。
+const OFFICE_WORKER_WEEKDAY: TimeSegment[] = [
+  seg(hm(0), hm(7), ["none", 100]),
+  seg(hm(7), hm(9), ["gate", 30], ["street", 25], ["convenience", 20], ["road", 15], ["none", 10]),
+  seg(hm(9), hm(12), ["work", 90], ["hangout", 10]),
+  seg(hm(12), hm(13, 30), ["canteen", 40], ["convenience", 25], ["street", 20], ["work", 15]),
+  seg(hm(13, 30), hm(18), ["work", 90], ["hangout", 10]),
+  seg(hm(18), hm(20), ["street", 35], ["gate", 20], ["hangout", 25], ["convenience", 20]),
+  seg(hm(20), hm(22, 30), ["hangout", 30], ["street", 25], ["home", 20], ["none", 25]),
+  seg(hm(22, 30), hm(24), ["none", 100]),
+];
+const DAY_WORKER_WEEKDAY: TimeSegment[] = [
+  seg(hm(0), hm(6, 30), ["none", 100]),
+  seg(hm(6, 30), hm(8), ["gate", 35], ["street", 30], ["convenience", 15], ["road", 20]),
+  seg(hm(8), hm(12), ["work", 95], ["hangout", 5]),
+  seg(hm(12), hm(13, 30), ["canteen", 45], ["street", 25], ["convenience", 15], ["work", 15]),
+  seg(hm(13, 30), hm(17, 30), ["work", 95], ["hangout", 5]),
+  seg(hm(17, 30), hm(20), ["street", 35], ["gate", 25], ["hangout", 20], ["convenience", 20]),
+  seg(hm(20), hm(22), ["home", 25], ["street", 20], ["hangout", 20], ["none", 35]),
+  seg(hm(22), hm(24), ["none", 100]),
+];
+const SCHOOL_STUDENT_WEEKDAY: TimeSegment[] = [
+  seg(hm(0), hm(7), ["none", 100]),
+  seg(hm(7), hm(8), ["gate", 45], ["street", 30], ["convenience", 10], ["road", 15]),
+  seg(hm(8), hm(11, 40), ["class", 100]),
+  seg(hm(11, 40), hm(14), ["canteen", 45], ["street", 25], ["gate", 15], ["convenience", 15]),
+  seg(hm(14), hm(17, 30), ["class", 100]),
+  seg(hm(17, 30), hm(19, 30), ["street", 40], ["gate", 25], ["convenience", 15], ["hangout", 20]),
+  seg(hm(19, 30), hm(22), ["home", 35], ["street", 15], ["none", 50]),
+  seg(hm(22), hm(24), ["none", 100]),
+];
+const SCHOOL_STUDENT_WEEKEND: TimeSegment[] = [
+  seg(hm(0), hm(8), ["none", 100]),
+  seg(hm(8), hm(12), ["street", 35], ["gate", 25], ["hangout", 20], ["none", 20]),
+  seg(hm(12), hm(14), ["canteen", 35], ["street", 30], ["gate", 15], ["none", 20]),
+  seg(hm(14), hm(18, 30), ["street", 35], ["hangout", 30], ["gate", 20], ["none", 15]),
+  seg(hm(18, 30), hm(21, 30), ["street", 30], ["gate", 20], ["home", 20], ["none", 30]),
+  seg(hm(21, 30), hm(24), ["none", 100]),
+];
+
 const PHASES: Record<string, [TimeSegment[], TimeSegment[]]> = {
   univ_student: [UNIV_STUDENT_WEEKDAY, UNIV_STUDENT_WEEKEND],
   campus_service: [CAMPUS_SERVICE_WEEKDAY, CAMPUS_SERVICE_WEEKEND],
@@ -316,6 +357,9 @@ const PHASES: Record<string, [TimeSegment[], TimeSegment[]]> = {
   homemaker: [HOMEMAKER_WEEKDAY, HOMEMAKER_WEEKEND],
   freelancer: [FREELANCER_WEEKDAY, FREELANCER_WEEKEND],
   generic: [GENERIC_WEEKDAY, GENERIC_WEEKEND],
+  office_worker: [OFFICE_WORKER_WEEKDAY, COMMUTER_WEEKEND],
+  day_worker: [DAY_WORKER_WEEKDAY, COMMUTER_WEEKEND],
+  school_student: [SCHOOL_STUDENT_WEEKDAY, SCHOOL_STUDENT_WEEKEND],
   lin: [LIN_WEEKDAY, LIN_WEEKEND],
 };
 

@@ -1,13 +1,13 @@
 /**
  * 手机壳（Wave 1）：全屏浅色玻璃抽屉 + 3×3 九 App。
- * 完整实现：状态/背包/名册/相册/钱包/日程/设置与存档；Wave 2 车辆完整实现；微聊占位。
+ * 完整实现：状态/背包/名册/相册/钱包/日程/设置与存档；Wave 2 车辆、Wave 5 微聊完整实现。
  * 状态源在 App.tsx，这里通过 props 注入 saveId/game 与刷新回调。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ApiResponse } from "../api";
 import { backdropOf } from "../backdrops";
 import { NeedBar, fmtClockOfDay, fmtMinute, glowClass, initialOf, paletteClass } from "../life";
-import { clearImageCache, imageCacheCount, useAssetImage } from "../imageCache";
+import { clearImageCache, imageCacheStats, useAssetImage } from "../imageCache";
 
 /** 名册头像照片层（Wave 4）：资产就绪后淡入覆盖字母占位 */
 function RosterAvatarImg({ avatarId }: { avatarId: string }) {
@@ -24,7 +24,11 @@ type RosterView = ApiResponse<typeof api, "getRoster">;
 type ScheduleView = ApiResponse<typeof api, "getSchedule">;
 type AlbumView = ApiResponse<typeof api, "getAlbum">;
 type VehiclesView = ApiResponse<typeof api, "getVehicles">;
+type ChatListView = ApiResponse<typeof api, "getChatList">;
+type ChatRow = ChatListView["chats"][number];
+type ChatMsg = ApiResponse<typeof api, "getChatMessages">["messages"][number];
 type VehicleShopView = ApiResponse<typeof api, "getVehicleShop">;
+type SaveListRow = ApiResponse<typeof api, "listSaves">["saves"][number];
 
 type AppKey = "status" | "bag" | "roster" | "album" | "chat" | "schedule" | "wallet" | "vehicle" | "settings";
 
@@ -61,8 +65,11 @@ function relationStage(affection: number, contactAdded: boolean): string {
 }
 
 export interface PhoneShellProps {
-  /** 打开手机时直接进的 App（交通面板未购车辆引导用） */
-  initialApp?: "vehicle" | null;
+  /** 打开手机时直接进的 App（交通面板未购车辆引导 / 通知跳转用） */
+  initialApp?: "vehicle" | "chat" | "wallet" | "status" | null;
+  /** 未读通知数（Wave 5：手机桌面提醒 + 微聊红点） */
+  notificationsUnread?: number;
+  onOpenNotifications?: () => void;
   saveId: number;
   game: GameView;
   onClose: () => void;
@@ -74,7 +81,7 @@ export interface PhoneShellProps {
   apiEnabled: boolean;
 }
 
-export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToast, onBackToSaves, onOpenApiSettings, apiEnabled }: PhoneShellProps) {
+export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToast, onBackToSaves, onOpenApiSettings, apiEnabled, notificationsUnread = 0, onOpenNotifications }: PhoneShellProps) {
   const [app, setApp] = useState<AppKey | null>(initialApp ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -86,18 +93,51 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
   const [album, setAlbum] = useState<AlbumView | null>(null);
   const [vehicles, setVehicles] = useState<VehiclesView | null>(null);
   const [cacheCount, setCacheCount] = useState<number | null>(null);
+  const [cacheBytes, setCacheBytes] = useState<number | null>(null);
+  const [savesList, setSavesList] = useState<SaveListRow[] | null>(null);
+  const [confirmKey, setConfirmKey] = useState("");
 
   useEffect(() => {
     if (app !== "settings") return;
     let alive = true;
-    void imageCacheCount().then((n) => {
-      if (alive) setCacheCount(n);
+    void imageCacheStats().then((stats) => {
+      if (alive) {
+        setCacheCount(stats.count);
+        setCacheBytes(stats.bytes);
+      }
     });
+    void api
+      .listSaves({})
+      .then((res) => {
+        if (alive) setSavesList(res.saves);
+      })
+      .catch(() => undefined);
     return () => {
       alive = false;
     };
   }, [app]);
   const [vehicleShop, setVehicleShop] = useState<VehicleShopView | null>(null);
+  // 微聊（Wave 5）
+  const [chats, setChats] = useState<ChatListView | null>(null);
+  const [chatNpc, setChatNpc] = useState<ChatRow | null>(null);
+  const [chatMsgs, setChatMsgs] = useState<ChatMsg[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatTyping, setChatTyping] = useState(false);
+  const chatPollRef = useRef<number | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const stopChatPoll = useCallback(() => {
+    if (chatPollRef.current !== null) {
+      window.clearInterval(chatPollRef.current);
+      chatPollRef.current = null;
+    }
+    setChatTyping(false);
+  }, []);
+  useEffect(() => stopChatPoll, [stopChatPoll]);
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [chatMsgs, chatTyping, chatNpc]);
   /** 车店每个车型的付款选择：0=全款，其余为贷款期数 */
   const [payChoice, setPayChoice] = useState<Record<string, number>>({});
 
@@ -115,6 +155,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
         else if (key === "roster") setRoster(await api.getRoster({ saveId }));
         else if (key === "schedule") setSchedule(await api.getSchedule({ saveId }));
         else if (key === "album") setAlbum(await api.getAlbum({ saveId }));
+        else if (key === "chat") setChats(await api.getChatList({ saveId }));
         else if (key === "vehicle") {
           const [owned, shop] = await Promise.all([
             api.getVehicles({ saveId }),
@@ -193,6 +234,130 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
       return `已补缴${BILL_LABELS[res.bill.kind] ?? res.bill.kind} ¥${res.bill.amount}，现金剩 ¥${res.money}`;
     });
 
+
+  // Wave 7 设置与存档：成人模式 / 删档（二次确认）/ 导出摘要
+  const nextSlot = (() => {
+    if (!savesList) return null;
+    const max = savesList.reduce((m, sv) => Math.max(m, sv.slot), 0);
+    return max >= 20 ? null : max + 1;
+  })();
+
+  const toggleAdultMode = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api.updateSettings({ saveId, adultMode: !game.settings.adultMode });
+      setConfirmKey("");
+      await onRefresh();
+      onToast(res.settings.adultMode ? "成人模式已开启" : "成人模式已关闭，亲近向入口已隐藏");
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteSaveRow = async (targetSaveId: number) => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.deleteSave({ saveId: targetSaveId });
+      setConfirmKey("");
+      if (targetSaveId === saveId) {
+        onToast("当前存档已删除");
+        onBackToSaves();
+        return;
+      }
+      const res = await api.listSaves({});
+      setSavesList(res.saves);
+      onToast("存档已删除");
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exportCurrentSave = async (copyOnly: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api.exportSave({ saveId });
+      const text = JSON.stringify(res.summary, null, 2);
+      if (copyOnly) {
+        await navigator.clipboard.writeText(text);
+        onToast("存档 JSON 已复制");
+      } else {
+        const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = res.filename;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        onToast("存档 JSON 已导出");
+      }
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openChat = async (row: ChatRow) => {
+    setError("");
+    setChatNpc(row);
+    setChatMsgs([]);
+    try {
+      const res = await api.getChatMessages({ saveId, npcId: row.npcId });
+      setChatMsgs(res.messages);
+      setChats(await api.getChatList({ saveId }));
+    } catch (e) {
+      setError(errText(e));
+    }
+  };
+
+  const sendChat = async () => {
+    const text = chatInput.trim();
+    if (!chatNpc || !text || chatTyping) return;
+    setChatInput("");
+    setError("");
+    const npcId = chatNpc.npcId;
+    try {
+      const sent = await api.sendChatMessage({ saveId, npcId, text });
+      setChatMsgs((prev) => [
+        ...prev,
+        { id: sent.messageId, role: "player" as const, text, minute: p.gameMinute, timeText: p.timeText },
+      ]);
+      setChatTyping(true);
+      const deadline = Date.now() + 60_000;
+      chatPollRef.current = window.setInterval(() => {
+        void (async () => {
+          try {
+            const r = await api.getChatReply({ saveId, npcId, messageId: sent.messageId });
+            if (r.status !== "pending" && r.reply) {
+              stopChatPoll();
+              const res = await api.getChatMessages({ saveId, npcId });
+              setChatMsgs(res.messages);
+              setChats(await api.getChatList({ saveId }));
+            } else if (Date.now() > deadline) {
+              stopChatPoll();
+              const res = await api.getChatMessages({ saveId, npcId });
+              setChatMsgs(res.messages);
+            }
+          } catch {
+            if (Date.now() > deadline) stopChatPoll();
+          }
+        })();
+      }, 1500);
+    } catch (e) {
+      setError(errText(e));
+      setChatInput(text);
+    }
+  };
+
   const appName = app ? APPS.find((a) => a.key === app)?.name ?? "" : "";
 
   return (
@@ -201,13 +366,23 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
         <div className="phone-grab" />
         <header className="phone-top">
           {app ? (
-            <button className="phone-back" onClick={() => setApp(null)} aria-label="返回手机桌面">
+            <button
+              className="phone-back"
+              onClick={() => {
+                if (app === "chat" && chatNpc) {
+                  stopChatPoll();
+                  setChatNpc(null);
+                  void loadApp("chat");
+                } else setApp(null);
+              }}
+              aria-label="返回"
+            >
               ‹
             </button>
           ) : (
             <span className="phone-back-spacer" />
           )}
-          <div className="phone-title">{app ? appName : "手机"}</div>
+          <div className="phone-title">{app === "chat" && chatNpc ? chatNpc.name : app ? appName : "手机"}</div>
           <div className="phone-status">
             {p.timeText} · 现金 ¥{p.money}
           </div>
@@ -220,12 +395,18 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
         {!app && (
           <main className="phone-home">
-            {(p.hungry || p.exhausted || game.billsSummary.unpaidCount > 0) && (
+            {(p.hungry || p.exhausted || game.billsSummary.unpaidCount > 0 || notificationsUnread > 0 || p.wanted) && (
               <div className="phone-alerts">
                 {p.hungry && <span className="res-chip warn">饿了 · 饱食 {p.satiety}</span>}
                 {p.exhausted && <span className="res-chip warn">很困 · 精力 {p.energy}</span>}
                 {game.billsSummary.unpaidCount > 0 && (
                   <span className="res-chip warn">有 {game.billsSummary.unpaidCount} 张账单未缴</span>
+                )}
+                {p.wanted && <span className="res-chip warn">被通缉</span>}
+                {notificationsUnread > 0 && (
+                  <button className="res-chip warn chip-btn" onClick={onOpenNotifications}>
+                    {notificationsUnread} 条未读通知
+                  </button>
                 )}
               </div>
             )}
@@ -234,6 +415,9 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 <button key={a.key} className="phone-app" onClick={() => setApp(a.key)}>
                   <span className="phone-app-icon" style={{ background: a.color }}>
                     {a.glyph}
+                    {a.key === "chat" && notificationsUnread > 0 && (
+                      <span className="app-badge">{notificationsUnread > 99 ? "99+" : notificationsUnread}</span>
+                    )}
                   </span>
                   <span className="phone-app-name">{a.name}</span>
                 </button>
@@ -251,6 +435,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               <div className="phone-card-title">
                 {p.name} · {p.timeText}
               </div>
+              {p.wanted && <div className="wanted-banner">被通缉 · 警方已锁定嫌疑人，行事低调些</div>}
               <div className="phone-card-sub">
                 {p.currentSceneName} · 现金 ¥{p.money} · 声誉 {p.reputation}
                 {p.hungry ? " · 饿了" : ""}
@@ -627,12 +812,79 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
           </main>
         )}
 
-        {app === "chat" && (
+        {app === "chat" && !chatNpc && (
           <main className="phone-sub">
-            <div className="placeholder-app">
-              <div className="placeholder-glyph">聊</div>
-              <b>{appName} · 下一步开放</b>
-              <span>加了微信的人，之后能在这里聊天。</span>
+            {!chats && <div className="empty-state">正在打开微聊…</div>}
+            {chats && chats.chats.length === 0 && (
+              <div className="empty-state">
+                还没有联系人。
+                <br />
+                在场景里点一个人聊聊，聊得投机时问一句「可以加个微信吗」，加了就能在这里聊天。
+              </div>
+            )}
+            {chats?.chats.map((row) => (
+              <button key={row.npcId} className="chat-list-row" onClick={() => void openChat(row)}>
+                <span className={`chat-avatar ${paletteClass(row.npcId)}`}>
+                  <span className="portrait">{initialOf(row.name)}</span>
+                  <RosterAvatarImg avatarId={row.avatarId} />
+                  {row.unread > 0 && <span className="app-badge">{row.unread}</span>}
+                </span>
+                <span className="chat-list-info">
+                  <b>
+                    {row.name}
+                    <em>{row.title}</em>
+                  </b>
+                  <span className="chat-last">{row.lastText}</span>
+                </span>
+                <span className="chat-list-time">{row.lastMinuteText}</span>
+              </button>
+            ))}
+          </main>
+        )}
+
+        {app === "chat" && chatNpc && (
+          <main className="phone-sub chat-page">
+            <div className="chat-scroll" ref={chatScrollRef}>
+              {chatMsgs.length === 0 && (
+                <div className="empty-state">和{chatNpc.name}打个招呼吧。</div>
+              )}
+              {chatMsgs.map((m) => (
+                <div key={m.id} className={`chat-row ${m.role}`}>
+                  {m.role === "npc" && (
+                    <span className={`chat-avatar small ${paletteClass(chatNpc.npcId)}`}>
+                      <span className="portrait">{initialOf(chatNpc.name)}</span>
+                      <RosterAvatarImg avatarId={chatNpc.avatarId} />
+                    </span>
+                  )}
+                  <span className="chat-bubble-wrap">
+                    <span className="chat-bubble">{m.text}</span>
+                    <span className="chat-time">{m.timeText}</span>
+                  </span>
+                </div>
+              ))}
+              {chatTyping && (
+                <div className="chat-row npc">
+                  <span className={`chat-avatar small ${paletteClass(chatNpc.npcId)}`}>
+                    <span className="portrait">{initialOf(chatNpc.name)}</span>
+                    <RosterAvatarImg avatarId={chatNpc.avatarId} />
+                  </span>
+                  <span className="chat-bubble typing">对方正在输入…</span>
+                </div>
+              )}
+            </div>
+            <div className="chat-input-row">
+              <input
+                className="chat-input"
+                value={chatInput}
+                placeholder={`发消息给${chatNpc.name}`}
+                onChange={(e) => setChatInput(e.target.value.slice(0, 500))}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void sendChat();
+                }}
+              />
+              <button className="btn-gold small" disabled={!chatInput.trim() || chatTyping} onClick={() => void sendChat()}>
+                发送
+              </button>
             </div>
           </main>
         )}
@@ -650,6 +902,74 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 <button className="btn-ghost" disabled={busy} onClick={onBackToSaves}>
                   返回存档列表
                 </button>
+                <button className="btn-ghost" disabled={busy} onClick={() => void exportCurrentSave(false)}>
+                  导出存档 JSON
+                </button>
+                <button className="btn-ghost" disabled={busy} onClick={() => void exportCurrentSave(true)}>
+                  复制导出 JSON
+                </button>
+              </div>
+              {savesList && (
+                <div className="settings-save-list">
+                  {savesList.map((sv) => (
+                    <div key={sv.saveId} className="settings-save-row">
+                      <span className="settings-save-info">
+                        档位 {sv.slot} · {sv.playerName} · {sv.currentSceneName} · {sv.timeText}
+                        {sv.saveId === saveId ? "（当前）" : ""}
+                      </span>
+                      {confirmKey === `delete:${sv.saveId}` ? (
+                        <>
+                          <button
+                            className="btn-danger small"
+                            disabled={busy}
+                            onClick={() => void deleteSaveRow(sv.saveId)}
+                          >
+                            确认删除
+                          </button>
+                          <button className="btn-ghost small" disabled={busy} onClick={() => setConfirmKey("")}>
+                            取消
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          className="btn-ghost small"
+                          disabled={busy}
+                          onClick={() => setConfirmKey(`delete:${sv.saveId}`)}
+                        >
+                          删除
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <div className="phone-card-sub">
+                    {nextSlot === null
+                      ? "档位已满（20 个），删掉一个旧档才能新建。"
+                      : `新建存档将使用档位 ${nextSlot}（在存档列表页填名字开始）。删档不可恢复，关联数据一并清理，全局图片资产保留。`}
+                  </div>
+                </div>
+              )}
+            </section>
+            <section className="phone-card">
+              <div className="phone-card-title">内容设置</div>
+              <div className="phone-card-sub">
+                成人模式{game.settings.adultMode ? "已开启" : "已关闭"}：关闭后隐藏加微信/请喝奶茶等亲近向快捷入口。
+                未成年角色在任何设置下都只有普通互动，服务端硬限制不变。
+              </div>
+              <div className="life-btn-row">
+                {confirmKey === "adult" ? (
+                  <>
+                    <button className="btn-gold small" disabled={busy} onClick={() => void toggleAdultMode()}>
+                      {game.settings.adultMode ? "确认关闭成人模式" : "确认开启成人模式（我已成年）"}
+                    </button>
+                    <button className="btn-ghost small" disabled={busy} onClick={() => setConfirmKey("")}>
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <button className="btn-ghost" disabled={busy} onClick={() => setConfirmKey("adult")}>
+                    {game.settings.adultMode ? "关闭成人模式" : "开启成人模式"}
+                  </button>
+                )}
               </div>
             </section>
             <section className="phone-card">
@@ -667,7 +987,10 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               <div className="phone-card-title">本机图片缓存</div>
               <div className="phone-card-sub">
                 头像 / 地图 / 场景图缓存在本机（IndexedDB）
-                {cacheCount !== null ? `，当前 ${cacheCount} 张` : ""}。清理后下次打开会重新拉取。
+                {cacheCount !== null
+                  ? `，当前 ${cacheCount} 张${cacheBytes !== null ? `，约 ${(cacheBytes / 1024 / 1024).toFixed(1)} MB` : ""}`
+                  : ""}
+                。清理后下次打开会重新拉取。
               </div>
               <div className="life-btn-row">
                 <button
@@ -677,6 +1000,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                     void (async () => {
                       await clearImageCache();
                       setCacheCount(0);
+                      setCacheBytes(0);
                       onToast("本机图片缓存已清理");
                     })();
                   }}
