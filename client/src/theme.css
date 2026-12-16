@@ -125,6 +125,17 @@ input:focus {
   }
 }
 
+@keyframes mapCardUp {
+  from {
+    transform: translate(-50%, 30px);
+    opacity: 0.5;
+  }
+  to {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+}
+
 @keyframes caretBlink {
   0%,
   49% {
@@ -2853,7 +2864,7 @@ input:focus {
   backdrop-filter: blur(22px) saturate(1.4);
   -webkit-backdrop-filter: blur(22px) saturate(1.4);
   box-shadow: var(--shadow);
-  animation: slideUp 0.24s ease both;
+  animation: mapCardUp 0.24s ease both;
 }
 
 .map-card-info {
