@@ -7,14 +7,15 @@ GitHub 仓库：`https://github.com/qxxxxqxxx/muse-zhenshishijie`（分支 `main
 开档 → 场景「附近的人」（真实在场/容量/日程）→ 点人进入剧情舞台 → 玩家随便输入一段文字 → **AI 整体理解并扩写续写成剧本，切成多段（`pages`）** → 舞台像 Galgame 一样：逐字浮现、点击推进下一段、旁白/【她】对白/【你】分开显示、旁白侧立绘（头像位）高亮/变暗；
 软互动由 AI 演出并提议轻量数值（服务端钳制落账）；硬动作（抢/打/翻找/跟随/藏匿/递物/用物等）照旧由规则引擎确认卡 + 掷骰结算，AI 只写结果剧情。
 页面刷新会自动恢复当前存档与剧情；设置里可接入自有 OpenAI 兼容 API（密钥只存本机，失败自动交回 Muse 队列）。AI 离线/失败时用 Galgame 离线分段兜底，不再出现“没听明白”。
+界面为**淡色半透明玻璃风**（浅色卡片叠在全屏场景底图上，露出后面的场景，并按时段叠加清晨/白天/黄昏/夜晚/深夜色调）；人物头像改为 **9:16 竖版长方形卡**，原“星标”改为头像**淡彩光环绕**（18–30 岁女性：容貌 70–79 绿光、80–89 蓝光、90+ 金光；超过 30 岁不再标记）；场景页新增「去哪儿」步行直达（同片区 4–10 分钟 / 跨片区 14–24 分钟，按分钟推进游戏时间）。
 
 ## 跑起来
 
 > 本机（开发机）没有 bun；以下测试用 Node 22 的类型剥离直接跑。构建/联调在 Muse 环境用 bun，步骤见上级目录 `MUSE-接入与构建说明.md`。
 
 ```bash
-# 单元测试（33 项：12 项引擎/治安 + 7 项世界构建器/居民档案/AI 演出校验 + 7 项在场/容量/日程 + 7 项自由扮演规则）
-node --experimental-strip-types --test server/test/story.test.ts server/test/world.test.ts server/test/presence.test.ts server/test/freeform.test.ts
+# 单元测试（36 项：12 项引擎/治安 + 7 项世界构建器/居民档案/AI 演出校验 + 8 项在场/容量/日程/彩光 + 7 项自由扮演规则 + 2 项步行移动）
+node --experimental-strip-types --test server/test/story.test.ts server/test/world.test.ts server/test/presence.test.ts server/test/freeform.test.ts server/test/travel.test.ts
 
 # 仅引擎+内容配置的严格类型检查（需要 tsc 5.6+）
 tsc -p tsconfig.engine.json
@@ -46,11 +47,14 @@ bun run build
   - `memory.ts` — 记忆胶囊校验（数字/知情边界/事实矛盾 → 回退模板句）。
   - `police.ts` — 临江市治安规则（7 片区警力、严重度四档、报案/受案/侦办/悬案、抽样自检）。
   - `demo.ts` — 单元测试用的固定现场。
+- `glowOf`（`engine/npc/presence.ts`）— 头像彩光档位：仅 18–30 岁女性；≥90 金光、≥80 蓝光、≥70 绿光；31 岁起与男性一律无标记；`PresencePerson` 同时返回 `focus`（= glow 非空）与 `glow`。
+- `server/src/engine/movement.ts` — 场景间步行：`walkMinutes`（同片区 4–10 分钟 / 跨片区 14–24 分钟，对称且固定）、`travelOptionsFrom`（同片区优先、耗时升序）、片区中文名。
 - `server/src/actions.ts` — Drizzle + zod 的完整接口面（见下）。
-- `client/src/` — **全新前端（不沿用参考样本样式）**：
-  - `App.tsx` — 深色暖金「沉浸剧场」界面：选档页 / 场景「附近的人」/ **Galgame 剧情舞台**（立绘位头像光环 + 名牌对话窗 + 逐字打字机 + 点击/轻点推进下一段 + 旁白/她/你三种窗样式 + 行动确认卡 + 快捷短语 + 自由输入栏 + 剧情记录 + AI 接口设置）；
+- `client/src/` — **淡色玻璃风格前端（不沿用参考样本样式，多画面少 UI）**：
+  - `App.tsx` — 落地页（封面底图 + 玻璃卡）/ 场景页（全屏底图 + 顶部玻璃胶囊 + 「去哪儿」步行胶囊行 + 3 列 9:16 人物卡）/ **Galgame 剧情舞台**（9:16 立绘位 + 玻璃对话窗 + 逐字打字机 + 点击推进 + 旁白/她/你三种窗样式 + 行动确认卡 + 快捷短语 + 自由输入栏 + 剧情记录 + AI 接口设置）；
+  - `backdrops.ts` + `photoData.ts` + `backdropArt.ts` — 场景底图：6 张中转站通用场景模板裁图（便利店/奶茶店/小面馆/教室/图书馆/宿舍，540×911 JPEG 内联）+ 8 张手写 9:16 氛围插画（站前商业街/后巷/小区门口/3栋楼下/客厅/垃圾投放点/大学校门/林荫小道）+ 按分钟计算的时段色调（`tod-dawn/day/dusk/night/deepnight`）；
   - `segments.ts` — 解析 `【她】/【她·情绪】/【你】/【旁白】` 分段；`storage.ts` — 本机存档/剧情恢复（刷新不再跳回存档页）+ API 配置存储；`directAi.ts` — 自有 OpenAI 兼容 API 直连（流式关闭、超时 120s、容错解析）；
-  - `theme.css` — 重新设计的深色玻璃拟态主题与动效。
+  - `theme.css` — 淡色半透明玻璃主题（`backdrop-filter` 玻璃卡、9:16 头像卡、`glowBreathe` 彩光呼吸、时段滤镜蒙版、弹层与动效）。
 - `server/src/schema.ts` + `drizzle/0001_init.sql` + `drizzle/meta/_journal.json`：19 张表（`story_sessions` / `story_turns` / `npc_memories` / `police_cases` / `ai_requests` 等）。
 
 ## actions 清单（server/src/actions.ts）
@@ -60,7 +64,9 @@ bun run build
 | 存档 | `createSave` | 新建存档+主角（第 1 天 08:00，起点老城·站前商业街） |
 | 存档 | `listSaves` | 存档列表与概况 |
 | 存档 | `getGameState` | 主角数值/位置/时间/伤势 + 治安案件计数 |
-| 场景 | `getScenePeople` | 「附近的人」：按真实在场/容量/日程模型返回此刻该场景可见的人（固定名单 + 容量访客）；同一分钟可复现、逐日逐时段浮动；带 `capacity / candidateCount / fixedCount / overflow / role / pinned / avatarId / met / affection / familiarity` |
+| 场景 | `getScenePeople` | 「附近的人」：按真实在场/容量/日程模型返回此刻该场景可见的人（固定名单 + 容量访客）；同一分钟可复现、逐日逐时段浮动；带 `capacity / candidateCount / fixedCount / overflow / role / pinned / avatarId / met / affection / familiarity / appearanceScore / focus / glow` |
+| 移动 | `listTravelOptions` | 「去哪儿」：从当前场景可步行前往的全部场景（同片区优先、耗时升序）与是否到访过 |
+| 移动 | `travelTo` | 步行前往另一场景：校验 → 按步行耗时推进分钟 → 更新玩家位置、到访记录（离开/到达场景）与 `event_log` 流水 |
 | 剧情 | `startStory` | 由真实锚点/物件/档案构造现场并创建或复用会话（同存档同 NPC 只保留一段进行中剧情） |
 | 剧情 | `getActiveStory` | 刷新/重进时恢复最近一段 open 会话：session + `latestTurnId` + 待确认行动（如有） |
 | 剧情 | `inputStoryTurn` | **自由扮演主入口**：随便一句话。本地识别的硬动作秒出确认卡（不建回合）；其余一律建回合并入队 AI 自由演出（`purpose=free_turn`） |
@@ -89,7 +95,7 @@ bun run build
 
 ## 尚未完成（下一步）
 
-- 场景切换/移动与交通（步行/公交/网约车/电动车/汽车；隐藏等车，只显示总耗时与花费；按分钟结算）。
+- 交通方式扩展：公交/网约车（隐藏等车，只显示总耗时与花费）/自购电动车与汽车（按分钟结算）；当前仅有步行直达。
 - 大地图/片区地图控件、手机 9 个 App 框架、模板与 162 张头像接入 `assets` + IndexedDB 缓存。
 - 月租/水电/话费/车贷账单简版；每日治安 tick 接跨天流程（受害者醒来/被发现/报案/通缉事件链）。
 - Muse 空间环境内 `bun install` + 构建/发布联调（见 `../MUSE-接入与构建说明.md`）。

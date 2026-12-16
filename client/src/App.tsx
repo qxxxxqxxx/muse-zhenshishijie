@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ApiResponse } from "./api";
+import { backdropOf, landingBackdrop, timeOfDay } from "./backdrops";
 import { callCustomAi, testCustomAi, type ApiConfig } from "./directAi";
 import { buildTurnSegments, type StorySegment } from "./segments";
 import { clearResume, loadApiConfig, loadResume, saveApiConfig, saveResume } from "./storage";
@@ -12,6 +13,7 @@ type StartView = ApiResponse<typeof api, "startStory">;
 type TurnLog = ApiResponse<typeof api, "getStoryLog">["turns"][number];
 type Proposal = NonNullable<ApiResponse<typeof api, "inputStoryTurn">["pendingAction"]>;
 type ExitView = ApiResponse<typeof api, "exitStory">;
+type TravelView = ApiResponse<typeof api, "listTravelOptions">;
 type Phase = "boot" | "landing" | "scene" | "story";
 
 interface LivePending {
@@ -39,10 +41,15 @@ function initialOf(name: string): string {
   return name.trim().slice(0, 1) || "？";
 }
 
-function avatarClass(id: string): string {
+/** 由 NPC id 稳定分到一个头像底色（p0–p5），同一人永远同色 */
+function paletteClass(id: string): string {
   let h = 0;
   for (let i = 0; i < id.length; i += 1) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-  return `av-${h % 6}`;
+  return `pal-${h % 6}`;
+}
+
+function glowClass(glow: PersonRow["glow"] | "" | null | undefined): string {
+  return glow === "green" || glow === "blue" || glow === "gold" ? `glow-${glow}` : "";
 }
 
 function fmtMinute(abs: number): string {
@@ -118,6 +125,20 @@ function IconX() {
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
       <path d="M6 6l12 12M18 6L6 18" />
     </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 全屏场景底图（照片 / 插画）+ 时段色调 + 淡色蒙版（露出场景，保证浅色 UI 可读）
+// ---------------------------------------------------------------------------
+
+function Backdrop({ sceneId, minute }: { sceneId: string; minute: number }) {
+  return (
+    <>
+      <div className="backdrop" style={{ backgroundImage: `url("${backdropOf(sceneId)}")` }} />
+      <div className={`backdrop-tint tod-${timeOfDay(minute)}`} />
+      <div className="backdrop-veil" />
+    </>
   );
 }
 
@@ -316,6 +337,7 @@ export function App() {
   const [people, setPeople] = useState<PeopleView | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [exitInfo, setExitInfo] = useState<ExitView | null>(null);
+  const [travel, setTravel] = useState<TravelView | null>(null);
 
   // 剧情舞台
   const [story, setStory] = useState<StartView | null>(null);
@@ -443,10 +465,15 @@ export function App() {
         const r = loadResume();
         if (r && res.saves.some((s) => s.saveId === r.saveId)) {
           try {
-            const [g, p] = await Promise.all([api.getGameState({ saveId: r.saveId }), api.getScenePeople({ saveId: r.saveId })]);
+            const [g, p, t] = await Promise.all([
+              api.getGameState({ saveId: r.saveId }),
+              api.getScenePeople({ saveId: r.saveId }),
+              api.listTravelOptions({ saveId: r.saveId }),
+            ]);
             if (cancelled) return;
             setGame(g);
             setPeople(p);
+            setTravel(t);
             setSaveId(r.saveId);
             const act = await api.getActiveStory({ saveId: r.saveId });
             if (cancelled) return;
@@ -462,6 +489,7 @@ export function App() {
             setSaveId(null);
             setGame(null);
             setPeople(null);
+            setTravel(null);
             setPhase("landing");
           }
         } else {
@@ -663,9 +691,14 @@ export function App() {
     setBusy(true);
     setError("");
     try {
-      const [g, p] = await Promise.all([api.getGameState({ saveId: id }), api.getScenePeople({ saveId: id })]);
+      const [g, p, t] = await Promise.all([
+        api.getGameState({ saveId: id }),
+        api.getScenePeople({ saveId: id }),
+        api.listTravelOptions({ saveId: id }),
+      ]);
       setGame(g);
       setPeople(p);
+      setTravel(t);
       setSaveId(id);
       setExitInfo(null);
       setShowAll(false);
@@ -695,6 +728,7 @@ export function App() {
     setSaveId(null);
     setGame(null);
     setPeople(null);
+    setTravel(null);
     setInput("");
     setError("");
     setPhase("landing");
@@ -738,10 +772,40 @@ export function App() {
       setPhase("scene");
       if (saveId !== null) {
         saveResume({ saveId, sessionId: null });
-        const [g, p] = await Promise.all([api.getGameState({ saveId }), api.getScenePeople({ saveId })]);
+        const [g, p, t] = await Promise.all([
+          api.getGameState({ saveId }),
+          api.getScenePeople({ saveId }),
+          api.listTravelOptions({ saveId }),
+        ]);
         setGame(g);
         setPeople(p);
+        setTravel(t);
       }
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function goTravel(sceneId: string) {
+    if (saveId === null || busy) return;
+    if (travel && sceneId === travel.currentSceneId) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api.travelTo({ saveId, sceneId });
+      setExitInfo(null);
+      setShowAll(false);
+      const [g, p, t] = await Promise.all([
+        api.getGameState({ saveId }),
+        api.getScenePeople({ saveId }),
+        api.listTravelOptions({ saveId }),
+      ]);
+      setGame(g);
+      setPeople(p);
+      setTravel(t);
+      setToast(`步行 ${res.minutes} 分钟，来到 ${res.sceneName}`);
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -848,6 +912,8 @@ export function App() {
     return (
       <div className="app-frame">
         <div className="landing">
+          <div className="landing-bg" style={{ backgroundImage: `url("${landingBackdrop()}")` }} />
+          <div className="landing-veil" />
           <header className="landing-top">
             <div className="brand-mark">
               <span className="brand-dot" />
@@ -872,7 +938,7 @@ export function App() {
                 <div className="save-list">
                   {saves.map((s) => (
                     <button key={s.saveId} className="save-card" disabled={busy} onClick={() => openSave(s.saveId)}>
-                      <span className="save-avatar">{initialOf(s.playerName)}</span>
+                      <span className={`save-avatar ${paletteClass(`save:${s.saveId}`)}`}>{initialOf(s.playerName)}</span>
                       <span className="save-info">
                         <span className="save-name">
                           {s.playerName} · {s.name}
@@ -941,6 +1007,8 @@ export function App() {
     return (
       <div className="app-frame">
         <div className="scene-screen">
+          <Backdrop sceneId={p.currentSceneId} minute={p.gameMinute} />
+
           <header className="scene-top">
             <button className="icon-btn" onClick={backToSaves} aria-label="返回存档列表">
               <IconBack />
@@ -983,16 +1051,27 @@ export function App() {
                 <span>
                   你回到了 <b>{exitInfo.sceneName}</b> · {exitInfo.anchorName}
                   <br />
-                  <span style={{ color: "var(--ink-faint)", fontSize: 11.5 }}>当前时间 {exitInfo.timeText}</span>
+                  <span className="banner-sub">当前时间 {exitInfo.timeText}</span>
                 </span>
               </div>
             )}
 
             {error && <div className="error-bar">{error}</div>}
 
+            {travel && travel.options.length > 0 && (
+              <div className="travel-row">
+                {travel.options.map((o) => (
+                  <button key={o.sceneId} className="travel-chip" disabled={busy} onClick={() => goTravel(o.sceneId)}>
+                    {o.name}
+                    <em>{o.minutes}′</em>
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="people-cap">
               <span className="cap-title">此刻在这里的人</span>
-              <span>
+              <span className="cap-count">
                 {nearby.length} 人{people && nearby.length > 0 ? ` · 容量 ${people.capacity}` : ""}
               </span>
             </div>
@@ -1005,41 +1084,35 @@ export function App() {
               </div>
             )}
 
-            {shown.map((person: PersonRow) => (
-              <button
-                key={person.npcId}
-                className="person-card"
-                disabled={busy}
-                onClick={() => enterStory(person.npcId)}
-              >
-                <span className={`avatar ${avatarClass(person.npcId)} ${person.focus ? "focus" : ""}`}>
-                  {initialOf(person.name)}
-                  {person.focus && <span className="avatar-star">✦</span>}
-                </span>
-                <span className="person-main">
-                  <span className="person-line1">
+            <div className="people-grid">
+              {shown.map((person: PersonRow) => (
+                <button
+                  key={person.npcId}
+                  className={`person-card ${paletteClass(person.npcId)} ${glowClass(person.glow)}`}
+                  disabled={busy}
+                  onClick={() => enterStory(person.npcId)}
+                  aria-label={`${person.name}，${person.age}岁，${person.title}`}
+                >
+                  <span className="portrait">{initialOf(person.name)}</span>
+                  {person.appearanceScore > 0 && (
+                    <span className={`score-pill ${person.glow ? `t-${person.glow}` : ""}`}>{person.appearanceScore}</span>
+                  )}
+                  {(person.pinned || person.met) && (
+                    <span className="card-tags">
+                      {person.pinned && <span className="tag">{person.role}</span>}
+                      {person.met && <span className="tag known">已认识</span>}
+                    </span>
+                  )}
+                  <span className="person-foot">
                     <span className="person-name">{person.name}</span>
                     <span className="person-sub">
                       {person.gender === "f" ? "女" : "男"} · {person.age}岁
                     </span>
-                    {person.gender === "f" && person.appearanceScore > 0 && (
-                      <span className="badge gold">容貌 {person.appearanceScore}</span>
-                    )}
+                    <span className="person-role">{person.title}</span>
                   </span>
-                  <span className="person-line2">
-                    {person.title}
-                    {person.tagline ? ` · ${person.tagline}` : ""}
-                    {person.pinned ? ` · ${person.role}` : ""}
-                  </span>
-                </span>
-                <span className="person-tags" style={{ display: "flex", gap: 4, flexShrink: 0 }}>
-                  {person.met && <span className="badge">已认识</span>}
-                  <span className="person-go">
-                    搭话 <IconChevronRight />
-                  </span>
-                </span>
-              </button>
-            ))}
+                </button>
+              ))}
+            </div>
 
             {nearby.length > 12 && (
               <button className="expand-btn" onClick={() => setShowAll((v) => !v)}>
@@ -1085,7 +1158,7 @@ export function App() {
   return (
     <div className="app-frame">
       <div className="story-screen">
-        <div className="story-bg" />
+        <Backdrop sceneId={story.location.sceneId} minute={displayMinute} />
 
         <header className="story-topbar">
           <button className="icon-btn" disabled={busy} onClick={exitStory} aria-label="退出剧情">
@@ -1108,14 +1181,20 @@ export function App() {
         </header>
 
         <main className="stage-main" onClick={advancePlay}>
-          <div className={`portrait ${npcSpeaking ? "speaking" : ""} ${portraitDim ? "dim" : ""}`}>
-            <div className="portrait-orb">
-              <span className="portrait-initial">{initialOf(story.npc.name)}</span>
-            </div>
-            <div>
-              <div className="portrait-name">{story.npc.name}</div>
-              <div className="portrait-sub">
-                {story.npc.title} · {story.npc.age}岁{story.npc.tags.length > 0 ? ` · ${story.npc.tags.slice(0, 3).join(" / ")}` : ""}
+          <div className="stage-center">
+            <div
+              className={`standee ${paletteClass(story.npc.id)} ${glowClass(story.npc.glow)} ${npcSpeaking ? "speaking" : ""} ${
+                portraitDim ? "dim" : ""
+              }`}
+            >
+              <span className="standee-letter">{initialOf(story.npc.name)}</span>
+              <div className="standee-plate">
+                <b>{story.npc.name}</b>
+                <span>
+                  {story.npc.title} · {story.npc.age}岁
+                  {story.npc.appearanceScore > 0 ? ` · 容貌 ${story.npc.appearanceScore}` : ""}
+                </span>
+                {story.npc.tags.length > 0 && <em>{story.npc.tags.slice(0, 3).join(" / ")}</em>}
               </div>
             </div>
           </div>

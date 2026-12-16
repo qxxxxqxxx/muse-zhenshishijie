@@ -93,6 +93,7 @@ function toNpcRuntime(profile: NpcProfile, loc: string, routeTo: string | null):
       wakeAtMinute: null,
     },
     routeTo,
+    appearanceScore: profile.appearanceScore,
   };
 }
 

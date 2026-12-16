@@ -128,6 +128,8 @@ export interface NpcRuntime {
   condition: NpcCondition;
   /** 她此刻准备去往的锚点（跟随用） */
   routeTo: string | null;
+  /** 容貌评分（成年女性有效；头像彩光/容貌档位用） */
+  appearanceScore?: number;
 }
 
 export interface PlayerRuntime {

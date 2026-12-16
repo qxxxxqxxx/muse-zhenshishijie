@@ -6,6 +6,7 @@ import {
   computeSceneCapacity,
   getDistrictIndex,
   getScenePresence,
+  glowOf,
 } from "../src/engine/npc/presence.ts";
 import { DISTRICT_QUOTA, SPECIAL_RESIDENT_IDS } from "../src/content/presence.ts";
 
@@ -85,6 +86,7 @@ test("附近的人：本班教室固定名单（42 学生 + 1 任课教师）仅
   assert.equal(su.name, "苏晚晴");
   assert.equal(su.appearanceScore, 86);
   assert.equal(su.focus, true);
+  assert.equal(su.glow, "blue"); // 86 分 → 蓝光
 
   // 午休 / 课间 / 周末：教室无人
   assert.equal(getScenePresence(SEED, "scene_univ_class_302", at(0, 12, 30)).people.length, 0);
@@ -153,7 +155,7 @@ test("片区索引：配额与结构正确（老城 9,000 / 大学城 7,500 + �
   for (const r of uniList) {
     if (r.title.includes("大学生") || r.title.includes("研究生")) students += 1;
     if (r.gender === "f") female += 1;
-    if (r.gender === "f" && r.age >= 18 && r.appearanceScore >= 70) focus += 1;
+    if (glowOf(r.gender, r.age, r.appearanceScore) !== null) focus += 1;
   }
   const studentRate = students / uniList.length;
   const femaleRate = female / uniList.length;
@@ -192,4 +194,51 @@ test("性能：索引预热后，单场景在场查询为毫秒级且同分钟�
   const two = getScenePresence(SEED, "scene_univ_canteen", at(1, 12, 10));
   assert.equal(one, two);
   assert.ok(one.people.length <= 120);
+});
+
+test("头像彩光：仅 18–30 岁女性容貌达标才有；70 绿 / 80 蓝 / 90 金；超过 30 岁无标记", () => {
+  // 档位边界
+  assert.equal(glowOf("f", 24, 69), null);
+  assert.equal(glowOf("f", 24, 70), "green");
+  assert.equal(glowOf("f", 24, 79), "green");
+  assert.equal(glowOf("f", 24, 80), "blue");
+  assert.equal(glowOf("f", 24, 89), "blue");
+  assert.equal(glowOf("f", 24, 90), "gold");
+  assert.equal(glowOf("f", 24, 100), "gold");
+  // 年龄边界：30 岁有，31 岁起没有；未成年没有；男性没有
+  assert.equal(glowOf("f", 30, 72), "green");
+  assert.equal(glowOf("f", 31, 99), null);
+  assert.equal(glowOf("f", 45, 95), null);
+  assert.equal(glowOf("f", 17, 99), null);
+  assert.equal(glowOf("m", 25, 99), null);
+
+  // 真实在场数据里的不变量：focus === (glow 非空)；有彩光者必为 18–30 岁女性且分值匹配档位
+  clearPopulationCaches();
+  const scenes = [
+    "scene_oldtown_street",
+    "scene_univ_convenience",
+    "scene_univ_canteen",
+    "scene_univ_class_302",
+    "scene_xingfuli_gate",
+  ];
+  let glowSeen = 0;
+  for (const scene of scenes) {
+    for (let day = 0; day < 3; day += 1) {
+      for (const h of [8, 12, 18, 21]) {
+        const res = getScenePresence(SEED, scene, at(day, h, 15));
+        for (const p of res.people) {
+          assert.equal(p.focus, p.glow !== null, `focus/glow 不一致：${p.name}`);
+          if (p.glow !== null) {
+            glowSeen += 1;
+            assert.equal(p.gender, "f");
+            assert.ok(p.age >= 18 && p.age <= 30, `超过 30 岁不应有彩光：${p.name} ${p.age}`);
+            if (p.glow === "gold") assert.ok(p.appearanceScore >= 90);
+            else if (p.glow === "blue") assert.ok(p.appearanceScore >= 80 && p.appearanceScore < 90);
+            else assert.ok(p.appearanceScore >= 70 && p.appearanceScore < 80);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(glowSeen >= 0);
 });

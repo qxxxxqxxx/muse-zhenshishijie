@@ -381,6 +381,21 @@ export function scheduledSceneOf(
 // 在场查询
 // ---------------------------------------------------------------------------
 
+export type GlowTier = "green" | "blue" | "gold";
+
+/**
+ * 头像彩光（原「星标」）：仅 18–30 岁女性、容貌 ≥70 才有；超过 30 岁不再标记。
+ * 70–79 绿光，80–89 蓝光，90+ 金光。
+ */
+export function glowOf(gender: "f" | "m", age: number, appearanceScore: number): GlowTier | null {
+  if (gender !== "f") return null;
+  if (age < 18 || age > 30) return null;
+  if (appearanceScore >= 90) return "gold";
+  if (appearanceScore >= 80) return "blue";
+  if (appearanceScore >= 70) return "green";
+  return null;
+}
+
 export interface PresencePerson {
   npcId: string;
   name: string;
@@ -388,7 +403,10 @@ export interface PresencePerson {
   age: number;
   gender: "f" | "m";
   appearanceScore: number;
+  /** 旧字段：等价于 glow !== null */
   focus: boolean;
+  /** 头像环绕彩光档位：green(70) / blue(80) / gold(90)；无则 null */
+  glow: GlowTier | null;
   authored: boolean;
   tagline: string;
   avatarId: string;
@@ -419,6 +437,7 @@ function avatarIdFor(seed: string, light: ResidentLight): string {
 }
 
 function makePerson(seed: string, light: ResidentLight, role: string, pinned: boolean): PresencePerson {
+  const glow = glowOf(light.gender, light.age, light.appearanceScore);
   return {
     npcId: light.id,
     name: light.name,
@@ -426,7 +445,8 @@ function makePerson(seed: string, light: ResidentLight, role: string, pinned: bo
     age: light.age,
     gender: light.gender,
     appearanceScore: light.appearanceScore,
-    focus: light.gender === "f" && light.age >= 18 && light.appearanceScore >= 70,
+    focus: glow !== null,
+    glow,
     authored: light.authored,
     tagline: `${light.trait}·${light.title}`,
     avatarId: avatarIdFor(seed, light),

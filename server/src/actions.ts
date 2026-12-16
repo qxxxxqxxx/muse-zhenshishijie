@@ -15,7 +15,8 @@ import { Rng } from "./engine/rng.ts";
 import { dayIndex, formatDayTime } from "./engine/time.ts";
 import { ANCHORS, SCENES } from "./content/world.ts";
 import { generateNpcProfile, type NpcProfile } from "./engine/npc/profile.ts";
-import { getScenePresence } from "./engine/npc/presence.ts";
+import { getScenePresence, glowOf } from "./engine/npc/presence.ts";
+import { districtLabel, travelOptionsFrom, walkMinutes } from "./engine/movement.ts";
 import { parseIntent } from "./engine/story/parser.ts";
 import { exitStory as exitStoryState, previewAction, resolveAction } from "./engine/story/engine.ts";
 import {
@@ -343,6 +344,8 @@ const storySessionShape = z.object({
     age: z.number(),
     gender: z.string(),
     tags: z.array(z.string()),
+    appearanceScore: z.number(),
+    glow: z.enum(["green", "blue", "gold"]).nullable(),
   }),
   location: z.object({
     sceneId: z.string(),
@@ -553,6 +556,7 @@ export const Actions = {
           gender: z.string(),
           appearanceScore: z.number(),
           focus: z.boolean(),
+          glow: z.enum(["green", "blue", "gold"]).nullable(),
           authored: z.boolean(),
           tagline: z.string(),
           avatarId: z.string(),
@@ -609,6 +613,117 @@ export const Actions = {
     },
   }),
 
+  listTravelOptions: defineAction({
+    description:
+      "场景页「去哪儿」：返回从当前场景出发可步行前往的全部场景（同片区优先、耗时短的优先），以及每个场景是否到访过。",
+    request: z.object({ saveId: z.number().int().positive() }),
+    response: z.object({
+      currentSceneId: z.string(),
+      currentSceneName: z.string(),
+      options: z.array(
+        z.object({
+          sceneId: z.string(),
+          name: z.string(),
+          districtName: z.string(),
+          minutes: z.number(),
+          sameDistrict: z.boolean(),
+          visited: z.boolean(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const current = SCENES[player.currentSceneId];
+      const rows = await db
+        .select({ sceneId: schema.sceneStates.sceneId, visited: schema.sceneStates.visited })
+        .from(schema.sceneStates)
+        .where(eq(schema.sceneStates.saveId, args.saveId));
+      const visitedSet = new Set(rows.filter((r) => r.visited !== 0).map((r) => r.sceneId));
+      const options = travelOptionsFrom(player.currentSceneId).map((o) => ({
+        sceneId: o.sceneId,
+        name: o.name,
+        districtName: o.districtName,
+        minutes: o.minutes,
+        sameDistrict: o.sameDistrict,
+        visited: visitedSet.has(o.sceneId),
+      }));
+      return {
+        currentSceneId: player.currentSceneId,
+        currentSceneName: current?.name ?? player.currentSceneId,
+        options,
+      };
+    },
+  }),
+
+  travelTo: defineAction({
+    description:
+      "步行前往另一个场景：校验场景存在且不是当前场景 → 按步行耗时推进游戏时间（分钟）→ 更新玩家位置、场景到访记录与事件流水。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      sceneId: z.string().trim().min(1).max(80),
+    }),
+    response: z.object({
+      sceneId: z.string(),
+      sceneName: z.string(),
+      districtName: z.string(),
+      minutes: z.number(),
+      gameMinute: z.number(),
+      timeText: z.string(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const target = SCENES[args.sceneId];
+      if (!target) throw new Error("没有这个地方。");
+      if (target.id === player.currentSceneId) throw new Error("你已经在这里了。");
+      const fromName = SCENES[player.currentSceneId]?.name ?? player.currentSceneId;
+      const minutes = walkMinutes(player.currentSceneId, target.id);
+      const newMinute = player.gameMinute + minutes;
+      await db
+        .update(schema.players)
+        .set({ currentSceneId: target.id, gameMinute: newMinute })
+        .where(eq(schema.players.id, player.id));
+      // 到访记录：离开的场景与到达的场景都记为到访过
+      for (const sceneId of [player.currentSceneId, target.id]) {
+        const [sceneRow] = await db
+          .select({ id: schema.sceneStates.id })
+          .from(schema.sceneStates)
+          .where(and(eq(schema.sceneStates.saveId, args.saveId), eq(schema.sceneStates.sceneId, sceneId)))
+          .limit(1);
+        if (sceneRow) {
+          await db
+            .update(schema.sceneStates)
+            .set({ visited: 1, lastEnteredAt: nowMs() })
+            .where(eq(schema.sceneStates.id, sceneRow.id));
+        } else {
+          await db.insert(schema.sceneStates).values({
+            saveId: args.saveId,
+            sceneId,
+            visited: 1,
+            lastEnteredAt: nowMs(),
+          });
+        }
+      }
+      await db.insert(schema.eventLog).values({
+        saveId: args.saveId,
+        gameMinute: newMinute,
+        type: "travel",
+        text: `步行 ${minutes} 分钟：${fromName} → ${target.name}`,
+        dataJson: JSON.stringify({ from: player.currentSceneId, to: target.id, minutes }),
+      });
+      ctx.invalidateQueries();
+      return {
+        sceneId: target.id,
+        sceneName: target.name,
+        districtName: districtLabel(target.districtId),
+        minutes,
+        gameMinute: newMinute,
+        timeText: formatDayTime(newMinute),
+      };
+    },
+  }),
+
   // -----------------------------------------------------------------------
   // 剧情模式：开始 → 提议 → 确认 → 轮询演出 → 退出 / 回看 / 记忆
   // -----------------------------------------------------------------------
@@ -631,6 +746,8 @@ export const Actions = {
         age: z.number(),
         gender: z.string(),
         tags: z.array(z.string()),
+        appearanceScore: z.number(),
+        glow: z.enum(["green", "blue", "gold"]).nullable(),
       }),
       location: z.object({
         sceneId: z.string(),
@@ -665,6 +782,10 @@ export const Actions = {
         if (state && state.anchors) {
           const npc = state.npcs[args.npcId] ?? Object.values(state.npcs)[0];
           if (npc) {
+            const existingScore =
+              typeof npc.appearanceScore === "number"
+                ? npc.appearanceScore
+                : generateNpcProfile(save.seed, npc.id, existing.districtId).appearanceScore;
             return {
               sessionId: existing.id,
               reused: true,
@@ -675,6 +796,8 @@ export const Actions = {
                 age: npc.age,
                 gender: npc.gender,
                 tags: npc.tags,
+                appearanceScore: existingScore,
+                glow: glowOf(npc.gender, npc.age, existingScore),
               },
               location: {
                 sceneId: existing.sceneId,
@@ -764,6 +887,8 @@ export const Actions = {
           age: targetNpc.age,
           gender: targetNpc.gender,
           tags: targetNpc.tags,
+          appearanceScore: profile.appearanceScore,
+          glow: glowOf(profile.gender, profile.age, profile.appearanceScore),
         },
         location: {
           sceneId,
@@ -802,6 +927,17 @@ export const Actions = {
       if (!state || !state.anchors) return { active: false, session: null, latestTurnId: null, pendingAction: null };
       const npc = state.npcs[session.npcId] ?? Object.values(state.npcs)[0];
       if (!npc) return { active: false, session: null, latestTurnId: null, pendingAction: null };
+      let activeScore = typeof npc.appearanceScore === "number" ? npc.appearanceScore : 0;
+      if (typeof npc.appearanceScore !== "number") {
+        const [saveRow] = await db
+          .select({ seed: schema.saves.seed })
+          .from(schema.saves)
+          .where(eq(schema.saves.id, session.saveId))
+          .limit(1);
+        if (saveRow) {
+          activeScore = generateNpcProfile(saveRow.seed, npc.id, session.districtId).appearanceScore;
+        }
+      }
       const [lastTurn] = await db
         .select({ id: schema.storyTurns.id })
         .from(schema.storyTurns)
@@ -817,7 +953,16 @@ export const Actions = {
         active: true,
         session: {
           sessionId: session.id,
-          npc: { id: npc.id, name: npc.name, title: npc.title, age: npc.age, gender: npc.gender, tags: npc.tags },
+          npc: {
+            id: npc.id,
+            name: npc.name,
+            title: npc.title,
+            age: npc.age,
+            gender: npc.gender,
+            tags: npc.tags,
+            appearanceScore: activeScore,
+            glow: glowOf(npc.gender, npc.age, activeScore),
+          },
           location: {
             sceneId: session.sceneId,
             sceneName: sceneName(session.sceneId),
