@@ -1,0 +1,19 @@
+# deps / build output
+node_modules/
+dist/
+.space-build/
+*.tsbuildinfo
+
+# local db / runtime data
+app.db
+app.db-*
+*.sqlite
+*.sqlite3
+blobs/
+
+# local env / logs / OS junk
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,1719 @@
+// 临江日常 · 服务端 actions（Muse 空间形态：React 页面 ↔ actions ↔ SQLite/Drizzle）
+//
+// 分工（结构保证）：
+// - 规则引擎（server/src/engine/story）负责判定、掷骰、数值、位置、记忆事实、治安；
+// - AI 只做两件事：① 结算后把本回合写成 Galgame 分页文字（narration / purpose=story_turn）；
+//   ② 可选写一句 ≤60 字的记忆短句（必须通过事实校验）。AI 不能改任何数值或状态。
+// - AI 接入只用固定三接口：enqueue（内部入队）/ getPendingAiRequests（Muse 轮询认领）/ submitAiResult（Muse 写回）。
+//   120 秒超时或校验不通过 → 页面继续显示模板页，离线可玩。
+// - 剧情每一步都站在真实地图锚点（content/world.ts）上；exitStory 时玩家落回最近的真实场景。
+
+import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import * as schema from "./schema.ts";
+import { Rng } from "./engine/rng.ts";
+import { dayIndex, formatDayTime } from "./engine/time.ts";
+import { ANCHORS, SCENES } from "./content/world.ts";
+import { generateNpcProfile, type NpcProfile } from "./engine/npc/profile.ts";
+import { getScenePresence } from "./engine/npc/presence.ts";
+import { parseIntent } from "./engine/story/parser.ts";
+import { exitStory as exitStoryState, previewAction, resolveAction } from "./engine/story/engine.ts";
+import {
+  anchorName,
+  buildStoryState,
+  resolveStartAnchor,
+  sceneName,
+  type PlayerSeed,
+} from "./engine/story/world.ts";
+import {
+  buildStoryTurnPayload,
+  STORY_TURN_TIMEOUT_SEC,
+  storyTierLabel,
+  validateNarrationResult,
+  validateStoryTurnResult,
+} from "./engine/story/aiTurn.ts";
+import { formatMemoriesForPrompt, validateMemorySentence } from "./engine/story/memory.ts";
+import {
+  advancePoliceDay,
+  assessCrime,
+  DISTRICT_POLICE,
+  getPoliceProfile,
+  type CaseFile,
+  type CaseStatus,
+  type SeverityTier,
+} from "./engine/story/police.ts";
+import type {
+  CrimeDraft,
+  MemoryRecord,
+  NpcRuntime,
+  SessionState,
+  StoryIntent,
+  StoryState,
+  TurnResolution,
+} from "./engine/story/types.ts";
+
+const nowMs = () => Date.now();
+
+function parseJson<T>(text: string | null | undefined, fallback: T): T {
+  if (!text) return fallback;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function randomId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function tierLabel(tier: string | null | undefined): string {
+  return tier ? storyTierLabel(tier) : "直接成功";
+}
+
+// ---------------------------------------------------------------------------
+// 行 → 领域对象 & 同步辅助
+// ---------------------------------------------------------------------------
+
+async function syncNpcState(
+  ctx: Ctx,
+  saveId: number,
+  npcId: string,
+  patch: { met?: boolean; flags?: Record<string, unknown>; talkDay?: number },
+): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const [row] = await db
+    .select()
+    .from(schema.npcStates)
+    .where(and(eq(schema.npcStates.saveId, saveId), eq(schema.npcStates.npcId, npcId)))
+    .limit(1);
+  if (!row) {
+    await db.insert(schema.npcStates).values({
+      saveId,
+      npcId,
+      met: patch.met ? 1 : 0,
+      flags: JSON.stringify(patch.flags ?? {}),
+      lastTalkDay: patch.talkDay ?? null,
+    });
+    return;
+  }
+  const oldFlags = parseJson<Record<string, unknown>>(row.flags, {});
+  await db
+    .update(schema.npcStates)
+    .set({
+      met: patch.met ? 1 : row.met,
+      flags: JSON.stringify({ ...oldFlags, ...(patch.flags ?? {}) }),
+      lastTalkDay: patch.talkDay ?? row.lastTalkDay,
+      updatedAt: nowMs(),
+    })
+    .where(eq(schema.npcStates.id, row.id));
+}
+
+/** 把剧情态里的玩家数值 / 位置 / 伤势写回 players 表 */
+async function syncPlayerFromState(ctx: Ctx, saveId: number, state: StoryState): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const [player] = await db.select().from(schema.players).where(eq(schema.players.saveId, saveId)).limit(1);
+  if (!player) return;
+  const anchor = state.anchors[state.player.loc];
+  const flags = parseJson<Record<string, unknown>>(player.flags, {});
+  flags.injuries = state.player.injuries;
+  if (state.flags.fainted === true) flags.fainted = true;
+  await db
+    .update(schema.players)
+    .set({
+      money: state.player.money,
+      health: Math.max(0, Math.round(state.player.stats.health)),
+      physique: Math.round(state.player.stats.physique),
+      agility: Math.round(state.player.stats.agility),
+      nerve: Math.round(state.player.stats.nerve),
+      charm: Math.round(state.player.stats.charm),
+      knowledge: Math.round(state.player.stats.intellect),
+      gameMinute: state.minute,
+      currentSceneId: anchor ? anchor.sceneId : player.currentSceneId,
+      flags: JSON.stringify(flags),
+    })
+    .where(eq(schema.players.id, player.id));
+}
+
+function npcConditionFlags(state: StoryState, npcId: string): Record<string, unknown> {
+  const npc = state.npcs[npcId];
+  if (!npc) return {};
+  return {
+    story: {
+      loc: npc.loc,
+      anchorName: state.anchors[npc.loc]?.name ?? npc.loc,
+      conscious: npc.condition.conscious,
+      restrained: npc.condition.restrained,
+      hidden: npc.condition.hidden,
+      wakeAtMinute: npc.condition.wakeAtMinute,
+    },
+  };
+}
+
+function summarizeState(state: StoryState) {
+  const anchor = state.anchors[state.player.loc];
+  return {
+    player: {
+      name: state.player.name,
+      money: state.player.money,
+      loc: state.player.loc,
+      anchorName: anchor?.name ?? "",
+      health: state.player.stats.health,
+      injuries: state.player.injuries,
+    },
+    npcs: Object.values(state.npcs).map((n) => ({
+      id: n.id,
+      name: n.name,
+      title: n.title,
+      loc: n.loc,
+      locName: state.anchors[n.loc]?.name ?? "",
+      condition: {
+        conscious: n.condition.conscious,
+        restrained: n.condition.restrained,
+        hidden: n.condition.hidden,
+        wakeAtMinute: n.condition.wakeAtMinute,
+      },
+    })),
+    anchors: Object.values(state.anchors).map((a) => ({
+      id: a.id,
+      name: a.name,
+      sceneId: a.sceneId,
+      areaId: a.areaId ?? a.sceneId,
+      indoor: a.indoor,
+    })),
+  };
+}
+
+async function loadOwnedSession(
+  ctx: Ctx,
+  sessionId: string,
+): Promise<{ session: typeof schema.storySessions.$inferSelect; state: SessionState }> {
+  const db = ctx.db<typeof schema>();
+  const [session] = await db
+    .select()
+    .from(schema.storySessions)
+    .where(eq(schema.storySessions.id, sessionId))
+    .limit(1);
+  if (!session) throw new Error("找不到这段剧情。");
+  const state = parseJson<SessionState>(session.stateJson, null as unknown as SessionState);
+  if (!state || !state.anchors) throw new Error("剧情现场数据损坏。");
+  return { session, state };
+}
+
+async function loadSaveAndPlayer(ctx: Ctx, saveId: number) {
+  const db = ctx.db<typeof schema>();
+  const [save] = await db.select().from(schema.saves).where(eq(schema.saves.id, saveId)).limit(1);
+  if (!save) throw new Error("存档不存在。");
+  const [player] = await db.select().from(schema.players).where(eq(schema.players.saveId, saveId)).limit(1);
+  if (!player) throw new Error("存档里没有主角数据。");
+  return { save, player };
+}
+
+function storyCaseId(baseId: string, turnId: number): string {
+  return `${baseId}__t${turnId}`;
+}
+
+function rowToCaseFile(row: typeof schema.policeCases.$inferSelect): CaseFile {
+  const crime = parseJson<CrimeDraft>(row.crimeJson, {
+    id: row.id,
+    kind: "other",
+    label: row.label,
+    districtId: row.districtId,
+    sceneId: "",
+    anchorId: "",
+    weapon: false,
+    injuries: "none",
+    stolenAmount: 0,
+    timeMinute: row.createdAtMinute,
+    notes: [],
+  });
+  const file: CaseFile = {
+    id: row.id,
+    crime,
+    districtId: row.districtId,
+    severity: row.severity,
+    tier: row.tier as SeverityTier,
+    reported: row.reported !== 0,
+    reportedBy: (row.reportedBy ?? null) as CaseFile["reportedBy"],
+    accepted: row.accepted !== 0,
+    status: row.status as CaseStatus,
+    evidence: row.evidence,
+    progress: row.progress,
+    assignedToday: row.assignedToday !== 0,
+    createdAtMinute: row.createdAtMinute,
+    lastUpdatedMinute: row.lastUpdatedMinute,
+    note: row.note,
+  };
+  if (row.solvedAtMinute !== null) file.solvedAtMinute = row.solvedAtMinute;
+  return file;
+}
+
+// 响应通用形状
+const anchorBriefShape = z.object({
+  id: z.string(),
+  name: z.string(),
+  sceneId: z.string(),
+  areaId: z.string(),
+  indoor: z.boolean(),
+});
+const conditionShape = z.object({
+  conscious: z.boolean(),
+  restrained: z.boolean(),
+  hidden: z.boolean(),
+  wakeAtMinute: z.number().nullable(),
+});
+const storyStateShape = z.object({
+  player: z.object({
+    name: z.string(),
+    money: z.number(),
+    loc: z.string(),
+    anchorName: z.string(),
+    health: z.number(),
+    injuries: z.array(z.string()),
+  }),
+  npcs: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      title: z.string(),
+      loc: z.string(),
+      locName: z.string(),
+      condition: conditionShape,
+    }),
+  ),
+  anchors: z.array(anchorBriefShape),
+});
+
+export const Actions = {
+  // -----------------------------------------------------------------------
+  // 存档 / 世界入口
+  // -----------------------------------------------------------------------
+
+  createSave: defineAction({
+    description: "新建存档与主角（第 1 天 08:00，起点老城·站前商业街）。",
+    request: z.object({
+      name: z.string().trim().min(1).max(60).optional(),
+      playerName: z.string().trim().min(1).max(20).default("陈默"),
+      gender: z.enum(["f", "m"]).default("m"),
+      slot: z.number().int().min(1).max(20).default(1),
+    }),
+    response: z.object({
+      saveId: z.number(),
+      seed: z.string(),
+      slot: z.number(),
+      player: z.object({
+        name: z.string(),
+        gender: z.string(),
+        money: z.number(),
+        currentSceneId: z.string(),
+        currentSceneName: z.string(),
+        gameMinute: z.number(),
+        timeText: z.string(),
+      }),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const seed = `lj-${nowMs().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const startMinute = 8 * 60;
+      const startSceneId = "scene_oldtown_street";
+      const [save] = await db
+        .insert(schema.saves)
+        .values({
+          slot: args.slot,
+          name: args.name ?? "临江日常",
+          seed,
+          auto: 0,
+          updatedAt: nowMs(),
+        })
+        .returning();
+      if (!save) throw new Error("创建存档失败。");
+      const [player] = await db
+        .insert(schema.players)
+        .values({
+          saveId: save.id,
+          name: args.playerName,
+          gender: args.gender,
+          currentSceneId: startSceneId,
+          gameMinute: startMinute,
+        })
+        .returning();
+      if (!player) throw new Error("创建主角失败。");
+      ctx.invalidateQueries();
+      return {
+        saveId: save.id,
+        seed,
+        slot: save.slot,
+        player: {
+          name: player.name,
+          gender: player.gender,
+          money: player.money,
+          currentSceneId: player.currentSceneId,
+          currentSceneName: sceneName(player.currentSceneId),
+          gameMinute: player.gameMinute,
+          timeText: formatDayTime(player.gameMinute),
+        },
+      };
+    },
+  }),
+
+  listSaves: defineAction({
+    description: "列出全部存档位与主角概况，供选档界面使用。",
+    request: z.object({}),
+    response: z.object({
+      saves: z.array(
+        z.object({
+          saveId: z.number(),
+          slot: z.number(),
+          name: z.string(),
+          seed: z.string(),
+          playerName: z.string(),
+          currentSceneId: z.string(),
+          currentSceneName: z.string(),
+          gameMinute: z.number(),
+          timeText: z.string(),
+          updatedAt: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const saveRows = await db.select().from(schema.saves).orderBy(asc(schema.saves.slot), asc(schema.saves.id));
+      const saves = [];
+      for (const save of saveRows) {
+        const [player] = await db.select().from(schema.players).where(eq(schema.players.saveId, save.id)).limit(1);
+        saves.push({
+          saveId: save.id,
+          slot: save.slot,
+          name: save.name,
+          seed: save.seed,
+          playerName: player?.name ?? "",
+          currentSceneId: player?.currentSceneId ?? "scene_oldtown_street",
+          currentSceneName: sceneName(player?.currentSceneId ?? "scene_oldtown_street"),
+          gameMinute: player?.gameMinute ?? 0,
+          timeText: formatDayTime(player?.gameMinute ?? 0),
+          updatedAt: save.updatedAt,
+        });
+      }
+      return { saves };
+    },
+  }),
+
+  getGameState: defineAction({
+    description: "读取一个存档的主角概况、当前场景、存量治安案件数，供主界面显示。",
+    request: z.object({ saveId: z.number().int().positive() }),
+    response: z.object({
+      save: z.object({ saveId: z.number(), name: z.string(), seed: z.string(), slot: z.number() }),
+      player: z.object({
+        name: z.string(),
+        gender: z.string(),
+        money: z.number(),
+        energy: z.number(),
+        satiety: z.number(),
+        mood: z.number(),
+        health: z.number(),
+        knowledge: z.number(),
+        charm: z.number(),
+        physique: z.number(),
+        agility: z.number(),
+        nerve: z.number(),
+        reputation: z.number(),
+        injuries: z.array(z.string()),
+        gameMinute: z.number(),
+        timeText: z.string(),
+        currentSceneId: z.string(),
+        currentSceneName: z.string(),
+      }),
+      police: z.object({ activeCases: z.number(), solvedCases: z.number() }),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const flags = parseJson<Record<string, unknown>>(player.flags, {});
+      const injuries = Array.isArray(flags.injuries) ? (flags.injuries as string[]) : [];
+      const policeRows = await db.select().from(schema.policeCases).where(eq(schema.policeCases.saveId, args.saveId));
+      const activeCases = policeRows.filter((r) => ["registered", "active", "taskforce"].includes(r.status)).length;
+      const solvedCases = policeRows.filter((r) => r.status === "solved").length;
+      return {
+        save: { saveId: save.id, name: save.name, seed: save.seed, slot: save.slot },
+        player: {
+          name: player.name,
+          gender: player.gender,
+          money: player.money,
+          energy: player.energy,
+          satiety: player.satiety,
+          mood: player.mood,
+          health: player.health,
+          knowledge: player.knowledge,
+          charm: player.charm,
+          physique: player.physique,
+          agility: player.agility,
+          nerve: player.nerve,
+          reputation: player.reputation,
+          injuries,
+          gameMinute: player.gameMinute,
+          timeText: formatDayTime(player.gameMinute),
+          currentSceneId: player.currentSceneId,
+          currentSceneName: sceneName(player.currentSceneId),
+        },
+        police: { activeCases, solvedCases },
+      };
+    },
+  }),
+
+  getScenePeople: defineAction({
+    description:
+      "场景页「附近的人」：按 §6.1 真实在场与容量模型，返回当前场景此刻可见的人（固定名单必在场 + 访客按容量随机抽样）；同一分钟重复查询结果一致，换天/换时段自然浮动。",
+    request: z.object({ saveId: z.number().int().positive() }),
+    response: z.object({
+      sceneId: z.string(),
+      sceneName: z.string(),
+      timeText: z.string(),
+      capacity: z.number(),
+      candidateCount: z.number(),
+      fixedCount: z.number(),
+      overflow: z.number(),
+      people: z.array(
+        z.object({
+          npcId: z.string(),
+          name: z.string(),
+          title: z.string(),
+          age: z.number(),
+          gender: z.string(),
+          appearanceScore: z.number(),
+          focus: z.boolean(),
+          authored: z.boolean(),
+          tagline: z.string(),
+          avatarId: z.string(),
+          role: z.string(),
+          pinned: z.boolean(),
+          met: z.boolean(),
+          affection: z.number(),
+          familiarity: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const sceneId = player.currentSceneId;
+      const scene = SCENES[sceneId];
+      if (!scene) {
+        return {
+          sceneId,
+          sceneName: sceneId,
+          timeText: formatDayTime(player.gameMinute),
+          capacity: 0,
+          candidateCount: 0,
+          fixedCount: 0,
+          overflow: 0,
+          people: [],
+        };
+      }
+      const presence = getScenePresence(save.seed, sceneId, player.gameMinute);
+      const stateRows = await db
+        .select()
+        .from(schema.npcStates)
+        .where(eq(schema.npcStates.saveId, args.saveId));
+      const stateByNpc = new Map(stateRows.map((row) => [row.npcId, row]));
+      const people = presence.people.map((person) => {
+        const st = stateByNpc.get(person.npcId);
+        return {
+          ...person,
+          met: st ? st.met !== 0 : false,
+          affection: st?.affection ?? 0,
+          familiarity: st?.familiarity ?? 0,
+        };
+      });
+      return {
+        sceneId,
+        sceneName: scene.name,
+        timeText: formatDayTime(player.gameMinute),
+        capacity: presence.capacity,
+        candidateCount: presence.presentCandidates,
+        fixedCount: presence.fixedCount,
+        overflow: presence.overflow,
+        people,
+      };
+    },
+  }),
+
+  // -----------------------------------------------------------------------
+  // 剧情模式：开始 → 提议 → 确认 → 轮询演出 → 退出 / 回看 / 记忆
+  // -----------------------------------------------------------------------
+
+  startStory: defineAction({
+    description:
+      "在当前场景对某位 NPC 开启剧情模式：由真实场景锚点/物件/居民档案构建现场，创建或复用进行中的会话。同一存档同一 NPC 同时只保留一段进行中的剧情。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      npcId: z.string().trim().min(1).max(80),
+      anchorId: z.string().trim().min(1).max(80).optional(),
+    }),
+    response: z.object({
+      sessionId: z.string(),
+      reused: z.boolean(),
+      npc: z.object({
+        id: z.string(),
+        name: z.string(),
+        title: z.string(),
+        age: z.number(),
+        gender: z.string(),
+        tags: z.array(z.string()),
+      }),
+      location: z.object({
+        sceneId: z.string(),
+        sceneName: z.string(),
+        anchorId: z.string(),
+        anchorName: z.string(),
+        districtId: z.string(),
+      }),
+      timeText: z.string(),
+      minute: z.number(),
+      state: storyStateShape,
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
+
+      const [existing] = await db
+        .select()
+        .from(schema.storySessions)
+        .where(
+          and(
+            eq(schema.storySessions.saveId, args.saveId),
+            eq(schema.storySessions.npcId, args.npcId),
+            eq(schema.storySessions.status, "open"),
+          ),
+        )
+        .orderBy(desc(schema.storySessions.createdAt))
+        .limit(1);
+
+      if (existing) {
+        const state = parseJson<SessionState>(existing.stateJson, null as unknown as SessionState);
+        if (state && state.anchors) {
+          const npc = state.npcs[args.npcId] ?? Object.values(state.npcs)[0];
+          if (npc) {
+            return {
+              sessionId: existing.id,
+              reused: true,
+              npc: {
+                id: npc.id,
+                name: npc.name,
+                title: npc.title,
+                age: npc.age,
+                gender: npc.gender,
+                tags: npc.tags,
+              },
+              location: {
+                sceneId: existing.sceneId,
+                sceneName: sceneName(existing.sceneId),
+                anchorId: existing.anchorId,
+                anchorName: anchorName(existing.anchorId),
+                districtId: existing.districtId,
+              },
+              timeText: formatDayTime(state.minute),
+              minute: state.minute,
+              state: summarizeState(state),
+            };
+          }
+        }
+      }
+
+      const sceneId = player.currentSceneId;
+      const startAnchorId = resolveStartAnchor(sceneId, args.anchorId);
+      if (!startAnchorId) throw new Error("这里还没有可进入的剧情现场（缺少场景锚点）。");
+      const anchorDef = ANCHORS[startAnchorId];
+      if (!anchorDef) throw new Error("场景锚点不存在。");
+      const districtId = anchorDef.districtId;
+
+      const profile: NpcProfile = generateNpcProfile(save.seed, args.npcId, districtId);
+      const invRows = await db.select().from(schema.inventory).where(eq(schema.inventory.saveId, args.saveId));
+      const inventoryIds = invRows.map((r) => r.itemId);
+      const playerFlags = parseJson<Record<string, unknown>>(player.flags, {});
+      const injuries = Array.isArray(playerFlags.injuries) ? (playerFlags.injuries as string[]) : [];
+      const playerSeed: PlayerSeed = {
+        name: player.name,
+        money: player.money,
+        inventory: inventoryIds,
+        stats: {
+          physique: player.physique,
+          agility: player.agility,
+          charm: player.charm,
+          intellect: player.knowledge,
+          nerve: player.nerve,
+          health: player.health,
+        },
+        injuries,
+      };
+      const state = buildStoryState({
+        seed: save.seed,
+        minute: player.gameMinute,
+        districtId,
+        player: playerSeed,
+        startAnchorId,
+        target: profile,
+      });
+
+      const sessionId = randomId("ss");
+      const targetNpc = state.npcs[profile.id]!;
+      await db.insert(schema.storySessions).values({
+        id: sessionId,
+        saveId: args.saveId,
+        npcId: profile.id,
+        districtId,
+        sceneId,
+        anchorId: startAnchorId,
+        status: "open",
+        stateJson: JSON.stringify(state),
+        summary: "",
+        startedMinute: state.minute,
+        updatedAt: nowMs(),
+      });
+      await syncNpcState(ctx, args.saveId, profile.id, {
+        met: true,
+        flags: { story: { startedAtMinute: state.minute, lastSessionId: sessionId } },
+        talkDay: dayIndex(state.minute) + 1,
+      });
+      await db.insert(schema.eventLog).values({
+        saveId: args.saveId,
+        gameMinute: state.minute,
+        type: "story_start",
+        text: `在${anchorName(startAnchorId)}接触了${profile.name}（${profile.title}）`,
+        dataJson: JSON.stringify({ sessionId, npcId: profile.id, sceneId, anchorId: startAnchorId }),
+      });
+      ctx.invalidateQueries();
+      return {
+        sessionId,
+        reused: false,
+        npc: {
+          id: targetNpc.id,
+          name: targetNpc.name,
+          title: targetNpc.title,
+          age: targetNpc.age,
+          gender: targetNpc.gender,
+          tags: targetNpc.tags,
+        },
+        location: {
+          sceneId,
+          sceneName: sceneName(sceneId),
+          anchorId: startAnchorId,
+          anchorName: anchorName(startAnchorId),
+          districtId,
+        },
+        timeText: formatDayTime(state.minute),
+        minute: state.minute,
+        state: summarizeState(state),
+      };
+    },
+  }),
+
+  proposeStoryAction: defineAction({
+    description:
+      "剧情模式第一步：把玩家的一句话用本地解析器变成受控意图并做合法性/成功率预览（行动确认卡），不消耗时间不落账；确认时才执行。解析不了返回提示与建议行动。",
+    request: z.object({
+      sessionId: z.string().trim().min(1).max(80),
+      text: z.string().trim().min(1).max(500),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      reason: z.string().optional(),
+      candidates: z.array(z.string()).optional(),
+      suggestions: z.array(z.string()),
+      proposal: z
+        .object({
+          text: z.string(),
+          verb: z.string(),
+          summary: z.string(),
+          chance: z.number(),
+          chanceLabel: z.string(),
+          modifiers: z.array(z.object({ label: z.string(), delta: z.number() })),
+        })
+        .optional(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { session, state } = await loadOwnedSession(ctx, args.sessionId);
+      if (session.status !== "open") throw new Error("这段剧情已经结束了。");
+
+      const parsed = parseIntent(args.text, state);
+      const suggestions = buildSuggestions(state);
+      if (!parsed.ok || !parsed.intent) {
+        return {
+          ok: false,
+          reason: parsed.reason ?? "没听明白这个动作。",
+          candidates: parsed.candidates ?? [],
+          suggestions,
+        };
+      }
+      const preview = previewAction(state, parsed.intent);
+      if (!preview.legal) {
+        return {
+          ok: false,
+          reason: preview.reason ?? "这个行动现在做不了。",
+          suggestions,
+        };
+      }
+      const nextState: SessionState = {
+        ...state,
+        pending: {
+          text: args.text,
+          intent: parsed.intent,
+          proposedAtMinute: state.minute,
+        },
+      };
+      await db
+        .update(schema.storySessions)
+        .set({ stateJson: JSON.stringify(nextState), updatedAt: nowMs() })
+        .where(eq(schema.storySessions.id, args.sessionId));
+      return {
+        ok: true,
+        suggestions,
+        proposal: {
+          text: args.text,
+          verb: parsed.intent.verb,
+          summary: preview.summary ?? "",
+          chance: preview.chance ?? 100,
+          chanceLabel: preview.chanceLabel ?? "直接成功",
+          modifiers: preview.modifiers ?? [],
+        },
+      };
+    },
+  }),
+
+  confirmStoryAction: defineAction({
+    description:
+      "剧情模式第二步：执行待确认的意图——规则引擎掷骰、按规则卡结算、单事务写回 session/玩家/物品/记忆事实/治安案件，并入队一条 AI 演出请求（120 秒超时自动用模板页）。",
+    request: z.object({ sessionId: z.string().trim().min(1).max(80) }),
+    response: z.object({
+      legal: z.boolean(),
+      reason: z.string().optional(),
+      turnId: z.number().optional(),
+      turnNo: z.number().optional(),
+      tier: z.string().nullable().optional(),
+      tierLabel: z.string().optional(),
+      chance: z.number().nullable().optional(),
+      roll: z.number().nullable().optional(),
+      deltas: z.array(z.string()),
+      pages: z.array(z.string()),
+      pagesSource: z.string().optional(),
+      aiRequestId: z.number().optional(),
+      aiTimeoutSec: z.number().optional(),
+      minute: z.number().optional(),
+      timeText: z.string().optional(),
+      location: z
+        .object({ sceneId: z.string(), sceneName: z.string(), anchorId: z.string(), anchorName: z.string() })
+        .optional(),
+      police: z.object({ reported: z.boolean(), accepted: z.boolean(), note: z.string() }).optional(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { session, state } = await loadOwnedSession(ctx, args.sessionId);
+      if (session.status !== "open") throw new Error("这段剧情已经结束了。");
+      if (!state.pending) throw new Error("没有待确认的行动，请先输入你要做的事。");
+
+      const { save, player } = await loadSaveAndPlayer(ctx, session.saveId);
+      const pending = state.pending;
+      const intent: StoryIntent = pending.intent;
+
+      const [lastTurn] = await db
+        .select({ turnNo: schema.storyTurns.turnNo })
+        .from(schema.storyTurns)
+        .where(eq(schema.storyTurns.sessionId, args.sessionId))
+        .orderBy(desc(schema.storyTurns.turnNo))
+        .limit(1);
+      const turnNo = (lastTurn?.turnNo ?? 0) + 1;
+      const minuteBefore = state.minute;
+      const rng = new Rng(`${save.seed}:story:${args.sessionId}:${turnNo}`);
+      const resolution: TurnResolution = resolveAction(state, intent, rng);
+
+      if (!resolution.legal) {
+        const cleared: SessionState = { ...state };
+        delete cleared.pending;
+        await db
+          .update(schema.storySessions)
+          .set({ stateJson: JSON.stringify(cleared), updatedAt: nowMs() })
+          .where(eq(schema.storySessions.id, args.sessionId));
+        return { legal: false, reason: resolution.reason ?? "这个行动现在做不了。", deltas: [], pages: [] };
+      }
+
+      const nextState: SessionState = resolution.state as SessionState;
+      delete nextState.pending;
+      const nextAnchor = nextState.anchors[nextState.player.loc];
+      const nextSceneId = nextAnchor?.sceneId ?? session.sceneId;
+
+      // 1) 回合主记录（先落库拿 turnId）
+      const [turnRow] = await db
+        .insert(schema.storyTurns)
+        .values({
+          sessionId: args.sessionId,
+          turnNo,
+          playerText: pending.text,
+          parsedJson: JSON.stringify({ intent, pendingText: pending.text }),
+          chance: resolution.chance ?? null,
+          roll: resolution.roll ?? null,
+          tier: resolution.tier ?? null,
+          effectsJson: JSON.stringify(resolution.effects),
+          deltasJson: JSON.stringify(resolution.deltas),
+          templatePagesJson: JSON.stringify(resolution.templatePages),
+          aiPagesJson: null,
+          pagesSource: "template",
+          minuteBefore,
+          minuteAfter: nextState.minute,
+        })
+        .returning();
+      if (!turnRow) throw new Error("写入剧情回合失败。");
+
+      // 2) 记忆胶囊：本回合新增的记忆事实逐条落库（模板句先写，AI 短句回来再替换）
+      const prevMemoryCount = state.memories.length;
+      const newMemories = nextState.memories.slice(prevMemoryCount);
+      const memoryRowIds: number[] = [];
+      for (const mem of newMemories) {
+        const [row] = await db
+          .insert(schema.npcMemories)
+          .values({
+            saveId: session.saveId,
+            npcId: mem.npcId,
+            kind: mem.kind,
+            text: mem.text.replace(/\{anchor\}/g, anchorName(state.player.loc)),
+            factsJson: JSON.stringify(mem.facts),
+            awareness: mem.awareness,
+            importance: mem.importance,
+            day: dayIndex(mem.minute) + 1,
+            minute: mem.minute,
+            sceneId: nextSceneId,
+            sourceTurnId: turnRow.id,
+          })
+          .returning({ id: schema.npcMemories.id });
+        if (row) memoryRowIds.push(row.id);
+      }
+      // 供 AI 写一句记忆短句的目标记忆：本回合重要度最高、最后发生的那条
+      let memoryPrimaryId: number | null = null;
+      let bestImportance = -1;
+      for (let i = 0; i < newMemories.length; i += 1) {
+        const mem = newMemories[i]!;
+        const rowId = memoryRowIds[i];
+        if (rowId !== undefined && mem.importance > bestImportance) {
+          bestImportance = mem.importance;
+          memoryPrimaryId = rowId;
+        }
+      }
+
+      // 3) 治安：犯罪草稿交 assessCrime（弱警力规则），有人报警才建卷宗
+      let policeInfo: { reported: boolean; accepted: boolean; note: string } | undefined;
+      if (resolution.crime) {
+        const profile = getPoliceProfile(resolution.crime.districtId);
+        const disposition = assessCrime(resolution.crime, profile, save.seed);
+        policeInfo = {
+          reported: disposition.reported,
+          accepted: disposition.accepted,
+          note: disposition.note,
+        };
+        if (disposition.caseFile) {
+          const cf = disposition.caseFile;
+          let caseId = storyCaseId(cf.id, turnRow.id);
+          const [dupe] = await db
+            .select({ id: schema.policeCases.id })
+            .from(schema.policeCases)
+            .where(eq(schema.policeCases.id, caseId))
+            .limit(1);
+          if (dupe) caseId = `${caseId}_${randomId("x")}`;
+          await db.insert(schema.policeCases).values({
+            id: caseId,
+            saveId: session.saveId,
+            districtId: cf.districtId,
+            kind: resolution.crime.kind,
+            label: resolution.crime.label,
+            severity: cf.severity,
+            tier: cf.tier,
+            status: cf.status,
+            reported: cf.reported ? 1 : 0,
+            reportedBy: cf.reportedBy ?? null,
+            accepted: cf.accepted ? 1 : 0,
+            evidence: cf.evidence,
+            progress: cf.progress,
+            assignedToday: cf.assignedToday ? 1 : 0,
+            crimeJson: JSON.stringify(resolution.crime),
+            createdAtMinute: cf.createdAtMinute,
+            lastUpdatedMinute: cf.lastUpdatedMinute,
+            solvedAtMinute: cf.solvedAtMinute ?? null,
+            note: cf.note,
+          });
+        }
+        await db.insert(schema.eventLog).values({
+          saveId: session.saveId,
+          gameMinute: nextState.minute,
+          type: disposition.caseFile ? "police_case" : "crime_unreported",
+          text: disposition.note,
+          dataJson: JSON.stringify({
+            crimeKind: resolution.crime.kind,
+            label: resolution.crime.label,
+            reported: disposition.reported,
+            accepted: disposition.accepted,
+            status: disposition.status,
+            caseId: disposition.caseFile?.id ?? null,
+          }),
+        });
+      }
+
+      // 4) AI 演出入队（固定队列表 ai_requests；幂等键防重复）
+      const targetNpc: NpcRuntime | undefined = nextState.npcs[session.npcId] ?? Object.values(nextState.npcs)[0];
+      let aiRequestId: number | undefined;
+      if (targetNpc) {
+        const historyRows = await db
+          .select()
+          .from(schema.npcMemories)
+          .where(
+            and(eq(schema.npcMemories.saveId, session.saveId), eq(schema.npcMemories.npcId, targetNpc.id)),
+          )
+          .orderBy(desc(schema.npcMemories.minute), desc(schema.npcMemories.id))
+          .limit(20);
+        const memoryRecords: MemoryRecord[] = historyRows.map((r) => ({
+          npcId: r.npcId,
+          kind: r.kind as MemoryRecord["kind"],
+          text: r.text,
+          facts: parseJson<Record<string, unknown>>(r.factsJson, {}),
+          awareness: r.awareness as MemoryRecord["awareness"],
+          importance: r.importance,
+          minute: r.minute,
+        }));
+        const payload = buildStoryTurnPayload({
+          saveId: session.saveId,
+          sessionId: args.sessionId,
+          turnId: turnRow.id,
+          turnNo,
+          npc: targetNpc,
+          sceneName: sceneName(nextSceneId),
+          anchorName: anchorName(nextState.player.loc),
+          timeText: formatDayTime(nextState.minute),
+          playerName: player.name,
+          state: nextState,
+          resolution,
+          memories: formatMemoriesForPrompt(memoryRecords, 5),
+        });
+        const idempotencyKey = `story_turn:${args.sessionId}:${turnNo}`;
+        const [existingReq] = await db
+          .select()
+          .from(schema.aiRequests)
+          .where(eq(schema.aiRequests.idempotencyKey, idempotencyKey))
+          .limit(1);
+        if (existingReq) {
+          aiRequestId = existingReq.id;
+        } else {
+          const [reqRow] = await db
+            .insert(schema.aiRequests)
+            .values({
+              kind: "narration",
+              saveId: session.saveId,
+              payload: JSON.stringify(payload),
+              status: "pending",
+              idempotencyKey,
+            })
+            .returning();
+          if (reqRow) {
+            aiRequestId = reqRow.id;
+          }
+        }
+      }
+
+      // 5) 更新回合备注（意图/记忆行/AI 请求号）
+      await db
+        .update(schema.storyTurns)
+        .set({
+          parsedJson: JSON.stringify({
+            intent,
+            pendingText: pending.text,
+            memoryRowIds,
+            memoryPrimaryId,
+            aiRequestId: aiRequestId ?? null,
+          }),
+        })
+        .where(eq(schema.storyTurns.id, turnRow.id));
+
+      // 6) 更新会话现场、玩家表、NPC 状态表、事件流水
+      await db
+        .update(schema.storySessions)
+        .set({
+          stateJson: JSON.stringify(nextState),
+          anchorId: nextState.player.loc,
+          sceneId: nextSceneId,
+          updatedAt: nowMs(),
+        })
+        .where(eq(schema.storySessions.id, args.sessionId));
+      await syncPlayerFromState(ctx, session.saveId, nextState);
+      await syncNpcState(ctx, session.saveId, session.npcId, {
+        met: true,
+        flags: npcConditionFlags(nextState, session.npcId),
+        talkDay: dayIndex(nextState.minute) + 1,
+      });
+      await db.insert(schema.eventLog).values({
+        saveId: session.saveId,
+        gameMinute: nextState.minute,
+        type: "story_turn",
+        text: `「${pending.text}」→ ${resolution.deltas.length > 0 ? resolution.deltas.join("；") : tierLabel(resolution.tier)}`,
+        dataJson: JSON.stringify({
+          sessionId: args.sessionId,
+          turnId: turnRow.id,
+          turnNo,
+          tier: resolution.tier ?? "bigSuccess",
+          deltas: resolution.deltas,
+          memoryRowIds,
+        }),
+      });
+      ctx.invalidateQueries();
+
+      return {
+        legal: true,
+        turnId: turnRow.id,
+        turnNo,
+        tier: resolution.tier ?? "bigSuccess",
+        tierLabel: tierLabel(resolution.tier),
+        chance: resolution.chance ?? null,
+        roll: resolution.roll ?? null,
+        deltas: resolution.deltas,
+        pages: resolution.templatePages,
+        pagesSource: "template",
+        aiRequestId,
+        aiTimeoutSec: STORY_TURN_TIMEOUT_SEC,
+        minute: nextState.minute,
+        timeText: formatDayTime(nextState.minute),
+        location: {
+          sceneId: nextSceneId,
+          sceneName: sceneName(nextSceneId),
+          anchorId: nextState.player.loc,
+          anchorName: anchorName(nextState.player.loc),
+        },
+        police: policeInfo,
+      };
+    },
+  }),
+
+  getStoryTurn: defineAction({
+    description:
+      "页面轮询某回合的演出状态：pending（AI 正在写，先看模板页）/ ai（AI 版已替换）/ template（离线、失败或超时 120 秒，用模板页）。",
+    request: z.object({
+      sessionId: z.string().trim().min(1).max(80),
+      turnId: z.number().int().positive(),
+    }),
+    response: z.object({
+      turnId: z.number(),
+      turnNo: z.number(),
+      status: z.string(),
+      pages: z.array(z.string()),
+      templatePages: z.array(z.string()),
+      deltas: z.array(z.string()),
+      tier: z.string().nullable(),
+      chance: z.number().nullable(),
+      roll: z.number().nullable(),
+      expired: z.boolean(),
+      aiFailed: z.boolean(),
+      waitedSec: z.number(),
+      timeoutSec: z.number(),
+      minuteAfter: z.number(),
+      timeText: z.string(),
+      aiRequestId: z.number().nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [turn] = await db
+        .select()
+        .from(schema.storyTurns)
+        .where(and(eq(schema.storyTurns.id, args.turnId), eq(schema.storyTurns.sessionId, args.sessionId)))
+        .limit(1);
+      if (!turn) throw new Error("找不到这个剧情回合。");
+
+      const templatePages = parseJson<string[]>(turn.templatePagesJson, []);
+      const deltas = parseJson<string[]>(turn.deltasJson, []);
+      const [req] = await db
+        .select()
+        .from(schema.aiRequests)
+        .where(eq(schema.aiRequests.idempotencyKey, `story_turn:${args.sessionId}:${turn.turnNo}`))
+        .limit(1);
+
+      let status = "template";
+      let pages = templatePages;
+      let expired = false;
+      let aiFailed = false;
+      let waitedSec = 0;
+      const base = {
+        turnId: turn.id,
+        turnNo: turn.turnNo,
+        templatePages,
+        deltas,
+        tier: turn.tier,
+        chance: turn.chance,
+        roll: turn.roll,
+        minuteAfter: turn.minuteAfter,
+        timeText: formatDayTime(turn.minuteAfter),
+        timeoutSec: STORY_TURN_TIMEOUT_SEC,
+        aiRequestId: req?.id ?? null,
+      };
+
+      if (turn.pagesSource === "ai") {
+        const aiPages = parseJson<string[]>(turn.aiPagesJson, []);
+        if (aiPages.length > 0) {
+          status = "ai";
+          pages = aiPages;
+        } else {
+          status = "template";
+        }
+      } else if (!req) {
+        status = "template";
+      } else if (req.status === "done") {
+        // 兜底：写回接口已返回成功但回合未更新（例如旧数据）
+        const validated = validateStoryTurnResult(req.result ?? "");
+        if (validated.ok && validated.pages && validated.pages.length > 0) {
+          status = "ai";
+          pages = validated.pages;
+        } else {
+          status = "template";
+        }
+      } else if (req.status === "failed") {
+        status = "template";
+        aiFailed = true;
+      } else {
+        waitedSec = Math.max(0, Math.floor((nowMs() - req.createdAt) / 1000));
+        if (waitedSec >= STORY_TURN_TIMEOUT_SEC) {
+          status = "template";
+          expired = true;
+        } else {
+          status = "pending";
+        }
+      }
+
+      return { ...base, status, pages, expired, aiFailed, waitedSec };
+    },
+  }),
+
+  exitStory: defineAction({
+    description:
+      "退出剧情：把玩家落回当前锚点最近的真实地图场景，写回时间/金钱/伤势/位置，关闭会话（幂等：重复调用返回同一落点）。",
+    request: z.object({ sessionId: z.string().trim().min(1).max(80) }),
+    response: z.object({
+      sceneId: z.string(),
+      sceneName: z.string(),
+      anchorId: z.string(),
+      anchorName: z.string(),
+      minute: z.number(),
+      timeText: z.string(),
+      npc: z.object({
+        id: z.string(),
+        name: z.string(),
+        conscious: z.boolean(),
+        restrained: z.boolean(),
+        hidden: z.boolean(),
+        locName: z.string(),
+      }),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { session, state } = await loadOwnedSession(ctx, args.sessionId);
+      const info = exitStoryState(state);
+      const landing = state.anchors[info.anchorId];
+      const npc = state.npcs[session.npcId] ?? Object.values(state.npcs)[0];
+
+      if (session.status !== "open") {
+        return {
+          sceneId: info.sceneId,
+          sceneName: sceneName(info.sceneId),
+          anchorId: info.anchorId,
+          anchorName: info.anchorName,
+          minute: info.minute,
+          timeText: formatDayTime(info.minute),
+          npc: {
+            id: npc?.id ?? session.npcId,
+            name: npc?.name ?? "",
+            conscious: npc?.condition.conscious ?? true,
+            restrained: npc?.condition.restrained ?? false,
+            hidden: npc?.condition.hidden ?? false,
+            locName: npc ? (state.anchors[npc.loc]?.name ?? npc.loc) : "",
+          },
+        };
+      }
+
+      const cleared: SessionState = { ...state };
+      delete cleared.pending;
+      await db
+        .update(schema.storySessions)
+        .set({
+          status: "closed",
+          stateJson: JSON.stringify(cleared),
+          sceneId: info.sceneId,
+          anchorId: info.anchorId,
+          endedMinute: info.minute,
+          updatedAt: nowMs(),
+        })
+        .where(eq(schema.storySessions.id, args.sessionId));
+      await syncPlayerFromState(ctx, session.saveId, cleared);
+      const landedSceneId = landing?.sceneId ?? info.sceneId;
+      const [sceneRow] = await db
+        .select({ id: schema.sceneStates.id })
+        .from(schema.sceneStates)
+        .where(and(eq(schema.sceneStates.saveId, session.saveId), eq(schema.sceneStates.sceneId, landedSceneId)))
+        .limit(1);
+      if (sceneRow) {
+        await db
+          .update(schema.sceneStates)
+          .set({ visited: 1, lastEnteredAt: nowMs() })
+          .where(eq(schema.sceneStates.id, sceneRow.id));
+      } else {
+        await db.insert(schema.sceneStates).values({
+          saveId: session.saveId,
+          sceneId: landedSceneId,
+          visited: 1,
+          lastEnteredAt: nowMs(),
+        });
+      }
+      await db.insert(schema.eventLog).values({
+        saveId: session.saveId,
+        gameMinute: info.minute,
+        type: "story_exit",
+        text: `退出剧情，落点：${sceneName(info.sceneId)} · ${info.anchorName}`,
+        dataJson: JSON.stringify({ sessionId: args.sessionId, sceneId: info.sceneId, anchorId: info.anchorId }),
+      });
+      ctx.invalidateQueries();
+      return {
+        sceneId: info.sceneId,
+        sceneName: sceneName(info.sceneId),
+        anchorId: info.anchorId,
+        anchorName: info.anchorName,
+        minute: info.minute,
+        timeText: formatDayTime(info.minute),
+        npc: {
+          id: npc?.id ?? session.npcId,
+          name: npc?.name ?? "",
+          conscious: npc?.condition.conscious ?? true,
+          restrained: npc?.condition.restrained ?? false,
+          hidden: npc?.condition.hidden ?? false,
+          locName: npc ? (state.anchors[npc.loc]?.name ?? npc.loc) : "",
+        },
+      };
+    },
+  }),
+
+  getStoryLog: defineAction({
+    description: "回看一段剧情的全部回合（玩家原话、判定档位、结算条、当前展示页）。",
+    request: z.object({ sessionId: z.string().trim().min(1).max(80) }),
+    response: z.object({
+      session: z.object({
+        id: z.string(),
+        npcId: z.string(),
+        status: z.string(),
+        anchorId: z.string(),
+        anchorName: z.string(),
+        sceneId: z.string(),
+        sceneName: z.string(),
+        startedMinute: z.number(),
+        endedMinute: z.number().nullable(),
+      }),
+      turns: z.array(
+        z.object({
+          turnId: z.number(),
+          turnNo: z.number(),
+          playerText: z.string(),
+          tier: z.string().nullable(),
+          chance: z.number().nullable(),
+          roll: z.number().nullable(),
+          deltas: z.array(z.string()),
+          pages: z.array(z.string()),
+          pagesSource: z.string(),
+          minuteBefore: z.number(),
+          minuteAfter: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { session } = await loadOwnedSession(ctx, args.sessionId);
+      const rows = await db
+        .select()
+        .from(schema.storyTurns)
+        .where(eq(schema.storyTurns.sessionId, args.sessionId))
+        .orderBy(asc(schema.storyTurns.turnNo));
+      const turns = rows.map((t) => {
+        const templatePages = parseJson<string[]>(t.templatePagesJson, []);
+        const aiPages = parseJson<string[]>(t.aiPagesJson, []);
+        const pages = t.pagesSource === "ai" && aiPages.length > 0 ? aiPages : templatePages;
+        return {
+          turnId: t.id,
+          turnNo: t.turnNo,
+          playerText: t.playerText,
+          tier: t.tier,
+          chance: t.chance,
+          roll: t.roll,
+          deltas: parseJson<string[]>(t.deltasJson, []),
+          pages,
+          pagesSource: t.pagesSource,
+          minuteBefore: t.minuteBefore,
+          minuteAfter: t.minuteAfter,
+        };
+      });
+      return {
+        session: {
+          id: session.id,
+          npcId: session.npcId,
+          status: session.status,
+          anchorId: session.anchorId,
+          anchorName: anchorName(session.anchorId),
+          sceneId: session.sceneId,
+          sceneName: sceneName(session.sceneId),
+          startedMinute: session.startedMinute,
+          endedMinute: session.endedMinute,
+        },
+        turns,
+      };
+    },
+  }),
+
+  getNpcMemories: defineAction({
+    description: "读取某位 NPC 的记忆胶囊（程序事实 + 经校验的短句，按时间倒序）。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      npcId: z.string().trim().min(1).max(80),
+      limit: z.number().int().min(1).max(50).default(20),
+    }),
+    response: z.object({
+      memories: z.array(
+        z.object({
+          id: z.number(),
+          npcId: z.string(),
+          kind: z.string(),
+          text: z.string(),
+          awareness: z.string(),
+          importance: z.number(),
+          day: z.number(),
+          minute: z.number(),
+          sceneId: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.npcMemories)
+        .where(and(eq(schema.npcMemories.saveId, args.saveId), eq(schema.npcMemories.npcId, args.npcId)))
+        .orderBy(desc(schema.npcMemories.minute), desc(schema.npcMemories.id))
+        .limit(args.limit);
+      return {
+        memories: rows.map((r) => ({
+          id: r.id,
+          npcId: r.npcId,
+          kind: r.kind,
+          text: r.text,
+          awareness: r.awareness,
+          importance: r.importance,
+          day: r.day,
+          minute: r.minute,
+          sceneId: r.sceneId,
+        })),
+      };
+    },
+  }),
+
+  // -----------------------------------------------------------------------
+  // AI 固定接口：Muse 每 5 秒轮询认领 pending → 写回 submitAiResult
+  // -----------------------------------------------------------------------
+
+  getPendingAiRequests: defineAction({
+    description:
+      "供 Muse 钩子轮询：认领一批待处理的 AI 请求（pending，或 claimed 已超过租约 300 秒的），返回完整 payload 与输出说明。认领后页面轮询 getStoryTurn 取回填。",
+    request: z.object({
+      limit: z.number().int().min(1).max(10).default(5),
+      leaseSec: z.number().int().min(10).max(3600).default(300),
+    }),
+    response: z.object({
+      items: z.array(
+        z.object({
+          requestId: z.number(),
+          kind: z.string(),
+          saveId: z.number().nullable(),
+          idempotencyKey: z.string(),
+          payload: z.unknown(),
+          instructions: z.string(),
+          createdAt: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.aiRequests)
+        .where(inArray(schema.aiRequests.status, ["pending", "claimed"]))
+        .orderBy(asc(schema.aiRequests.id));
+      const now = nowMs();
+      const leaseMs = args.leaseSec * 1000;
+      const picked = rows
+        .filter((r) => r.status === "pending" || r.claimedAt === null || now - r.claimedAt > leaseMs)
+        .slice(0, args.limit);
+
+      const items = [];
+      for (const row of picked) {
+        const [claimed] = await db
+          .update(schema.aiRequests)
+          .set({ status: "claimed", claimedAt: now })
+          .where(and(eq(schema.aiRequests.id, row.id), inArray(schema.aiRequests.status, ["pending", "claimed"])))
+          .returning();
+        if (!claimed) continue;
+        const payload = parseJson<Record<string, unknown>>(claimed.payload, {});
+        const instructions =
+          typeof payload.instructions === "string"
+            ? payload.instructions
+            : "只输出 JSON：{\"pages\":[\"...\"]}；不得输出任何状态修改字段。";
+        items.push({
+          requestId: claimed.id,
+          kind: claimed.kind,
+          saveId: claimed.saveId,
+          idempotencyKey: claimed.idempotencyKey ?? "",
+          payload,
+          instructions,
+          createdAt: claimed.createdAt,
+        });
+      }
+      return { items };
+    },
+  }),
+
+  submitAiResult: defineAction({
+    description:
+      "供 Muse 写回 AI 结果：校验幂等键（重复提交/已处理/键不符一律拒绝）；story_turn 结果校验 pages 与记忆短句（≤60字且通过事实校验才替换模板记忆句）；通过后更新回合页与 ai_requests=done；不通过标 failed 并保留模板页。",
+    request: z.object({
+      requestId: z.number().int().positive(),
+      idempotencyKey: z.string().min(1).max(200),
+      result: z.unknown(),
+    }),
+    response: z.object({
+      accepted: z.boolean(),
+      requestId: z.number(),
+      error: z.string().optional(),
+      pages: z.number().optional(),
+      memoryApplied: z.boolean().optional(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [req] = await db
+        .select()
+        .from(schema.aiRequests)
+        .where(eq(schema.aiRequests.id, args.requestId))
+        .limit(1);
+      if (!req) throw new Error("找不到该 AI 请求。");
+      if (req.status === "done" || req.status === "failed") {
+        return { accepted: false, requestId: req.id, error: "重复提交被拒绝：该请求已处理。" };
+      }
+      if ((req.idempotencyKey ?? "") !== args.idempotencyKey) {
+        return { accepted: false, requestId: req.id, error: "幂等键不匹配，已拒绝。" };
+      }
+      const payload = parseJson<Record<string, unknown>>(req.payload, {});
+      const fail = async (error: string) => {
+        await db
+          .update(schema.aiRequests)
+          .set({ status: "failed", error, doneAt: nowMs() })
+          .where(eq(schema.aiRequests.id, req.id));
+        ctx.invalidateQueries();
+        return { accepted: false, requestId: req.id, error };
+      };
+      const succeed = async (result: unknown, extra: { pages?: number; memoryApplied?: boolean } = {}) => {
+        await db
+          .update(schema.aiRequests)
+          .set({ status: "done", result: JSON.stringify(result), error: null, doneAt: nowMs() })
+          .where(eq(schema.aiRequests.id, req.id));
+        ctx.invalidateQueries();
+        return { accepted: true, requestId: req.id, ...extra };
+      };
+
+      if (payload.purpose === "story_turn") {
+        const validated = validateStoryTurnResult(args.result);
+        if (!validated.ok || !validated.pages) {
+          return fail(validated.error ?? "AI 演出结果不合法");
+        }
+        const turnId = typeof payload.turnId === "number" ? payload.turnId : null;
+        let memoryApplied = false;
+        let memoryText: string | null = null;
+        if (turnId !== null) {
+          const [turn] = await db.select().from(schema.storyTurns).where(eq(schema.storyTurns.id, turnId)).limit(1);
+          if (turn && turn.pagesSource !== "ai") {
+            await db
+              .update(schema.storyTurns)
+              .set({ aiPagesJson: JSON.stringify(validated.pages), pagesSource: "ai" })
+              .where(eq(schema.storyTurns.id, turn.id));
+            // 记忆短句：仅当通过事实/知情边界/矛盾校验才替换模板句
+            const parsed = parseJson<{ memoryPrimaryId?: number | null }>(turn.parsedJson, {});
+            const primaryId = parsed.memoryPrimaryId ?? null;
+            if (primaryId !== null && validated.memorySentence) {
+              const [memRow] = await db
+                .select()
+                .from(schema.npcMemories)
+                .where(eq(schema.npcMemories.id, primaryId))
+                .limit(1);
+              if (memRow) {
+                const record: Pick<MemoryRecord, "facts" | "awareness" | "kind" | "text"> = {
+                  facts: parseJson<Record<string, unknown>>(memRow.factsJson, {}),
+                  awareness: memRow.awareness as MemoryRecord["awareness"],
+                  kind: memRow.kind as MemoryRecord["kind"],
+                  text: memRow.text,
+                };
+                const check = validateMemorySentence(validated.memorySentence, record);
+                if (check.ok) {
+                  await db
+                    .update(schema.npcMemories)
+                    .set({ text: check.text })
+                    .where(eq(schema.npcMemories.id, memRow.id));
+                  memoryApplied = true;
+                  memoryText = check.text;
+                }
+              }
+            }
+          }
+        }
+        return succeed({ pages: validated.pages, memorySentence: memoryText }, { pages: validated.pages.length, memoryApplied });
+      }
+
+      if (req.kind === "dialogue" || req.kind === "narration") {
+        const validated = validateNarrationResult(args.result);
+        if (!validated.ok) return fail(validated.error ?? "AI 结果不合法");
+        const pages = validated.pages ?? (validated.text ? [validated.text] : []);
+        return succeed({ text: validated.text ?? pages.join("\n"), pages }, { pages: pages.length });
+      }
+
+      if (req.kind === "image") {
+        let data: unknown = args.result;
+        if (typeof data === "string") {
+          try {
+            data = JSON.parse(data);
+          } catch {
+            return fail("生图结果必须是 JSON 对象");
+          }
+        }
+        if (!data || typeof data !== "object" || Array.isArray(data)) return fail("生图结果必须是 JSON 对象");
+        const obj = data as Record<string, unknown>;
+        if (typeof obj.blobKey !== "string" || obj.blobKey.length === 0) return fail("生图结果缺少 blobKey");
+        return succeed({ blobKey: obj.blobKey, previewKey: typeof obj.previewKey === "string" ? obj.previewKey : null, thumbKey: typeof obj.thumbKey === "string" ? obj.thumbKey : null, width: typeof obj.width === "number" ? obj.width : null, height: typeof obj.height === "number" ? obj.height : null }, {});
+      }
+
+      return fail(`未知的请求类型：${req.kind}`);
+    },
+  }),
+
+  // -----------------------------------------------------------------------
+  // 治安日结：每日推进侦办（弱警力规则：小案不查，大案才占名额）
+  // -----------------------------------------------------------------------
+
+  settlePoliceDay: defineAction({
+    description:
+      "每日治安结算：对已受理/侦办中的案件按片区警力名额推进（专案组必办、普通案件按名额轮转、超窗口成悬案）；破案写入通知。客户端跨天时调用。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      day: z.number().int().min(0).optional(),
+    }),
+    response: z.object({
+      day: z.number(),
+      processed: z.number(),
+      newlySolved: z.array(z.object({ id: z.string(), label: z.string(), note: z.string() })),
+      notices: z.array(z.string()),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const day = args.day ?? dayIndex(player.gameMinute);
+      const rows = await db
+        .select()
+        .from(schema.policeCases)
+        .where(
+          and(
+            eq(schema.policeCases.saveId, args.saveId),
+            inArray(schema.policeCases.status, ["registered", "active", "taskforce"]),
+          ),
+        );
+      if (rows.length === 0) {
+        return { day, processed: 0, newlySolved: [], notices: [] };
+      }
+      const before = new Map(rows.map((r) => [r.id, r]));
+      const result = advancePoliceDay(rows.map(rowToCaseFile), DISTRICT_POLICE, save.seed, day);
+
+      for (const c of result.cases) {
+        const old = before.get(c.id);
+        if (!old) continue;
+        const nextSolvedAt = c.solvedAtMinute ?? null;
+        const changed =
+          old.status !== c.status ||
+          old.accepted !== (c.accepted ? 1 : 0) ||
+          old.evidence !== c.evidence ||
+          old.progress !== c.progress ||
+          old.assignedToday !== (c.assignedToday ? 1 : 0) ||
+          old.lastUpdatedMinute !== c.lastUpdatedMinute ||
+          old.solvedAtMinute !== nextSolvedAt ||
+          old.note !== c.note;
+        if (!changed) continue;
+        await db
+          .update(schema.policeCases)
+          .set({
+            status: c.status,
+            accepted: c.accepted ? 1 : 0,
+            evidence: c.evidence,
+            progress: c.progress,
+            assignedToday: c.assignedToday ? 1 : 0,
+            lastUpdatedMinute: c.lastUpdatedMinute,
+            solvedAtMinute: nextSolvedAt,
+            note: c.note,
+          })
+          .where(eq(schema.policeCases.id, c.id));
+      }
+
+      for (const notice of result.notices) {
+        await db.insert(schema.notifications).values({
+          saveId: args.saveId,
+          kind: "police",
+          target: null,
+          text: notice,
+        });
+        await db.insert(schema.eventLog).values({
+          saveId: args.saveId,
+          gameMinute: player.gameMinute,
+          type: "police_notice",
+          text: notice,
+          dataJson: JSON.stringify({ day }),
+        });
+      }
+      ctx.invalidateQueries();
+      return {
+        day,
+        processed: result.cases.length,
+        newlySolved: result.newlySolved.map((c) => ({
+          id: c.id,
+          label: c.crime.label,
+          note: c.note,
+        })),
+        notices: result.notices,
+      };
+    },
+  }),
+} satisfies ActionsModule;
+
+/** 剧情模式底部建议行动（按当前现场生成，不靠 AI） */
+function buildSuggestions(state: StoryState): string[] {
+  const anchor = state.anchors[state.player.loc];
+  const npcsHere = Object.values(state.npcs).filter((n) => n.loc === state.player.loc && !n.condition.hidden);
+  const out: string[] = [];
+  const target = npcsHere[0];
+  if (target) {
+    if (target.condition.conscious) {
+      out.push(`和${target.name}聊几句`, `威胁${target.name}`, `打晕${target.name}`, `抢${target.name}的钱`);
+    } else {
+      out.push(`搜${target.name}的身`, `把${target.name}藏起来`, `等她醒来`);
+    }
+  }
+  if (anchor) {
+    const hereObjs = Object.values(state.objects).filter((o) => o.atAnchorId === anchor.id && !o.carriedBy);
+    for (const obj of hereObjs) {
+      if (obj.tags.includes("容器")) out.push(`翻${obj.name}`);
+    }
+    if ((anchor.areaId ?? "") === "xingfuli" || anchor.id === "a_street" || anchor.id === "a_alley") {
+      out.push("跟去她家", "去垃圾投放点", "退出剧情");
+    } else {
+      out.push("退出剧情");
+    }
+  }
+  return [...new Set(out)].slice(0, 6);
+}
+
+export type Actions = typeof Actions;

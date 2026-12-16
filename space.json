@@ -1,0 +1,8 @@
+{
+  "description": "临江日常：模拟真实世界竖版文字互动游戏（故事模式 + 记忆胶囊 + 真实轨迹居民 + 弱警力治安规则）",
+  "entry": "client/dist/index.html",
+  "name": "临江日常",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "linjiang-daily"
+}

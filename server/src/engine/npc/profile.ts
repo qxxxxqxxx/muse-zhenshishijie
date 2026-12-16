@@ -1,0 +1,363 @@
+/**
+ * 居民档案的确定性生成（5 万居民不落库：seed + npcId 即可复现同一人）。
+ * - 姓名/性别/年龄段/身份/性格标签/容貌评分/体型属性/随身现金 全部由 `mix32(seed, npcId)` 一次掷定；
+ * - 手写人物（林晓雨、苏晚晴）与固定岗位/班级/寝室角色按 id 前缀优先命中；
+ * - 片区有身份偏向（大学城 18–29 岁以大学生/教职工为主）；
+ * - 用单个 Rng 顺序取数，7,500 人片区索引构建在毫秒级完成。
+ */
+import { Rng, mix32 } from "../rng.ts";
+import { DISTRICT_DEFAULT_ROUTE } from "../../content/world.ts";
+
+export interface NpcProfile {
+  id: string;
+  name: string;
+  gender: "f" | "m";
+  age: number;
+  title: string;
+  districtId: string;
+  tags: string[];
+  cash: number;
+  stats: { physique: number; agility: number; nerve: number; alertness: number };
+  /** 住处/常去的具体锚点（在剧情现场里作为 routeTo） */
+  homeAnchorId: string | null;
+  /** 对白时的固定住处名（描述用） */
+  homeLabel: string;
+  /** 女性容貌评分 1–100（≥70 为焦点人物） */
+  appearanceScore: number;
+}
+
+const FEMALE_SURNAMES = [
+  "林", "苏", "陈", "周", "许", "沈", "顾", "宋", "唐", "叶", "程", "江", "温", "夏", "白",
+  "秦", "方", "何", "罗", "韩", "姜", "陆", "孟", "邵", "施", "谢", "徐", "姚", "张", "赵",
+];
+const MALE_SURNAMES = [
+  "李", "王", "张", "刘", "陈", "杨", "赵", "黄", "周", "吴", "徐", "孙", "胡", "朱", "高",
+  "林", "何", "郭", "马", "罗", "梁", "宋", "郑", "谢", "韩", "唐", "冯", "于", "董", "萧",
+];
+const FEMALE_GIVEN = [
+  "晓雨", "晚晴", "思琪", "梓涵", "雨桐", "梦瑶", "静怡", "佳宁", "诗涵", "欣怡",
+  "可馨", "若曦", "曼妮", "露露", "瑶瑶", "安琪", "小满", "知夏", "清越", "书瑶",
+  "明溪", "南乔", "佳慧", "子涵", "晓彤", "美玲", "春燕", "秀兰", "玉梅", "桂芳",
+];
+const MALE_GIVEN = [
+  "志强", "浩然", "子轩", "明杰", "建国", "伟东", "晓峰", "文博", "宇轩", "天佑",
+  "嘉豪", "俊杰", "立新", "国栋", "卫东", "春生", "家乐", "子墨", "一鸣", "思远",
+  "建军", "德明", "振华", "阿强", "小刚", "明辉", "伟民", "守成", "福生", "永康",
+];
+const FEMALE_CHARS = [
+  "梓", "涵", "雨", "桐", "梦", "瑶", "静", "怡", "佳", "宁", "诗", "欣", "可", "馨", "若", "曦",
+  "曼", "妮", "露", "安", "琪", "知", "夏", "清", "越", "书", "明", "溪", "南", "乔", "慧", "彤",
+  "玲", "燕", "兰", "梅", "芳", "雪", "晴", "月", "星", "婷", "颖", "洁", "琳", "婉", "柔", "嘉",
+  "悦", "思", "妍", "语", "诺", "秋", "冬", "春", "芷", "萱", "菡", "菲", "霞", "倩", "媛", "婧",
+];
+const MALE_CHARS = [
+  "志", "强", "浩", "然", "子", "轩", "明", "杰", "建", "国", "伟", "东", "晓", "峰", "文", "博",
+  "宇", "天", "佑", "嘉", "豪", "俊", "立", "新", "栋", "卫", "春", "生", "家", "乐", "墨", "一",
+  "鸣", "思", "远", "军", "德", "振", "华", "刚", "辉", "民", "守", "成", "福", "永", "康", "海",
+  "涛", "鹏", "飞", "龙", "斌", "凯", "鑫", "磊", "超", "亮", "勇", "威", "宁", "泽", "航", "睿",
+];
+
+interface AgeBand {
+  min: number;
+  max: number;
+  weight: number;
+}
+
+const AGE_BANDS: AgeBand[] = [
+  { min: 6, max: 11, weight: 5 },
+  { min: 12, max: 14, weight: 4 },
+  { min: 15, max: 17, weight: 5 },
+  { min: 18, max: 22, weight: 22 },
+  { min: 23, max: 29, weight: 23 },
+  { min: 30, max: 39, weight: 14 },
+  { min: 40, max: 49, weight: 11 },
+  { min: 50, max: 59, weight: 10 },
+  { min: 60, max: 72, weight: 6 },
+];
+
+/** 头像模板年龄档 id（对应 §6.6 的 9 套） */
+export const AGE_BAND_IDS = ["0_11", "12_14", "15_17", "18_22", "23_29", "30_39", "40_49", "50_59", "60plus"] as const;
+
+export function ageBandIndex(age: number): number {
+  if (age <= 11) return 0;
+  if (age <= 14) return 1;
+  if (age <= 17) return 2;
+  if (age <= 22) return 3;
+  if (age <= 29) return 4;
+  if (age <= 39) return 5;
+  if (age <= 49) return 6;
+  if (age <= 59) return 7;
+  return 8;
+}
+
+export function ageBandOf(age: number): AgeBand {
+  return AGE_BANDS.find((b) => age >= b.min && age <= b.max) ?? AGE_BANDS[AGE_BANDS.length - 1]!;
+}
+
+const TRAIT_TAGS_F = ["文静", "外向", "胆小", "细心", "急性子", "慢性子", "爱笑", "冷淡", "要强", "迷糊"];
+const TRAIT_TAGS_M = ["沉稳", "外向", "胆小", "爽快", "急性子", "慢性子", "老实", "冷淡", "要强", "话少"];
+
+interface TitleInfo {
+  title: string;
+  tags: string[];
+}
+
+/** 各身份在片区里的通用回老家/住处锚点（无手写住处时） */
+interface RoleSpec extends TitleInfo {
+  ageMin: number;
+  ageMax: number;
+  gender?: "f" | "m";
+  cashMin: number;
+  cashMax: number;
+  homeAnchorId?: string | null;
+  homeLabel?: string;
+}
+
+const ROLE_SPECS: Array<{ pattern: RegExp; spec: RoleSpec }> = [
+  { pattern: /^npc_role_conv_\d+$/, spec: { title: "便利店店员", tags: ["店员", "服务业"], ageMin: 19, ageMax: 36, cashMin: 40, cashMax: 280, homeAnchorId: "a_univ_conv_inside", homeLabel: "大学城职工宿舍" } },
+  { pattern: /^npc_role_canteen_\d+$/, spec: { title: "食堂员工", tags: ["职工", "食堂"], ageMin: 28, ageMax: 55, cashMin: 30, cashMax: 240, homeAnchorId: "a_univ_canteen", homeLabel: "大学城职工宿舍" } },
+  { pattern: /^npc_role_gate_\d+$/, spec: { title: "校门门卫", tags: ["保安", "门卫"], ageMin: 38, ageMax: 58, cashMin: 30, cashMax: 200, homeAnchorId: "a_univ_gate", homeLabel: "校门值班室附近" } },
+  { pattern: /^npc_role_dorm_super$/, spec: { title: "宿管", tags: ["宿管", "校园"], ageMin: 44, ageMax: 58, gender: "f", cashMin: 30, cashMax: 200, homeAnchorId: "a_univ_dorm3", homeLabel: "3号宿舍楼值班室" } },
+  { pattern: /^npc_role_tutor_\d+$/, spec: { title: "辅导老师", tags: ["教师", "教育"], ageMin: 24, ageMax: 38, cashMin: 100, cashMax: 500, homeAnchorId: "a_univ_tutor", homeLabel: "大学城教职工公寓" } },
+  { pattern: /^npc_role_teacher_1$/, spec: { title: "大学讲师", tags: ["教师", "教育"], ageMin: 32, ageMax: 48, cashMin: 150, cashMax: 600, homeAnchorId: "a_univ_class302", homeLabel: "大学城教职工公寓" } },
+  { pattern: /^npc_role_security_\d+$/, spec: { title: "小区保安", tags: ["保安"], ageMin: 35, ageMax: 58, cashMin: 30, cashMax: 200, homeAnchorId: "a_gate", homeLabel: "幸福里物业值班室" } },
+  { pattern: /^npc_role_cleaner_\d+$/, spec: { title: "小区保洁", tags: ["保洁", "职工"], ageMin: 40, ageMax: 58, cashMin: 20, cashMax: 160, homeAnchorId: "a_trash", homeLabel: "幸福里物业休息室" } },
+  { pattern: /^npc_uni_class2401_\d+$/, spec: { title: "大学生", tags: ["学生", "大学"], ageMin: 18, ageMax: 22, cashMin: 30, cashMax: 320 } },
+  { pattern: /^npc_uni_dorm412_[234]$/, spec: { title: "大学生", tags: ["学生", "大学", "住宿"], ageMin: 18, ageMax: 22, gender: "f", cashMin: 30, cashMax: 320, homeAnchorId: "a_univ_dorm3_room", homeLabel: "大学城3号宿舍楼412" } },
+  { pattern: /^npc_role_dorm3_student_\d+$/, spec: { title: "大学生", tags: ["学生", "大学", "住宿"], ageMin: 18, ageMax: 22, cashMin: 30, cashMax: 320, homeAnchorId: "a_univ_dorm3_room", homeLabel: "大学城3号宿舍楼" } },
+];
+
+function roleSpecOf(npcId: string): RoleSpec | null {
+  for (const item of ROLE_SPECS) {
+    if (item.pattern.test(npcId)) return item.spec;
+  }
+  return null;
+}
+
+/** 手写核心人物（性格完整，离线/测试直接可用） */
+export const AUTHORED_NPCS: Record<string, {
+  name: string;
+  gender: "f" | "m";
+  age: number;
+  title: string;
+  districtId: string;
+  tags: string[];
+  cash: number;
+  stats: NpcProfile["stats"];
+  homeAnchorId: string | null;
+  homeLabel: string;
+  appearanceScore: number;
+}> = {
+  npc_lin: {
+    name: "林晓雨",
+    gender: "f",
+    age: 24,
+    title: "独居租客",
+    districtId: "oldtown",
+    tags: ["胆小", "独居", "普通"],
+    cash: 186,
+    stats: { physique: 38, agility: 45, nerve: 35, alertness: 50 },
+    homeAnchorId: "a_502_living",
+    homeLabel: "幸福里3栋502",
+    appearanceScore: 72,
+  },
+  npc_su: {
+    name: "苏晚晴",
+    gender: "f",
+    age: 21,
+    title: "大学生",
+    districtId: "university",
+    tags: ["文静", "喜欢独处", "图书馆常客"],
+    cash: 264,
+    stats: { physique: 40, agility: 52, nerve: 44, alertness: 56 },
+    homeAnchorId: "a_univ_dorm3_room",
+    homeLabel: "大学城3号宿舍楼412",
+    appearanceScore: 86,
+  },
+};
+
+function pickBandByRoll(roll: number): AgeBand {
+  const total = AGE_BANDS.reduce((s, b) => s + b.weight, 0);
+  let r = roll * total;
+  for (const band of AGE_BANDS) {
+    r -= band.weight;
+    if (r <= 0) return band;
+  }
+  return AGE_BANDS[AGE_BANDS.length - 1]!;
+}
+
+function legacyTitleFor(age: number, gender: "f" | "m", roll: number): TitleInfo {
+  if (age <= 11) return { title: "小学生", tags: ["学生", "未成年", "居民"] };
+  if (age <= 14) return { title: "初中生", tags: ["学生", "未成年"] };
+  if (age <= 17) {
+    return roll < 0.6
+      ? { title: "高中生", tags: ["学生", "未成年", "中学"] }
+      : { title: "中专生", tags: ["学生", "未成年", "职校"] };
+  }
+  if (age <= 22) {
+    if (roll < 0.55) return { title: "大学生", tags: ["学生", "大学"] };
+    if (roll < 0.75) return { title: "奶茶店店员", tags: ["店员", "服务业", "兼职"] };
+    return { title: "便利店店员", tags: ["店员", "服务业"] };
+  }
+  if (age <= 29) {
+    if (roll < 0.35) return { title: "上班族", tags: ["职场", "通勤"] };
+    if (roll < 0.55) return { title: "便利店店员", tags: ["店员", "服务业"] };
+    if (roll < 0.7) return { title: "外卖骑手", tags: ["骑手", "奔波"] };
+    if (roll < 0.85) return { title: "自由职业者", tags: ["自由职业"] };
+    return { title: gender === "f" ? "辅导老师" : "家教老师", tags: ["教育", "兼职"] };
+  }
+  if (age <= 39) {
+    if (roll < 0.3) return { title: "上班族", tags: ["职场", "通勤"] };
+    if (roll < 0.5) return { title: "店主", tags: ["小生意人"] };
+    if (roll < 0.7) return { title: "中学教师", tags: ["教育", "教师"] };
+    return { title: gender === "f" ? "全职主妇" : "公司职员", tags: ["家庭", "居民"] };
+  }
+  if (age <= 49) {
+    if (roll < 0.3) return { title: "店主", tags: ["小生意人"] };
+    if (roll < 0.6) return { title: "工厂职工", tags: ["职工"] };
+    return { title: "中学教师", tags: ["教育", "教师"] };
+  }
+  if (age <= 59) {
+    if (roll < 0.45) return { title: "工厂职工", tags: ["职工"] };
+    if (roll < 0.7) return { title: "菜摊摊主", tags: ["小生意人"] };
+    return { title: "退休职工", tags: ["退休"] };
+  }
+  return { title: "退休老人", tags: ["退休", "老人"] };
+}
+
+function universityStaffTitle(age: number, roll: number): TitleInfo {
+  if (age <= 29) {
+    if (roll < 0.35) return { title: "上班族", tags: ["职场", "通勤"] };
+    if (roll < 0.55) return { title: "便利店店员", tags: ["店员", "服务业"] };
+    if (roll < 0.7) return { title: "奶茶店店员", tags: ["店员", "服务业"] };
+    if (roll < 0.85) return { title: "辅导老师", tags: ["教育", "兼职"] };
+    if (roll < 0.95) return { title: "外卖骑手", tags: ["骑手", "奔波"] };
+    return { title: "店主", tags: ["小生意人"] };
+  }
+  if (age <= 49) {
+    if (roll < 0.3) return { title: "大学教师", tags: ["教育", "教师"] };
+    if (roll < 0.55) return { title: "食堂员工", tags: ["职工", "校园"] };
+    if (roll < 0.75) return { title: "便利店店员", tags: ["店员", "服务业"] };
+    if (roll < 0.88) return { title: "店主", tags: ["小生意人"] };
+    return { title: "上班族", tags: ["职场", "通勤"] };
+  }
+  if (age <= 59) {
+    if (roll < 0.35) return { title: "食堂员工", tags: ["职工", "校园"] };
+    if (roll < 0.65) return { title: "宿管", tags: ["宿管", "校园"] };
+    if (roll < 0.85) return { title: "店主", tags: ["小生意人"] };
+    return { title: "退休职工", tags: ["退休"] };
+  }
+  return { title: "退休老人", tags: ["退休", "老人"] };
+}
+
+function makeName(rng: Rng, gender: "f" | "m"): string {
+  const surnames = gender === "f" ? FEMALE_SURNAMES : MALE_SURNAMES;
+  const given = gender === "f" ? FEMALE_GIVEN : MALE_GIVEN;
+  const chars = gender === "f" ? FEMALE_CHARS : MALE_CHARS;
+  const surname = surnames[Math.floor(rng.next() * surnames.length)]!;
+  let givenName: string;
+  if (rng.next() < 0.55) {
+    givenName = given[Math.floor(rng.next() * given.length)]!;
+  } else {
+    const a = chars[Math.floor(rng.next() * chars.length)]!;
+    const b = chars[Math.floor(rng.next() * chars.length)]!;
+    givenName = a === b ? a : a + b;
+  }
+  return `${surname}${givenName}`;
+}
+
+/** 按存档种子 + npcId 确定性生成一名居民档案 */
+export function generateNpcProfile(seed: string, npcId: string, districtId: string): NpcProfile {
+  const authored = AUTHORED_NPCS[npcId];
+  if (authored) {
+    return {
+      id: npcId,
+      name: authored.name,
+      gender: authored.gender,
+      age: authored.age,
+      title: authored.title,
+      districtId: authored.districtId,
+      tags: authored.tags,
+      cash: authored.cash,
+      stats: authored.stats,
+      homeAnchorId: authored.homeAnchorId,
+      homeLabel: authored.homeLabel,
+      appearanceScore: authored.appearanceScore,
+    };
+  }
+
+  const rng = new Rng(mix32(seed, "npc", npcId));
+  const role = roleSpecOf(npcId);
+  const gender: "f" | "m" = role?.gender ?? (rng.next() < 0.55 ? "f" : "m");
+
+  let age: number;
+  let titleInfo: TitleInfo;
+  if (role) {
+    age = role.ageMin + Math.floor(rng.next() * (role.ageMax - role.ageMin + 1));
+    rng.next(); // 保持取数顺序稳定（原 roll 位）
+    titleInfo = { title: role.title, tags: role.tags };
+  } else if (districtId === "university") {
+    // 大学城人口结构（§6.1 片区配额）：学生约 80%（约 6,000），教职工与校园服务业约 20%
+    if (rng.next() < 0.8) {
+      age = 18 + Math.floor(rng.next() * 8); // 18–25
+      titleInfo =
+        rng.next() < 0.72
+          ? { title: "大学生", tags: ["学生", "大学"] }
+          : { title: "研究生", tags: ["学生", "大学", "研究生"] };
+    } else {
+      age = 22 + Math.floor(rng.next() * 47); // 22–68
+      titleInfo = universityStaffTitle(age, rng.next());
+    }
+  } else {
+    const band = pickBandByRoll(rng.next());
+    age = band.min + Math.floor(rng.next() * (band.max - band.min + 1));
+    titleInfo = legacyTitleFor(age, gender, rng.next());
+  }
+
+  const name = makeName(rng, gender);
+
+  const traitPool = gender === "f" ? TRAIT_TAGS_F : TRAIT_TAGS_M;
+  const trait = traitPool[Math.floor(rng.next() * traitPool.length)]!;
+
+  // 成年女性的容貌评分：均值约 59，≥70 约 18%
+  let appearanceScore = 0;
+  if (gender === "f" && age >= 18) {
+    const a = rng.next();
+    const b = rng.next();
+    appearanceScore = Math.round(32 + ((a + b) / 2) * 54);
+  }
+
+  const cash = role
+    ? role.cashMin + Math.floor(rng.next() * (role.cashMax - role.cashMin + 1))
+    : 20 + Math.floor(rng.next() * 480);
+
+  const stats = {
+    physique: 30 + Math.floor(rng.next() * 40),
+    agility: 30 + Math.floor(rng.next() * 40),
+    nerve: 25 + Math.floor(rng.next() * 45),
+    alertness: 30 + Math.floor(rng.next() * 40),
+  };
+
+  const homeAnchorId = role?.homeAnchorId !== undefined ? role.homeAnchorId : (DISTRICT_DEFAULT_ROUTE[districtId] ?? null);
+  const isStudent = titleInfo.tags.includes("学生");
+  const defaultHomeLabel = isStudent ? "学校宿舍" : "附近住处";
+
+  return {
+    id: npcId,
+    name,
+    gender,
+    age,
+    title: titleInfo.title,
+    districtId,
+    tags: [trait, ...titleInfo.tags],
+    cash,
+    stats,
+    homeAnchorId,
+    homeLabel: role?.homeLabel ?? defaultHomeLabel,
+    appearanceScore,
+  };
+}
+
+export function isAuthoredNpc(npcId: string): boolean {
+  return npcId in AUTHORED_NPCS;
+}
