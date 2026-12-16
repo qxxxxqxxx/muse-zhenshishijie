@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { api, type ApiResponse } from "../api";
+import { HowTo } from "../life";
 
 type SkillsView = ApiResponse<typeof api, "getSkills">;
 type JobBoardView = ApiResponse<typeof api, "getJobBoard">;
@@ -13,6 +14,9 @@ type FeedView = ApiResponse<typeof api, "getFeedPosts">;
 type BusinessView = ApiResponse<typeof api, "getBusiness">;
 type CoursesView = ApiResponse<typeof api, "getCourses">;
 type Job = BossView["jobs"][number];
+
+/** 剥掉数据里带的 emoji 前缀，列表只留文字（Wave 19 图标一致性） */
+const plain = (t: string) => t.replace(/^[\p{Extended_Pictographic}\uFE0F\s]+/u, "");
 
 export interface WorkAppProps {
   saveId: number;
@@ -25,7 +29,7 @@ function JobRow({ job, actionLabel, onAction, busy }: { job: Job; actionLabel: s
     <div className="meal-row">
       <span className="meal-info">
         <b>
-          {job.icon} {job.professionName} · {job.tier}档{job.partTime ? " · 可兼职" : ""}
+          {job.professionName} · {job.tier}档{job.partTime ? " · 可兼职" : ""}
         </b>
         <em>
           {job.skillName} 需{job.reqSkillLevel}级（你{job.playerSkillLevel}级{job.eligible ? " ✓" : " ✗未达标"}）· 日结 ¥{job.dailyPayMin}–{job.dailyPayMax} · {job.sceneName}
@@ -209,7 +213,7 @@ export function WorkApp({ saveId, busy, act }: WorkAppProps) {
           <div key={s.id} className="skill-row">
             <div className="skill-head">
               <b>
-                {s.icon} {s.name} Lv{s.level}
+                {plain(s.name)} Lv{s.level}
               </b>
               <span>
                 {s.title}
@@ -273,7 +277,7 @@ export function BossApp({ saveId, busy, act }: WorkAppProps) {
   return (
     <section className="phone-card">
       <div className="phone-card-title">Boss直聘 · 今日岗位{boss ? `（第${boss.day + 1}天刷新）` : ""}</div>
-      <div className="phone-card-sub">技能达标才能投递；面试看魅力与五维，没过可能收到面试邀约，次日再投成功率更高。</div>
+      <HowTo>技能达标才能投递；面试看魅力与五维，没过可能收到面试邀约，次日再投成功率更高。</HowTo>
       {!boss && <div className="empty-state">正在刷新岗位…</div>}
       {boss?.jobs.map((job) => (
         <JobRow
@@ -306,7 +310,7 @@ export function FeedApp({ saveId, busy, act }: WorkAppProps) {
   }, [saveId]);
   return (
     <>
-      <div className="phone-card-sub">小红书 · 今日帖子{feed ? `（第${feed.day + 1}天）` : ""}，招租/合租帖是真实房源，点看房去房门、满意签约。</div>
+      <HowTo>小红书 · 今日帖子{feed ? `（第${feed.day + 1}天）` : ""}，招租/合租帖是真实房源，点看房去房门、满意签约。</HowTo>
       {!feed && <div className="empty-state">正在刷帖子…</div>}
       {feed?.posts.map((post) => (
         <section key={post.id} className="phone-card feed-post">
@@ -459,7 +463,7 @@ export function BusinessApp({ saveId, busy, act }: WorkAppProps) {
         <>
           <section className="phone-card">
             <div className="phone-card-title">选技能树看创业项目</div>
-            <div className="phone-card-sub">352个职业都能创业：摆摊只要三轮车+设备+熟练度，电商要办公室/住房+电脑，开店要租金装修证照。条件不满足的会标明去哪补。</div>
+            <HowTo>352个职业都能创业：摆摊只要三轮车+设备+熟练度，电商要办公室/住房+电脑，开店要租金装修证照。条件不满足的会标明去哪补。</HowTo>
             <div className="skill-chip-wrap">
               <button
                 className={`chip ${skillId === "" ? "on" : ""}`}
@@ -518,7 +522,7 @@ export function BusinessApp({ saveId, busy, act }: WorkAppProps) {
           {data?.projects.map((proj) => (
             <section key={proj.professionId} className="phone-card">
               <div className="phone-card-title">
-                {proj.icon} {proj.name} · {proj.tier}档 · 启动金 ¥{proj.startupCost}
+                {proj.name} · {proj.tier}档 · 启动金 ¥{proj.startupCost}
               </div>
               <div className="phone-card-sub">
                 {proj.desc} 预期日营收 ¥{proj.expectedDailyMin}–{proj.expectedDailyMax}（有亏损概率）

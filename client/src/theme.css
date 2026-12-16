@@ -3511,3 +3511,118 @@ input:focus {
 .police-card p { margin: 6px 0; line-height: 1.55; font-size: 14px; }
 .police-sub { color: var(--muted, #7a6f61); font-size: 13px; }
 .btn-ghost.danger { color: #b3372a; border-color: rgba(179,55,42,0.5); }
+
+/* ==========================================================================
+   Wave 19 UI 重构覆盖层：设计令牌收敛 / 点击目标 / 密度与溢出修复
+   ========================================================================== */
+:root {
+  --r-sm: 12px; --r-md: 16px; --r-lg: 20px;
+  --tap: 44px;
+}
+/* 统一按下反馈 */
+button { transition: transform 0.12s ease, background 0.15s ease, opacity 0.15s ease; }
+button:active:not(:disabled) { transform: scale(0.97); }
+
+/* 落地：删除入卡弱化、背景降噪、卡片可读 */
+.landing-bg { opacity: 0.55; filter: saturate(0.72); }
+.save-card { background: rgba(255,252,247,0.86); }
+.save-delete { align-self: center; font-size: 11px; color: var(--ink-3); padding: 10px 6px; min-height: var(--tap); }
+.save-enter { font-size: 13px; padding: 10px 4px; }
+
+/* 场景：状态胶囊一屏等宽，不横溢 */
+.resource-ribbon { overflow-x: visible; flex-wrap: wrap; gap: 5px; }
+.res-chip { flex: 1 1 auto; justify-content: center; padding: 6px 6px; font-size: 10.5px; }
+.res-chip b { font-size: 12px; }
+.res-chip.warn { flex-basis: auto; }
+.chip-btn { min-height: 30px; }
+/* 人物卡：冲突入口弱化单钮 */
+.person-actions-quiet button {
+  background: transparent; border-color: transparent; color: var(--ink-3);
+  font-size: 11px; font-weight: 500; padding: 4px 0; backdrop-filter: none;
+}
+.person-actions button { min-height: 34px; }
+.card-tags { left: auto; right: 8px; top: 34px; }
+.score-pill { z-index: 4; }
+.people-grid { gap: 12px 10px; }
+.scene-main { padding-bottom: 96px; }
+
+/* 剧情建议芯片换行不切边 */
+.chip-row { flex-wrap: wrap; overflow-x: visible; }
+.chip { min-height: 36px; }
+
+/* 地图：标签缩小截断、圆点降级可点区、缩放组上移、面包屑收敛 */
+.map-hotspot { font-size: 11.5px; padding: 4px 9px 4px 7px; max-width: 132px; }
+.map-hotspot span { overflow: hidden; text-overflow: ellipsis; }
+.map-hotspot.dot-only { padding: 7px; background: rgba(255,252,247,0.92); }
+.map-hotspot.dot-only .map-dot { width: 10px; height: 10px; }
+.map-breadcrumb button { min-height: 30px; font-size: 11.5px; padding: 4px 9px; }
+.map-breadcrumb .map-back-parent { background: rgba(255,252,247,0.92); }
+.map-controls, .map-zoom { bottom: calc(104px + env(safe-area-inset-bottom)) !important; }
+
+/* 手机：面板定高、返回/关闭达标、空状态居中 */
+.phone-panel { height: 94dvh; max-height: 94dvh; min-height: 94dvh; }
+.phone-back, .phone-close { width: 40px; height: 40px; }
+.phone-close { opacity: 0.75; }
+.phone-sub .empty-state, .phone-card .empty-state { padding: 34px 16px; text-align: center; color: var(--ink-2); line-height: 1.7; }
+.phone-card { border-radius: var(--r-lg); }
+.phone-card-sub { line-height: 1.55; }
+/* 列表行主按钮达标 */
+.life-btn-row button, .meal-row button { min-height: 40px; }
+.btn-gold.small, .btn-ghost.small, .btn-danger.small { min-height: 38px; padding: 8px 14px; }
+/* 创业技能芯片横滚两行，不铺满首屏 */
+.skill-chip-wrap { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; }
+.skill-chip-wrap .chip { flex-shrink: 0; }
+/* 名册占位降饱和 */
+.portrait { filter: saturate(0.62) brightness(1.06); }
+/* 通知面板定高 */
+.notif-panel, .notifications-panel { min-height: 56dvh; display: flex; flex-direction: column; }
+
+/* 战斗：技能分色层级（攻击橙/防御玻璃/逃跑弱化由 JSX 类名区分时生效） */
+.combat-skills button { min-height: 52px; border-radius: var(--r-md); }
+.combat-log { font-size: 13px; }
+.combat-enemies.n1 { grid-template-columns: minmax(0, 210px); }
+
+/* Dock 点击目标 */
+.dock-btn { min-height: 44px; padding: 10px 22px; }
+.icon-btn { width: 42px; height: 42px; }
+.combat-skills .skill-def { background: rgba(255,252,247,0.9); border: 1px solid var(--line-ink); color: var(--ink); }
+.combat-skills .skill-flee { opacity: 0.82; }
+.notif-panel { height: auto; min-height: 52dvh; max-height: 88dvh; }
+.map-breadcrumb { top: calc(88px + env(safe-area-inset-top)); }
+.save-meta { white-space: normal; line-height: 1.45; }
+
+/* Wave 19 二期：说明折叠/锚点/空状态/去向收敛/无障碍 */
+.howto { margin: 2px 0 10px; }
+.howto summary {
+  list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12px; color: var(--ink-3); padding: 6px 10px; min-height: 32px;
+  border: 1px solid var(--line-ink, rgba(60,50,35,.14)); border-radius: 999px;
+  background: rgba(255,252,247,.66);
+}
+.howto summary::-webkit-details-marker { display: none; }
+.howto summary::after { content: "▾"; font-size: 10px; }
+.howto[open ] summary::after { content: "▴"; }
+.howto .phone-card-sub { margin-top: 8px; }
+.gift-chip-row { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; }
+.gift-chip-row button { flex-shrink: 0; }
+.status-anchors {
+  flex: 0 0 auto;
+  position: sticky; top: 0; z-index: 5; display: flex; gap: 6px; overflow-x: auto;
+  padding: 8px 2px; scrollbar-width: none;
+  background: linear-gradient(180deg, rgba(250,246,238,.96), rgba(250,246,238,.82));
+  backdrop-filter: blur(8px);
+}
+.status-anchors .chip { flex-shrink: 0; min-height: 34px; }
+.empty-actions { justify-content: center; margin-top: 12px; }
+.travel-row { flex-wrap: wrap; overflow-x: visible; }
+.travel-chip.travel-more { background: rgba(255,252,247,.92); color: var(--ink-2); border-style: dashed; }
+.transport-unowned { min-height: 52px; }
+.combat-enemies { justify-content: center; }
+button:focus-visible, summary:focus-visible, input:focus-visible {
+  outline: 2px solid var(--accent, #e07a2f); outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+.map-hotspot.here { max-width: 190px; font-weight: 700; }

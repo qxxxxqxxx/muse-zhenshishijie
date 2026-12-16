@@ -2,6 +2,7 @@
  * 生活底盘前端小件（Wave 1）：底部 Dock、需求条、头像小工具。
  * Wave 2 追加交通方式面板。沿用淡色玻璃主题变量，样式在 theme.css 末尾。
  */
+import type React from "react";
 import { api, type ApiResponse } from "./api";
 
 export function initialOf(name: string): string {
@@ -17,6 +18,16 @@ export function paletteClass(id: string): string {
 
 export function glowClass(glow: string | null | undefined): string {
   return glow === "green" || glow === "blue" || glow === "gold" ? `glow-${glow}` : "";
+}
+
+/** 玩法说明折叠（Wave 19）：默认收起一行，点开看规则，不再每次打开读文案墙 */
+export function HowTo({ children }: { children: React.ReactNode }) {
+  return (
+    <details className="howto">
+      <summary>玩法说明</summary>
+      <div className="phone-card-sub">{children}</div>
+    </details>
+  );
 }
 
 export function fmtMinute(abs: number): string {
@@ -203,16 +214,15 @@ export function TransportSheet({
         </div>
         <div className="transport-sub">步行距离 {plans.distanceMin} 分钟，选一种方式出发</div>
         <div className="transport-list">
-          {plans.plans.map((plan) => {
-            const unowned = (plan.mode === "ebike" || plan.mode === "car") && plan.owned === false;
-            return (
+          {plans.plans
+            .filter((plan) => !((plan.mode === "ebike" || plan.mode === "car") && plan.owned === false))
+            .map((plan) => (
               <button
                 key={plan.mode}
                 className={`transport-row ${plan.available ? "" : "off"}`}
                 disabled={busy}
                 onClick={() => {
                   if (plan.available) onPick(plan);
-                  else if (unowned) onBuyHint();
                 }}
               >
                 <span className="transport-icon">
@@ -223,12 +233,7 @@ export function TransportSheet({
                     {plan.label}
                     {plan.owned && <em className="owned-tag">已购</em>}
                   </b>
-                  {!plan.available && plan.reason && (
-                    <span className="transport-reason">
-                      {plan.reason}
-                      {unowned ? " · 点这里去手机车辆里买" : ""}
-                    </span>
-                  )}
+                  {!plan.available && plan.reason && <span className="transport-reason">{plan.reason}</span>}
                   {plan.available && plan.mode === "ebike" && plan.batteryUse !== undefined && (
                     <span className="transport-reason">耗电 {plan.batteryUse}%</span>
                   )}
@@ -240,8 +245,16 @@ export function TransportSheet({
                   {plan.minutes} 分 · ¥{plan.cost}
                 </span>
               </button>
-            );
-          })}
+            ))}
+          {plans.plans.some((plan) => (plan.mode === "ebike" || plan.mode === "car") && plan.owned === false) && (
+            <button className="transport-row off transport-unowned" disabled={busy} onClick={onBuyHint}>
+              <span className="transport-info">
+                <b>电动车 / 汽车</b>
+                <span className="transport-reason">未购买 · 点这里去手机车辆里买</span>
+              </span>
+              <span className="transport-cost">去买 ›</span>
+            </button>
+          )}
         </div>
         <button className="btn-ghost transport-cancel" disabled={busy} onClick={onClose}>
           先不去了

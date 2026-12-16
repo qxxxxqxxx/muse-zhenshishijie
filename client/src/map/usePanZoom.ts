@@ -62,6 +62,32 @@ export function usePanZoom(opts: PanZoomOptions) {
         const my = Number(el.dataset.my ?? 0.5);
         el.style.transform = `translate(${v.tx + mx * ws}px, ${v.ty + my * ws}px) translate(-50%, -50%)`;
       }
+      // Wave 19 标签碰撞避让：按优先级贪心保留不重叠标签，其余降圆点（仍可点）
+      const els = Array.from(labelsEl.children) as HTMLElement[];
+      if (els.length > 12) {
+        const sorted = [...els].sort(
+          (a, b) => Number(a.dataset.prio ?? 3) - Number(b.dataset.prio ?? 3),
+        );
+        const kept: { x: number; y: number; w: number; h: number }[] = [];
+        for (const el of sorted) {
+          el.classList.remove("dot-only");
+          const mx = Number(el.dataset.mx ?? 0.5);
+          const my = Number(el.dataset.my ?? 0.5);
+          const cx = v.tx + mx * ws;
+          const cy = v.ty + my * ws;
+          const w = Math.min(el.offsetWidth || 90, 150);
+          const h = el.offsetHeight || 28;
+          const box = { x: cx - w / 2, y: cy - h / 2, w, h };
+          const hit = kept.some(
+            (k) => box.x < k.x + k.w + 4 && box.x + box.w + 4 > k.x && box.y < k.y + k.h + 3 && box.y + box.h + 3 > k.y,
+          );
+          if (hit && !el.classList.contains("sel") && !el.classList.contains("here")) {
+            el.classList.add("dot-only");
+          } else {
+            kept.push(box);
+          }
+        }
+      }
     }
   }, [clampView]);
 
@@ -103,7 +129,7 @@ export function usePanZoom(opts: PanZoomOptions) {
     const measure = (first: boolean) => {
       const rect = el.getBoundingClientRect();
       const prev = sizeRef.current;
-      const world = rect.width * optsRef.current.worldRatio;
+      const world = Math.max(rect.width * optsRef.current.worldRatio, rect.height); // Wave19 cover 铺满，消上下空带
       sizeRef.current = { vw: rect.width, vh: rect.height, world };
       if (first) {
         const init = optsRef.current.initialView;

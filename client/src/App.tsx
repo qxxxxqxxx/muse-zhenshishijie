@@ -352,6 +352,8 @@ export function App() {
   const [game, setGame] = useState<GameView | null>(null);
   const [people, setPeople] = useState<PeopleView | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [conflictFor, setConflictFor] = useState<string | null>(null);
+  const [showAllTravel, setShowAllTravel] = useState(false);
   const [exitInfo, setExitInfo] = useState<ExitView | null>(null);
   const [travel, setTravel] = useState<TravelView | null>(null);
 
@@ -597,7 +599,8 @@ export function App() {
 
   const runDirectAi = useCallback(async (sessionId: string, turnId: number) => {
     const cfg = apiCfgRef.current;
-    if (!cfg.enabled || !cfg.apiKey.trim() || !cfg.baseUrl.trim() || !cfg.model.trim()) return;
+    const configured = cfg.enabled && cfg.apiKey.length > 0 && cfg.baseUrl.length > 0 && cfg.model.length > 0;
+    if (!configured) return;
     if (directStartedRef.current.has(turnId)) return;
     directStartedRef.current.add(turnId);
     try {
@@ -1296,7 +1299,7 @@ export function App() {
                             {s.playerName} · {s.name}
                           </span>
                           <span className="save-meta">
-                            {s.currentSceneName} · {s.timeText} · 档位 {s.slot}
+                            {s.currentSceneName} · {s.timeText} · #{s.slot}
                           </span>
                         </span>
                         <span className="save-enter">
@@ -1484,12 +1487,20 @@ export function App() {
 
             {travel && travel.options.length > 0 && (
               <div className="travel-row">
-                {travel.options.map((o) => (
+                {(showAllTravel ? travel.options : travel.options.slice(0, 3)).map((o) => (
                   <button key={o.sceneId} className="travel-chip" disabled={busy} onClick={() => openTransport(o.sceneId)}>
                     {o.name}
                     <em>{o.minutes}′</em>
                   </button>
                 ))}
+                {travel.options.length > 3 && (
+                  <button className="travel-chip travel-more" disabled={busy} onClick={() => setShowAllTravel((v) => !v)}>
+                    {showAllTravel ? "收起" : `更多去处 ${travel.options.length - 3}`}
+                  </button>
+                )}
+                <button className="travel-chip travel-more" disabled={busy} onClick={() => void openMapNode("place_world")}>
+                  地图
+                </button>
               </div>
             )}
 
@@ -1536,16 +1547,31 @@ export function App() {
                     <span className="person-role">{person.title}</span>
                   </span>
                 </button>
-                {person.age >= 18 && (
-                  <span className="person-actions">
-                    <button type="button" disabled={busy} onClick={() => void startCombat(person, "assault")}>
-                      打人
-                    </button>
-                    <button type="button" disabled={busy} onClick={() => void startCombat(person, "robbery")}>
-                      抢劫
-                    </button>
-                  </span>
-                )}
+                {person.age >= 18 &&
+                  (conflictFor === person.npcId ? (
+                    <span className="person-actions">
+                      <button type="button" disabled={busy} onClick={() => void startCombat(person, "assault")}>
+                        打人
+                      </button>
+                      <button type="button" disabled={busy} onClick={() => void startCombat(person, "robbery")}>
+                        抢劫
+                      </button>
+                      <button type="button" aria-label="收起冲突选项" onClick={() => setConflictFor(null)}>
+                        收起
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="person-actions person-actions-quiet">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label={`与${person.name}发生冲突`}
+                        onClick={() => setConflictFor(person.npcId)}
+                      >
+                        冲突…
+                      </button>
+                    </span>
+                  ))}
                 </div>
               ))}
             </div>

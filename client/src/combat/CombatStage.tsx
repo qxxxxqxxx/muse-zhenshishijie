@@ -182,7 +182,7 @@ export function CombatStage({
               <button
                 key={skill.kind}
                 type="button"
-                className={skill.kind === "flee" ? "btn-ghost" : "btn-gold"}
+                className={skill.kind === "flee" ? "btn-ghost skill-flee" : ["block","dodge"].includes(skill.kind) ? "btn-ghost skill-def" : "btn-gold skill-atk"}
                 disabled={busy || player.energy < skill.energyCost}
                 title={skill.desc}
                 onClick={() => onAction(skill.kind, effectiveTarget)}

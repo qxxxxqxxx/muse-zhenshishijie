@@ -4,6 +4,7 @@
 */
 import { useCallback, useEffect, useState} from "react";
 import { api, type ApiResponse} from "../api";
+import { HowTo} from "../life";
 
 type GoalsView = ApiResponse<typeof api, "getGoals">;
 type RelView = ApiResponse<typeof api, "getRelationships">;
@@ -80,6 +81,7 @@ return r.claimedNow.length > 0
 export function RelationshipsCard({ saveId, busy, act, money}: LifeCardProps) {
 const [data, setData] = useState<RelView | null>(null);
 const [giftId, setGiftId] = useState("flowers");
+const [giftFor, setGiftFor] = useState<string | null>(null);
 const load = useCallback(async () => setData(await api.getRelationships({ saveId})), [saveId]);
 useEffect(() => {
 void load().catch(() => undefined);
@@ -89,11 +91,9 @@ const gift = data.gifts.find((g) => g.id === giftId)?? data.gifts[0];
 return (
 <section className="phone-card">
 <div className="phone-card-title">关系与送礼</div>
-<div className="phone-card-sub">
-好感阶段：认识→朋友（20）→好友（40）→暧昧（60）→恋人（80），晋升有里程碑事件。送对偏好翻倍，生日当天额外
-+5，每天每人限送一次。
-</div>
-<div className="life-btn-row">
+<HowTo>好感阶段：认识→朋友（20）→好友（40）→暧昧（60）→恋人（80），晋升有里程碑事件。送对偏好翻倍，生日当天额外 +5，每天每人限送一次。点某人「送礼」展开礼物。</HowTo>
+{giftFor && (<>
+<div className="life-btn-row gift-chip-row">
 {data.gifts.map((g) => (
 <button
 key={g.id}
@@ -106,6 +106,7 @@ onClick={() => setGiftId(g.id)}
 ))}
 </div>
 {gift && <div className="phone-card-sub">{gift.desc}</div>}
+</>)}
 {data.people.length === 0 && <div className="empty-state">还没有认识的人。</div>}
 {data.people.map((p) => (
 <div key={p.npcId} className="meal-row">
@@ -123,19 +124,26 @@ onClick={() => setGiftId(g.id)}
 {p.contactAdded? " · 已加微信": ""}
 </em>
 </span>
+{giftFor === p.npcId ? (
 <button
 className="btn-gold small"
 disabled={busy ||!gift || money < gift.price || (p.age < 18 &&!gift.minorOk)}
 onClick={() =>
 act(async () => {
 const r = await api.giveGift({ saveId, npcId: p.npcId, giftId: gift!.id});
+setGiftFor(null);
 await load();
 return r.milestone? `${r.message} ${r.milestone}`: r.message;
 })
 }
 >
-送{gift?.name?? "礼物"}
+送{gift?.name?? "礼物"} ¥{gift?.price}
 </button>
+) : (
+<button className="btn-ghost small" disabled={busy} onClick={() => setGiftFor(p.npcId)}>
+送礼
+</button>
+ )}
 </div>
 ))}
 </section>

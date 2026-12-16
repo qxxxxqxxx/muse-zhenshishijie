@@ -290,7 +290,6 @@ export function RentApp({ saveId, busy, act, currentSceneId, money }: RentAppPro
   return (
     <>
       <HousingCard saveId={saveId} busy={busy} act={act} currentSceneId={currentSceneId} money={money} />
-      <BuyHouseSection saveId={saveId} busy={busy} act={act} currentSceneId={currentSceneId} money={money} />
       <section className="phone-card">
         <div className="phone-card-title">租房房源</div>
         <div className="life-btn-row">
@@ -342,6 +341,7 @@ export function RentApp({ saveId, busy, act, currentSceneId, money }: RentAppPro
         ))}
         {data && data.listings.length === 0 && data.paid && <div className="empty-state">暂无房源。</div>}
       </section>
+      <BuyHouseSection saveId={saveId} busy={busy} act={act} currentSceneId={currentSceneId} money={money} />
     </>
   );
 }

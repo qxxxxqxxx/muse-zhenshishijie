@@ -11,6 +11,10 @@ import { clearImageCache, imageCacheStats, useAssetImage } from "../imageCache";
 import { BossApp, BusinessApp, FeedApp, WorkApp } from "./WorkApps";
 import { HousingCard, RentApp } from "./RentApp";
 import { GoalsCard, RelationshipsCard } from "./LifeApp";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../../server/src/actions";
+
+const FIELDS = actionFields<typeof Actions>();
 
 /** 名册头像照片层（Wave 4）：资产就绪后淡入覆盖字母占位 */
 function RosterAvatarImg({ avatarId }: { avatarId: string }) {
@@ -457,9 +461,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
             <span className="phone-back-spacer" />
           )}
           <div className="phone-title">{app === "chat" && chatNpc ? chatNpc.name : app ? appName : "手机"}</div>
-          <div className="phone-status">
-            {p.timeText} · 现金 ¥{p.money}
-          </div>
+          {app && <div className="phone-status">{p.timeText}</div>}
           <button className="phone-close" onClick={onClose} aria-label="关闭手机">
             ✕
           </button>
@@ -561,7 +563,24 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
         {app === "status" && (
           <main className="phone-sub">
-            <section className="phone-card">
+            <nav className="status-anchors" aria-label="状态页小节">
+              {([
+                ["st-top", "状态"],
+                ["st-home", "住房目标"],
+                ["st-stats", "五维"],
+                ["st-equip", "装备"],
+                ["st-life", "吃饭睡觉"],
+              ] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  className="chip"
+                  onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+            <section className="phone-card" id="st-top">
               <div className="phone-card-title">
                 {p.name} · {p.timeText}
               </div>
@@ -625,10 +644,10 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               )}
             </section>
 
-            <HousingCard saveId={saveId} busy={busy} act={act} currentSceneId={p.currentSceneId} money={p.money} />
+            <div id="st-home"><HousingCard saveId={saveId} busy={busy} act={act} currentSceneId={p.currentSceneId} money={p.money} /></div>
             <GoalsCard saveId={saveId} busy={busy} act={act} money={p.money} />
 
-            <section className="phone-card">
+            <section className="phone-card" id="st-stats">
               <div className="phone-card-title">五维</div>
               {!equipment && <div className="empty-state">正在读取五维…</div>}
               {equipment?.status.stats.map((s) => (
@@ -663,7 +682,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               )}
             </section>
 
-            <section className="phone-card">
+            <section className="phone-card" id="st-equip">
               <div className="phone-card-title">装备</div>
               {!equipment && <div className="empty-state">正在整理装备…</div>}
               {equipment?.slots.map((slot) => (
@@ -768,7 +787,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               </section>
             )}
 
-            <section className="phone-card">
+            <section className="phone-card" id="st-life">
               <div className="phone-card-title">吃饭</div>
               {!meals && <div className="empty-state">正在看有什么吃的…</div>}
               {meals && meals.meals.length === 0 && (
@@ -833,7 +852,15 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
         {app === "bag" && (
           <main className="phone-sub">
             {!inventory && <div className="empty-state">正在翻背包…</div>}
-            {inventory && inventory.items.length === 0 && <div className="empty-state">背包是空的。</div>}
+            {inventory && inventory.items.length === 0 && (
+              <div className="empty-state">
+                背包是空的。去商店买吃的和装备，或先赚钱。
+                <div className="life-btn-row empty-actions">
+                  <button className="btn-gold small" onClick={() => setApp("work")}>去工作赚钱</button>
+                  <button className="btn-ghost small" onClick={onClose}>回场景逛逛</button>
+                </div>
+              </div>
+            )}
             {inventory?.items.map((item) => (
               <div key={item.itemId} className="meal-row">
                 <span className="meal-info">
@@ -856,7 +883,12 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
           <main className="phone-sub">
             {!roster && <div className="empty-state">正在翻名册…</div>}
             {roster && roster.people.length === 0 && (
-              <div className="empty-state">还没有认识的人。去场景里点一个人聊聊吧。</div>
+              <div className="empty-state">
+                还没有认识的人。去场景里点一个人聊聊吧。
+                <div className="life-btn-row empty-actions">
+                  <button className="btn-gold small" onClick={onClose}>回场景找人</button>
+                </div>
+              </div>
             )}
             <div className="roster-grid">
               {roster?.people.map((person) => (
@@ -889,11 +921,6 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 </div>
               ))}
             </div>
-          </main>
-        )}
-
-        {app === "roster" && (
-          <main className="phone-sub">
             <RelationshipsCard saveId={saveId} busy={busy} act={act} money={p.money} />
           </main>
         )}
@@ -901,7 +928,14 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
         {app === "album" && (
           <main className="phone-sub">
             {!album && <div className="empty-state">正在翻相册…</div>}
-            {album && album.scenes.length === 0 && <div className="empty-state">还没有到访记录。</div>}
+            {album && album.scenes.length === 0 && (
+              <div className="empty-state">
+                还没有到访记录。去新地方走走就会记下来。
+                <div className="life-btn-row empty-actions">
+                  <button className="btn-gold small" onClick={onClose}>出发逛逛</button>
+                </div>
+              </div>
+            )}
             <div className="album-grid">
               {album?.scenes.map((scene) => (
                 <div key={scene.sceneId} className="album-card">
@@ -998,7 +1032,15 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
             {schedule && (
               <>
                 <div className="phone-card-sub sched-head">{schedule.timeText} 的安排</div>
-                {schedule.entries.length === 0 && <div className="empty-state">今天没有安排。自由活动吧。</div>}
+                {schedule.entries.length === 0 && (
+                  <div className="empty-state">
+                    今天没有安排。自由活动吧。
+                    <div className="life-btn-row empty-actions">
+                      <button className="btn-gold small" onClick={() => setApp("work")}>找份工作</button>
+                      <button className="btn-ghost small" onClick={onClose}>回场景</button>
+                    </div>
+                  </div>
+                )}
                 {schedule.entries.map((entry, i) => (
                   <div key={i} className="sched-row">
                     <span className="sched-time">
@@ -1146,6 +1188,9 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 还没有联系人。
                 <br />
                 在场景里点一个人聊聊，聊得投机时问一句「可以加个微信吗」，加了就能在这里聊天。
+                <div className="life-btn-row empty-actions">
+                  <button className="btn-gold small" onClick={onClose}>回场景找人</button>
+                </div>
               </div>
             )}
             {chats?.chats.map((row) => (
@@ -1200,6 +1245,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
             </div>
             <div className="chat-input-row">
               <input
+                {...FIELDS.sendChatMessage.text}
                 className="chat-input"
                 value={chatInput}
                 placeholder={`发消息给${chatNpc.name}`}

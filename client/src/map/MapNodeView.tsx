@@ -231,6 +231,7 @@ export function MapNodeView({
             aria-label={child.name}
             data-mx={child.x}
             data-my={child.y}
+            data-prio={child.current ? 0 : child.hasChildren ? 1 : child.visited ? 2 : 3}
             onClick={() => {
               if (pz.wasDragged()) return;
               if (child.hasChildren && !child.sceneId) {
@@ -268,7 +269,7 @@ export function MapNodeView({
         </button>
       </header>
       <nav className="map-breadcrumb" aria-label="地图路径">
-        {data.breadcrumb.map((crumb, i) => (
+        {data.breadcrumb.slice(0, -1).map((crumb, i) => (
           <span key={crumb.id} className="map-crumb-wrap">
             {i > 0 && <i>›</i>}
             <button
@@ -279,11 +280,6 @@ export function MapNodeView({
             </button>
           </span>
         ))}
-        {data.parent && (
-          <button className="map-back-parent" onClick={() => onOpenNode(data.parent!.id)}>
-            返回上一层
-          </button>
-        )}
       </nav>
       <MapControls
         onZoomIn={() => pz.zoomBy(1.4)}
