@@ -8,6 +8,7 @@
  */
 import { SCENES } from "./world.ts";
 import { EXPANDED_SCENES } from "./world-expand.generated.ts";
+import { INTERIOR_SCENES } from "./places.generated.ts";
 import type { PlaceTag } from "../engine/npc/schedule-types.ts";
 
 export type { PlaceTag };
@@ -311,6 +312,16 @@ export const SCENE_TYPE_CAPACITY: Record<string, CapacityRule> = {
   vocational_school: capacity(18, 0, 80, [[hm(0), hm(8), 0.05], [hm(8), hm(11, 40), 1.5], [hm(11, 40), hm(14), 0.8], [hm(14), hm(17, 40), 1.4], [hm(17, 40), hm(21), 0.6], [hm(21), hm(24), 0.06]], { weekendFactor: 0.15 }),
   university_gate: capacity(9, 1, 50, [[hm(0), hm(6), 0.25], [hm(6), hm(7, 30), 0.7], [hm(7, 30), hm(8, 30), 2.4], [hm(8, 30), hm(11, 50), 0.7], [hm(11, 50), hm(13), 1.6], [hm(13), hm(17, 30), 0.8], [hm(17, 30), hm(19), 2.1], [hm(19), hm(22, 30), 1.1], [hm(22, 30), hm(24), 0.5]], { weekendFactor: 0.8 }),
   hotel: capacity(12, 1, 50, [[hm(0), hm(7), 0.35], [hm(7), hm(10), 1.2], [hm(10), hm(18), 0.8], [hm(18), hm(23), 1.5], [hm(23), hm(24), 0.7]], { weekendFactor: 1.25 }),
+  // Wave 9 内部场景类型
+  compound_shop: capacity(4, 0, 14, [[hm(0), hm(7), 0.1], [hm(7), hm(10), 1.4], [hm(10), hm(17), 0.9], [hm(17), hm(21), 1.6], [hm(21), hm(24), 0.4]], { weekendFactor: 1.3 }),
+  property_center: capacity(4, 0, 16, [[hm(0), hm(8), 0.05], [hm(8), hm(12), 1.4], [hm(12), hm(14), 0.6], [hm(14), hm(18), 1.3], [hm(18), hm(24), 0.1]], { weekendFactor: 0.5 }),
+  express_locker: capacity(3, 0, 12, [[hm(0), hm(7), 0.15], [hm(7), hm(9), 1.5], [hm(9), hm(17), 0.8], [hm(17), hm(21), 1.8], [hm(21), hm(24), 0.5]]),
+  parking_lot: capacity(5, 0, 25, [[hm(0), hm(6), 0.2], [hm(6), hm(9), 1.6], [hm(9), hm(17), 0.8], [hm(17), hm(20), 1.7], [hm(20), hm(24), 0.5]]),
+  hospital_ward: capacity(14, 2, 50, [[hm(0), hm(7), 0.3], [hm(7), hm(11), 1.4], [hm(11), hm(14), 1], [hm(14), hm(18), 1.3], [hm(18), hm(21), 0.9], [hm(21), hm(24), 0.35]]),
+  hospital_emergency: capacity(16, 3, 60, [[hm(0), hm(6), 0.6], [hm(6), hm(12), 1.3], [hm(12), hm(18), 1.2], [hm(18), hm(24), 1.1]]),
+  pharmacy: capacity(5, 0, 20, [[hm(0), hm(8), 0.15], [hm(8), hm(12), 1.4], [hm(12), hm(18), 1.1], [hm(18), hm(22), 1.3], [hm(22), hm(24), 0.3]]),
+  mall_floor: capacity(26, 1, 110, [[hm(0), hm(9, 30), 0.08], [hm(9, 30), hm(14), 1.1], [hm(14), hm(18), 1.3], [hm(18), hm(22), 1.7], [hm(22), hm(24), 0.25]], { weekendFactor: 1.45 }),
+  household_door: { base: 0, min: 0, hardCap: 0, popularity: 1, weekdayFactor: 1, weekendFactor: 1, windows: [], fixedOnly: true },
   office_lobby: capacity(14, 1, 60, [[hm(0), hm(8), 0.12], [hm(8), hm(9, 30), 2], [hm(9, 30), hm(12), 1], [hm(12), hm(14), 1.3], [hm(14), hm(17, 30), 1], [hm(17, 30), hm(19, 30), 1.8], [hm(19, 30), hm(24), 0.3]], { weekendFactor: 0.3 }),
 };
 
@@ -462,6 +473,13 @@ const STAFF_BY_TYPE: Record<string, StaffSpec[]> = {
   park: [["cleaner", "保洁", "daily", hm(7), hm(17), 1], ["security", "巡逻保安", "daily", hm(17), hm(22), 1]],
   plaza: [["cleaner", "保洁", "daily", hm(7), hm(11), 1], ["security", "巡逻保安", "daily", hm(18), hm(23), 1]],
   rural: [["farmer", "农户", "daily", hm(7), hm(18), 1]],
+  compound_shop: [["clerk", "店员", "daily", hm(8), hm(16), 1], ["clerk", "店员", "daily", hm(16), hm(22), 1]],
+  property_center: [["property", "物业管家", "daily", hm(8), hm(18), 1], ["security", "保安", "daily", hm(18), hm(8), 1]],
+  pharmacy: [["pharmacist", "药师", "daily", hm(8), hm(16), 1], ["pharmacist", "药师", "daily", hm(16), hm(22), 1]],
+  hospital_ward: [["nurse", "护士", "daily", hm(8), hm(20), 2], ["doctor", "医生", "daily", hm(8), hm(17, 30), 1]],
+  hospital_emergency: [["doctor", "急诊医生", "daily", hm(8), hm(20), 1], ["doctor", "夜班医生", "daily", hm(20), hm(8), 1], ["nurse", "护士", "daily", hm(8), hm(20), 1]],
+  mall_floor: [["guide", "导购", "daily", hm(10), hm(22), 2], ["cleaner", "保洁", "daily", hm(9), hm(18), 1]],
+  parking_lot: [["security", "停车场保安", "daily", hm(7), hm(19), 1]],
   village_gate: [["gov", "村委会工作人员", "weekday", hm(8, 30), hm(17), 1]],
 };
 
@@ -525,6 +543,26 @@ for (const [sceneId, , districtId, type, , , major] of EXPANDED_SCENES) {
         expandedStaffId(roster.code, sceneId, districtId, i + 1)),
       windows: roster.windows,
     }];
+  }
+}
+
+// Wave 9 内部场景固定人员：商铺店员/物业/医护按类型，房门住户晚间在家（按楼栋分配）
+for (const [sceneId, , districtId, type] of INTERIOR_SCENES) {
+  const staff: FixedSlotDef[] = [];
+  const codeIndex = new Map<string, number>();
+  for (const [code, role, days, from, to, count] of STAFF_BY_TYPE[type] ?? []) {
+    for (let i = 0; i < count; i += 1) {
+      const next = (codeIndex.get(code) ?? 0) + 1;
+      codeIndex.set(code, next);
+      staff.push({ npcId: expandedStaffId(code, sceneId, districtId, next), role, days, from, to });
+    }
+  }
+  if (staff.length > 0) generatedStaff[sceneId] = staff;
+  if (type === "household_door") {
+    generatedResidents[sceneId] = [1, 2].map((i) => ({
+      npcId: expandedStaffId("resident", sceneId, districtId, i),
+      role: "住户", days: "daily" as DayRule, from: hm(18, 30), to: hm(8, 30),
+    }));
   }
 }
 
@@ -597,6 +635,7 @@ function emptyWorkPools(): Record<WorkCategory, ScenePoolEntry[]> {
 
 export const DISTRICT_SCENE_POOLS: Record<string, DistrictScenePools> = {};
 for (const scene of Object.values(SCENES)) {
+  if (scene.interior) continue; // Wave 9 内部场景不进居民日程池，保既有落点口径
   const pools = DISTRICT_SCENE_POOLS[scene.districtId] ?? {
     hangout: [],
     home: [],
@@ -733,6 +772,6 @@ export const DISTRICT_PLACE_SCENE: Record<string, Partial<Record<PlaceTag, strin
 /** 供自检/后续扩展：片区已配置场景列表 */
 export function configuredScenesOfDistrict(districtId: string): string[] {
   return Object.values(SCENES)
-    .filter((scene) => scene.districtId === districtId)
+    .filter((scene) => scene.districtId === districtId && !scene.interior)
     .map((scene) => scene.id);
 }

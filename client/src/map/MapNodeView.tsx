@@ -1,0 +1,334 @@
+/**
+ * Wave 9 通用嵌套地图视图：任意层级递归（大世界→区→大地点→内部→楼层→房门）。
+ * 底图按布局 JSON 程序化渲染（地形/道路/建筑块按类型着色），
+ * 即 Wave 10 生图草稿；面包屑可逐层跳回，每层固定「返回上一层」。
+ * 热点点击开卡片：可继续进入的节点显示「进入」，场景显示「前往」走交通面板。
+ */
+import { useEffect, useState } from "react";
+import { api, type ApiResponse } from "../api";
+import { timeOfDay } from "../backdrops";
+import { useAssetImage } from "../imageCache";
+import { MapControls } from "./CityMap";
+import { usePanZoom, type MapViewState } from "./usePanZoom";
+
+export type MapNodeViewData = ApiResponse<typeof api, "getMapNode">;
+export type MapChild = MapNodeViewData["children"][number];
+
+export const MAP_TYPE_LABELS: Record<string, string> = {
+  world: "大世界",
+  district: "片区",
+  compound: "小区",
+  campus: "大学校园",
+  hospital_place: "医院",
+  mall_place: "购物中心",
+  school_place: "学校",
+  gov_place: "政务场所",
+  factory_place: "工厂",
+  logistics_place: "物流园区",
+  hotel_place: "酒店",
+  office_place: "写字楼",
+  stadium_place: "体育场馆",
+  library_place: "图书馆",
+  supermarket_place: "超市",
+  building: "居民楼",
+  building_floor: "楼层",
+  household_door: "住户",
+  compound_shop: "小区商铺",
+  property_center: "物业服务中心",
+  express_locker: "快递柜",
+  parking_lot: "停车场",
+  hospital_ward: "住院部",
+  hospital_emergency: "急诊科",
+  pharmacy: "药店",
+  mall_floor: "商场楼层",
+  commercial_street: "商业街",
+  alley: "街巷",
+  residential_gate: "小区门口",
+  residential_building: "居民楼",
+  residence_interior: "住处",
+  residential_corner: "小区角落",
+  campus_gate: "校门",
+  campus_path: "校园小道",
+  dormitory: "宿舍楼",
+  canteen: "食堂",
+  classroom: "教学楼",
+  convenience_store: "便利店",
+  office: "办公场所",
+  hospital: "医院",
+  gov: "政务场所",
+  bank: "银行",
+  mall: "购物中心",
+  supermarket: "超市",
+  library: "图书馆",
+  park: "公园",
+  plaza: "广场",
+  stadium: "体育场馆",
+  bus_stop: "公交站",
+  restaurant: "餐馆",
+  cafe: "咖啡馆",
+  milk_tea: "奶茶店",
+  internet_cafe: "网吧",
+  billiards: "台球厅",
+  bar: "酒吧",
+  factory: "工厂",
+  logistics: "物流园区",
+  rural: "田园农庄",
+  village_gate: "村口",
+  school_gate: "学校门口",
+  primary_school: "小学",
+  middle_school: "初中",
+  high_school: "高中",
+  vocational_school: "职校",
+  university_gate: "大学校门",
+  office_lobby: "写字楼大堂",
+  hotel: "酒店",
+};
+
+const TERRAIN_FILL: Record<string, string> = {
+  city: "#e9e2d2",
+  compound: "#e6ead9",
+  campus: "#e2ecdc",
+  hospital: "#e8e6da",
+  mall: "#eee3d4",
+  school: "#e4ead8",
+  indoor: "#efe8da",
+  village: "#e6ecd4",
+};
+
+function blockFill(type: string): string {
+  if (type.includes("park") || type.includes("green")) return "#a9c48f";
+  if (type.includes("hospital") || type.includes("pharmacy")) return "#d9e4dd";
+  if (type.includes("school") || type.includes("classroom") || type.includes("dormitory") || type.includes("campus")) return "#d8dfc2";
+  if (type.includes("mall") || type.includes("shop") || type.includes("commercial") || type.includes("supermarket") || type.includes("restaurant")) return "#e8c9a8";
+  if (type.includes("gov") || type.includes("office")) return "#c9d2dc";
+  if (type.includes("building") || type.includes("residential") || type.includes("household")) return "#ddc7b4";
+  if (type.includes("parking") || type.includes("plaza")) return "#cfc8ba";
+  if (type.includes("water")) return "#a8c8dc";
+  return "#e0d5c0";
+}
+
+/** 布局 JSON 程序化底图（Wave 10 草稿同一数据源） */
+function LayoutSvg({ data }: { data: MapNodeViewData }) {
+  const { layout } = data;
+  return (
+    <svg className="map-fallback" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect x="0" y="0" width="1000" height="1000" fill={TERRAIN_FILL[layout.terrain] ?? TERRAIN_FILL.city} />
+      {layout.blocks.map(([x, y, w, h, type], i) => (
+        <rect
+          key={i}
+          x={x * 1000}
+          y={y * 1000}
+          width={w * 1000}
+          height={h * 1000}
+          rx="14"
+          fill={blockFill(type)}
+          opacity="0.85"
+        />
+      ))}
+      {layout.roads.map(([x1 = 0, y1 = 0, x2 = 0, y2 = 0, width = 0.03], i) => (
+        <line
+          key={i}
+          x1={x1 * 1000}
+          y1={y1 * 1000}
+          x2={x2 * 1000}
+          y2={y2 * 1000}
+          stroke="#f7f2e4"
+          strokeWidth={width * 1000}
+          strokeLinecap="round"
+        />
+      ))}
+    </svg>
+  );
+}
+
+/**
+ * Wave 10 写实底图层：大世界九瓦片拼合（全部就绪才显示）、区图/小地图单张填充；
+ * 资产缺失时不渲染，露出下层程序化布局底图。图片经 getAssetUrl + IndexedDB 缓存。
+ */
+function MapAssetLayer({ keys }: { keys: string[] }) {
+  if (keys.length > 1) return <MapTileLayer keys={keys} />;
+  if (keys.length === 1) return <MapSingleImage assetKey={keys[0]!} />;
+  return null;
+}
+
+function MapSingleImage({ assetKey }: { assetKey: string }) {
+  const url = useAssetImage(assetKey);
+  if (!url) return null;
+  return <img className="map-asset-fill map-asset-img" src={url} alt="" draggable={false} />;
+}
+
+function MapTileLayer({ keys }: { keys: string[] }) {
+  const [loaded, setLoaded] = useState<Record<string, string>>({});
+  const allReady = keys.every((k) => loaded[k]);
+  return (
+    <div className="map-tiles" aria-hidden="true">
+      {keys.map((k) => (
+        <MapTile
+          key={k}
+          assetKey={k}
+          visible={allReady}
+          onUrl={(url) => setLoaded((prev) => (prev[k] === url ? prev : { ...prev, [k]: url }))}
+        />
+      ))}
+    </div>
+  );
+}
+
+function MapTile({ assetKey, visible, onUrl }: { assetKey: string; visible: boolean; onUrl: (url: string) => void }) {
+  const url = useAssetImage(assetKey);
+  useEffect(() => {
+    if (url) onUrl(url);
+  }, [url, onUrl]);
+  if (!url || !visible) return <span className="map-tile" />;
+  return <img className="map-tile map-asset-img" src={url} alt="" draggable={false} />;
+}
+
+export function MapNodeView({
+  data,
+  minute,
+  busy,
+  initialView,
+  onViewChange,
+  onOpenNode,
+  onGo,
+  onClose,
+}: {
+  data: MapNodeViewData;
+  minute: number;
+  busy: boolean;
+  initialView: MapViewState | null;
+  onViewChange: (view: MapViewState) => void;
+  onOpenNode: (nodeId: string) => void;
+  onGo: (sceneId: string) => void;
+  onClose: () => void;
+}) {
+  const [selected, setSelected] = useState<MapChild | null>(null);
+  const current = data.children.find((c) => c.current);
+  const pz = usePanZoom({
+    minScale: 1,
+    maxScale: 3,
+    worldRatio: 1,
+    initialView,
+    focus: current ? { x: current.x, y: current.y } : null,
+    onViewChange,
+  });
+  const isWorld = data.node.level === 0;
+
+  return (
+    <div className="map-screen" ref={pz.viewportRef} {...pz.handlers}>
+      <div className="map-world" ref={pz.worldRef}>
+        <LayoutSvg data={data} />
+        <MapAssetLayer keys={data.mapAssetKeys ?? []} />
+      </div>
+      <div className={`map-tint tod-${timeOfDay(minute)}`} />
+      <div className="map-labels" ref={pz.labelsRef}>
+        {data.children.map((child) => (
+          <button
+            key={child.nodeId}
+            className={`map-label-pos map-hotspot ${child.visited ? "visited" : ""} ${child.current ? "here" : ""} ${
+              selected?.nodeId === child.nodeId ? "sel" : ""
+            }`}
+            aria-label={child.name}
+            data-mx={child.x}
+            data-my={child.y}
+            onClick={() => {
+              if (pz.wasDragged()) return;
+              if (child.hasChildren && !child.sceneId) {
+                onOpenNode(child.nodeId);
+                return;
+              }
+              setSelected(child);
+            }}
+          >
+            <i className="map-dot" />
+            <span>{child.name}</span>
+            {child.current && <em>你在这里</em>}
+          </button>
+        ))}
+      </div>
+      <header className="map-top">
+        <button
+          className="icon-btn"
+          onClick={() => (data.parent ? onOpenNode(data.parent.id) : onClose())}
+          aria-label={data.parent ? "返回上一层" : "关闭地图"}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+        <div className="map-title">
+          <h1>{data.node.name}</h1>
+          <p>
+            {MAP_TYPE_LABELS[data.node.type] ?? data.node.type} · {data.children.length} 个地点 ·
+            点热点查看{isWorld ? "" : "，可逐层进入"}
+          </p>
+        </div>
+        <button className="icon-btn map-close-btn" onClick={onClose} aria-label="关闭地图">
+          ×
+        </button>
+      </header>
+      <nav className="map-breadcrumb" aria-label="地图路径">
+        {data.breadcrumb.map((crumb, i) => (
+          <span key={crumb.id} className="map-crumb-wrap">
+            {i > 0 && <i>›</i>}
+            <button
+              className={crumb.id === data.node.id ? "on" : ""}
+              onClick={() => crumb.id !== data.node.id && onOpenNode(crumb.id)}
+            >
+              {crumb.name}
+            </button>
+          </span>
+        ))}
+        {data.parent && (
+          <button className="map-back-parent" onClick={() => onOpenNode(data.parent!.id)}>
+            返回上一层
+          </button>
+        )}
+      </nav>
+      <MapControls
+        onZoomIn={() => pz.zoomBy(1.4)}
+        onZoomOut={() => pz.zoomBy(1 / 1.4)}
+        onLocate={pz.locate}
+      />
+      {selected && (
+        <div className="map-card">
+          <button className="map-card-x" onClick={() => setSelected(null)} aria-label="关闭">
+            ×
+          </button>
+          <div className="map-card-info">
+            <b>{selected.name}</b>
+            <span>
+              {MAP_TYPE_LABELS[selected.type] ?? selected.type}
+              {selected.current
+                ? " · 你在这里"
+                : selected.visited
+                  ? " · 到访过"
+                  : " · 还没去过"}
+            </span>
+          </div>
+          <div className="map-card-actions">
+            {selected.hasChildren && (
+              <button className="btn-ghost map-go" disabled={busy} onClick={() => onOpenNode(selected.nodeId)}>
+                进入
+              </button>
+            )}
+            {selected.sceneId &&
+              (selected.sceneId === data.playerSceneId ? (
+                <button className="btn-gold map-go" disabled>
+                  你在这里
+                </button>
+              ) : (
+                <button
+                  className="btn-gold map-go"
+                  disabled={busy}
+                  onClick={() => onGo(selected.sceneId!)}
+                >
+                  前往
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

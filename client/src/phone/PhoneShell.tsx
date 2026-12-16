@@ -8,11 +8,14 @@ import { api, type ApiResponse } from "../api";
 import { backdropOf } from "../backdrops";
 import { NeedBar, fmtClockOfDay, fmtMinute, glowClass, initialOf, paletteClass } from "../life";
 import { clearImageCache, imageCacheStats, useAssetImage } from "../imageCache";
+import { BossApp, BusinessApp, FeedApp, WorkApp } from "./WorkApps";
+import { HousingCard, RentApp } from "./RentApp";
+import { GoalsCard, RelationshipsCard } from "./LifeApp";
 
 /** 名册头像照片层（Wave 4）：资产就绪后淡入覆盖字母占位 */
 function RosterAvatarImg({ avatarId }: { avatarId: string }) {
   const url = useAssetImage(avatarId);
-  if (!url) return null;
+  if (!avatarId || !url) return null;
   return <img className="portrait-img" src={url} alt="" draggable={false} />;
 }
 
@@ -24,13 +27,14 @@ type RosterView = ApiResponse<typeof api, "getRoster">;
 type ScheduleView = ApiResponse<typeof api, "getSchedule">;
 type AlbumView = ApiResponse<typeof api, "getAlbum">;
 type VehiclesView = ApiResponse<typeof api, "getVehicles">;
+type EquipmentView = ApiResponse<typeof api, "getEquipment">;
 type ChatListView = ApiResponse<typeof api, "getChatList">;
 type ChatRow = ChatListView["chats"][number];
 type ChatMsg = ApiResponse<typeof api, "getChatMessages">["messages"][number];
 type VehicleShopView = ApiResponse<typeof api, "getVehicleShop">;
 type SaveListRow = ApiResponse<typeof api, "listSaves">["saves"][number];
 
-type AppKey = "status" | "bag" | "roster" | "album" | "chat" | "schedule" | "wallet" | "vehicle" | "settings";
+type AppKey = "status" | "bag" | "roster" | "album" | "chat" | "schedule" | "wallet" | "vehicle" | "settings" | "work" | "boss" | "feed" | "business" | "rent";
 
 const APPS: Array<{ key: AppKey; name: string; glyph: string; color: string }> = [
   { key: "status", name: "状态", glyph: "状", color: "#e0683a" },
@@ -42,7 +46,19 @@ const APPS: Array<{ key: AppKey; name: string; glyph: string; color: string }> =
   { key: "wallet", name: "钱包", glyph: "钱", color: "#d9a441" },
   { key: "vehicle", name: "车辆", glyph: "车", color: "#778da9" },
   { key: "settings", name: "设置与存档", glyph: "设", color: "#8f8273" },
+  { key: "work", name: "工作技能", glyph: "工", color: "#2a9d8f" },
+  { key: "boss", name: "Boss直聘", glyph: "聘", color: "#00a8cc" },
+  { key: "feed", name: "小红书", glyph: "红", color: "#e63946" },
+  { key: "business", name: "创业", glyph: "创", color: "#6d28a8" },
+  { key: "rent", name: "租房", glyph: "房", color: "#0f766e" },
 ];
+
+/** App 图标图案（Wave 14 Muse 生图资产，缺失回退字形） */
+function AppIconImg({ appKey }: { appKey: AppKey }) {
+  const url = useAssetImage(`phone_icon_${appKey}`);
+  if (!url) return null;
+  return <img className="phone-app-icon-img" src={url} alt="" draggable={false} />;
+}
 
 const BILL_LABELS: Record<string, string> = {
   rent: "房租",
@@ -95,7 +111,18 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
   const [cacheCount, setCacheCount] = useState<number | null>(null);
   const [cacheBytes, setCacheBytes] = useState<number | null>(null);
   const [savesList, setSavesList] = useState<SaveListRow[] | null>(null);
+  const [equipment, setEquipment] = useState<EquipmentView | null>(null);
+  const [openSlot, setOpenSlot] = useState<string>("");
   const [confirmKey, setConfirmKey] = useState("");
+  const [homePage, setHomePage] = useState(0);
+  const [wallpaperIdx, setWallpaperIdx] = useState(() => {
+    try {
+      return Math.min(2, Math.max(0, Number(localStorage.getItem("lzj-wallpaper") ?? 0) || 0));
+    } catch {
+      return 0;
+    }
+  });
+  const wallpaperUrl = useAssetImage(`phone_wallpaper_${wallpaperIdx + 1}`);
 
   useEffect(() => {
     if (app !== "settings") return;
@@ -149,7 +176,11 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
     async (key: AppKey) => {
       setError("");
       try {
-        if (key === "status") setMeals(await api.getHomeMeals({ saveId }));
+        if (key === "status") {
+          const [m, eq] = await Promise.all([api.getHomeMeals({ saveId }), api.getEquipment({ saveId })]);
+          setMeals(m);
+          setEquipment(eq);
+        }
         else if (key === "wallet") setWallet(await api.getWallet({ saveId }));
         else if (key === "bag") setInventory(await api.getInventory({ saveId }));
         else if (key === "roster") setRoster(await api.getRoster({ saveId }));
@@ -214,6 +245,38 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
     act(async () => {
       const res = await api.travelTo({ saveId, sceneId: game.home.homeSceneId });
       return [`步行 ${res.minutes} 分钟，回到 ${res.sceneName}`, ...res.notifications].join("；");
+    });
+
+  // Wave 12 五维与装备
+  const equipItem = (inventoryId: number) =>
+    act(async () => (await api.equipItem({ saveId, inventoryId })).message);
+  const unequipItem = (slot: string) =>
+    act(async () =>
+      (await api.unequipItem({ saveId, slot: slot as "head" | "torso" | "legs" | "feet" | "weapon" | "accessory" })).message,
+    );
+  const buyEquipment = (itemId: string) =>
+    act(async () => (await api.buyEquipment({ saveId, itemId })).message);
+  const repairEquipment = (inventoryId: number) =>
+    act(async () => (await api.repairEquipment({ saveId, inventoryId })).message);
+  const pickupItem = () =>
+    act(async () => {
+      const res = await api.pickupItem({ saveId });
+      return [res.message, ...res.notifications].join("；");
+    });
+  const stealEquipment = () =>
+    act(async () => {
+      const res = await api.stealEquipment({ saveId });
+      return [res.message, res.policeNote, ...res.notifications].join("；");
+    });
+  const exercise = () =>
+    act(async () => {
+      const res = await api.exercise({ saveId });
+      return [res.message, ...res.notifications].join("；");
+    });
+  const treatInjury = () =>
+    act(async () => {
+      const res = await api.treatInjury({ saveId });
+      return [res.message, ...res.notifications].join("；");
     });
 
   const buyVehicle = (modelId: string, months: number) =>
@@ -362,8 +425,19 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
   return (
     <div className="phone-mask" onClick={onClose}>
-      <div className="phone-panel" onClick={(e) => e.stopPropagation()}>
-        <div className="phone-grab" />
+      <div
+        className={`phone-panel ${!app && wallpaperUrl ? "has-wallpaper" : ""}`}
+        style={!app && wallpaperUrl ? { backgroundImage: `linear-gradient(rgba(20,16,12,0.18), rgba(20,16,12,0.42)), url(${wallpaperUrl})` } : undefined}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="phone-statusbar" aria-hidden="true">
+          <span className="sb-time">{p.timeText.replace(/^第\d+天\s*/, "")}</span>
+          <span className="sb-icons">
+            <svg width="17" height="11" viewBox="0 0 17 11"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
+            <svg width="16" height="11" viewBox="0 0 16 11"><path d="M8 10.2 1.2 3.6a10 10 0 0 1 13.6 0Z"/></svg>
+            <span className="sb-battery"><i style={{ width: `${Math.max(8, Math.min(100, p.energy))}%` }} /></span>
+          </span>
+        </div>
         <header className="phone-top">
           {app ? (
             <button
@@ -395,6 +469,12 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
         {!app && (
           <main className="phone-home">
+            <div className="phone-widget">
+              <div className="widget-clock">{p.timeText}</div>
+              <div className="widget-sub">
+                {p.currentSceneName} · 现金 ¥{p.money} · 精力 {p.energy} · 饱食 {p.satiety}
+              </div>
+            </div>
             {(p.hungry || p.exhausted || game.billsSummary.unpaidCount > 0 || notificationsUnread > 0 || p.wanted) && (
               <div className="phone-alerts">
                 {p.hungry && <span className="res-chip warn">饿了 · 饱食 {p.satiety}</span>}
@@ -410,21 +490,71 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 )}
               </div>
             )}
-            <div className="phone-grid">
-              {APPS.map((a) => (
-                <button key={a.key} className="phone-app" onClick={() => setApp(a.key)}>
-                  <span className="phone-app-icon" style={{ background: a.color }}>
-                    {a.glyph}
-                    {a.key === "chat" && notificationsUnread > 0 && (
-                      <span className="app-badge">{notificationsUnread > 99 ? "99+" : notificationsUnread}</span>
-                    )}
-                  </span>
-                  <span className="phone-app-name">{a.name}</span>
-                </button>
+            <div
+              className="phone-pages"
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                setHomePage(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)));
+              }}
+            >
+              {[APPS.slice(0, 9), APPS.slice(9)].map((pageApps, pageIdx) => (
+                <div key={pageIdx} className="phone-page">
+                  <div className="phone-grid">
+                    {pageApps.map((a) => (
+                      <button key={a.key} className="phone-app" onClick={() => setApp(a.key)}>
+                        <span className="phone-app-icon" style={{ background: a.color }}>
+                          <AppIconImg appKey={a.key} />
+                          <span className="phone-app-glyph">{a.glyph}</span>
+                          {a.key === "chat" && notificationsUnread > 0 && (
+                            <span className="app-badge">{notificationsUnread > 99 ? "99+" : notificationsUnread}</span>
+                          )}
+                        </span>
+                        <span className="phone-app-name">{a.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {pageIdx === 1 && (
+                    <div className="phone-page-note">工作技能 · Boss直聘 · 小红书 · 创业 · 租房都在这一页，左右滑动翻页</div>
+                  )}
+                </div>
               ))}
             </div>
+            <div className="phone-dots" aria-hidden="true">
+              <i className={homePage === 0 ? "on" : ""} />
+              <i className={homePage === 1 ? "on" : ""} />
+            </div>
+            <div className="phone-dock">
+              {(["chat", "wallet", "work", "business"] as AppKey[]).map((key) => {
+                const a = APPS.find((x) => x.key === key)!;
+                return (
+                  <button key={key} className="phone-app dock-app" onClick={() => setApp(key)} aria-label={a.name}>
+                    <span className="phone-app-icon" style={{ background: a.color }}>
+                      <AppIconImg appKey={key} />
+                      <span className="phone-app-glyph">{a.glyph}</span>
+                      {key === "chat" && notificationsUnread > 0 && (
+                        <span className="app-badge">{notificationsUnread > 99 ? "99+" : notificationsUnread}</span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
             <div className="phone-home-foot">
-              {p.currentSceneName} · 住处 {game.home.homeSceneName}
+              {p.currentSceneName} · 住处 {game.home.homeSceneName} ·{" "}
+              <button
+                className="wallpaper-switch"
+                onClick={() => {
+                  const next = (wallpaperIdx + 1) % 3;
+                  setWallpaperIdx(next);
+                  try {
+                    localStorage.setItem("lzj-wallpaper", String(next));
+                  } catch {
+                    /* ignore */
+                  }
+                }}
+              >
+                换壁纸
+              </button>
             </div>
           </main>
         )}
@@ -435,7 +565,29 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               <div className="phone-card-title">
                 {p.name} · {p.timeText}
               </div>
-              {p.wanted && <div className="wanted-banner">被通缉 · 警方已锁定嫌疑人，行事低调些</div>}
+              {p.wanted && (
+                <div className="wanted-banner">
+                  {p.wantedInfo.label}（{p.wantedInfo.level} 级 · 通缉点 {p.wantedInfo.points} · 已破未捕 {p.wantedInfo.caseCount} 案
+                  {p.wantedInfo.escapes > 0 ? ` · 拒捕逃脱 ${p.wantedInfo.escapes} 次` : ""}）
+                  <div className="phone-card-sub">去派出所/政务大厅自首，拘留与罚款减免 40%；躲藏只能降热度，通缉不会消失。</div>
+                  <div className="life-btn-row">
+                    <button
+                      className="btn-gold"
+                      disabled={busy || p.currentSceneType !== "government"}
+                      onClick={() => act(async () => (await api.surrender({ saveId })).message)}
+                    >
+                      {p.currentSceneType === "government" ? "自首（减免 40%）" : "去派出所/政务大厅自首"}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {p.wantedInfo.record && p.wantedInfo.record.count > 0 && (
+                <div className="phone-card-sub">
+                  案底 {p.wantedInfo.record.count} 次 · 累计拘留 {p.wantedInfo.record.totalDays} 天 · 罚款 ¥{p.wantedInfo.record.totalFine}
+                  {p.wantedInfo.record.labels.length > 0 ? ` · ${p.wantedInfo.record.labels.join("、")}` : ""}
+                  （影响求职面试与创业证照费）
+                </div>
+              )}
               <div className="phone-card-sub">
                 {p.currentSceneName} · 现金 ¥{p.money} · 声誉 {p.reputation}
                 {p.hungry ? " · 饿了" : ""}
@@ -446,14 +598,175 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               <NeedBar label="心情" value={p.mood} />
               <NeedBar label="健康" value={p.health} warnBelow={60} />
               <div className="stat-grid">
-                <span>知识 {p.knowledge}</span>
-                <span>魅力 {p.charm}</span>
-                <span>体魄 {p.physique}</span>
-                <span>敏捷 {p.agility}</span>
-                <span>神经 {p.nerve}</span>
                 <span>伤势 {p.injuries.length > 0 ? p.injuries.join("、") : "无"}</span>
+                <span>攻击 {p.attack}</span>
+                <span>防御 {p.defense}</span>
               </div>
+              {equipment?.status.injury && (
+                <>
+                  <div className="phone-card-sub">
+                    {equipment.status.injury.label}：工作效率 {Math.round(equipment.status.injury.workFactor * 100)}% ·
+                    步行耗时 ×{equipment.status.injury.moveFactor} ·
+                    睡眠恢复 {Math.round(equipment.status.injury.energyRecoveryFactor * 100)}% ·
+                    预计第{equipment.status.injury.recoverDay}天自然恢复
+                  </div>
+                  <div className="life-btn-row">
+                    <button
+                      className="btn-gold"
+                      disabled={busy || !equipment.status.injury.canTreat}
+                      onClick={treatInjury}
+                    >
+                      {equipment.status.injury.atHospital
+                        ? `治疗${equipment.status.injury.label} ¥${equipment.status.injury.treatCost}（约${equipment.status.injury.treatMinutes}分钟）`
+                        : `去医院治疗（¥${equipment.status.injury.treatCost}）`}
+                    </button>
+                  </div>
+                </>
+              )}
             </section>
+
+            <HousingCard saveId={saveId} busy={busy} act={act} currentSceneId={p.currentSceneId} money={p.money} />
+            <GoalsCard saveId={saveId} busy={busy} act={act} money={p.money} />
+
+            <section className="phone-card">
+              <div className="phone-card-title">五维</div>
+              {!equipment && <div className="empty-state">正在读取五维…</div>}
+              {equipment?.status.stats.map((s) => (
+                <div key={s.key}>
+                  <NeedBar label={`${s.label} ${s.effective}${s.bonus ? `（装备${s.bonus > 0 ? "+" : ""}${s.bonus}）` : ""}`} value={s.effective} />
+                  <div className="phone-card-sub">
+                    基础 {s.base} · 经验 {s.exp}/{s.expNext}
+                  </div>
+                </div>
+              ))}
+              {equipment && (
+                <div className="stat-grid">
+                  <span>攻击 {equipment.status.derived.attack}</span>
+                  <span>防御 {equipment.status.derived.defense}</span>
+                  <span>生命上限 {equipment.status.derived.maxHp}</span>
+                  <span>先手 {equipment.status.derived.initiative}</span>
+                  <span>负重 {equipment.status.derived.carryKg}kg</span>
+                  <span>社交 {equipment.status.derived.socialBonus >= 0 ? "+" : ""}{equipment.status.derived.socialBonus}</span>
+                </div>
+              )}
+              {equipment && equipment.status.activeSets.length > 0 && (
+                <div className="phone-card-sub">
+                  套装生效：{equipment.status.activeSets.map((s) => `${s.name}×${s.count}`).join("、")}
+                </div>
+              )}
+              {equipment?.exercise.available && (
+                <div className="life-btn-row">
+                  <button className="btn-gold" disabled={busy} onClick={exercise}>
+                    锻炼一小时{equipment.exercise.gym ? "（健身房效果更好）" : ""}
+                  </button>
+                </div>
+              )}
+            </section>
+
+            <section className="phone-card">
+              <div className="phone-card-title">装备</div>
+              {!equipment && <div className="empty-state">正在整理装备…</div>}
+              {equipment?.slots.map((slot) => (
+                <div key={slot.slot}>
+                  <div className="meal-row">
+                    <span className="meal-info">
+                      <b>
+                        {slot.slotLabel}：{slot.item ? slot.item.name : "空"}
+                      </b>
+                      <em>
+                        {slot.item
+                          ? `${slot.item.bonusText} · 耐久 ${slot.item.durability}/${slot.item.durabilityMax}${slot.item.durability <= 0 ? "（已损坏不生效）" : ""}`
+                          : "点右侧选背包装备穿上"}
+                      </em>
+                    </span>
+                    <button
+                      className="btn-ghost small"
+                      disabled={busy}
+                      onClick={() => setOpenSlot(openSlot === slot.slot ? "" : slot.slot)}
+                    >
+                      {openSlot === slot.slot ? "收起" : "换装"}
+                    </button>
+                    {slot.item && (
+                      <button className="btn-ghost small" disabled={busy} onClick={() => unequipItem(slot.slot)}>
+                        卸下
+                      </button>
+                    )}
+                  </div>
+                  {openSlot === slot.slot &&
+                    equipment.bag
+                      .filter((b) => b.slot === slot.slot)
+                      .map((b) => (
+                        <div key={b.inventoryId} className="meal-row">
+                          <span className="meal-info">
+                            <b>
+                              {b.name}
+                              {b.equipped ? "（已穿）" : ""}
+                              {b.contraband ? " · 违禁品" : ""}
+                            </b>
+                            <em>
+                              {b.bonusText} · 耐久 {b.durability}/{b.durabilityMax}
+                            </em>
+                          </span>
+                          {!b.equipped && (
+                            <button className="btn-gold small" disabled={busy} onClick={() => equipItem(b.inventoryId)}>
+                              穿上
+                            </button>
+                          )}
+                          {b.repairCost > 0 && (
+                            <button className="btn-ghost small" disabled={busy} onClick={() => repairEquipment(b.inventoryId)}>
+                              修 ¥{b.repairCost}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                  {openSlot === slot.slot && equipment.bag.every((b) => b.slot !== slot.slot) && (
+                    <div className="empty-state">背包里没有这个槽位的装备。去商店买、拾取或……想办法弄一件。</div>
+                  )}
+                </div>
+              ))}
+              {equipment?.pickup.available && (
+                <>
+                  <div className="phone-card-sub">{equipment.pickup.hint}</div>
+                  <div className="life-btn-row">
+                    <button className="btn-gold" disabled={busy} onClick={pickupItem}>
+                      翻找拾取
+                    </button>
+                  </div>
+                </>
+              )}
+              {equipment?.steal.available && (
+                <>
+                  <div className="phone-card-sub">{equipment.steal.hint}</div>
+                  <div className="life-btn-row">
+                    <button className="btn-ghost" disabled={busy} onClick={stealEquipment}>
+                      偷一件衣物装备
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+
+            {equipment && equipment.shop.length > 0 && (
+              <section className="phone-card">
+                <div className="phone-card-title">装备商店（{p.currentSceneName}）</div>
+                {equipment.shop.map((item) => (
+                  <div key={item.itemId} className="meal-row">
+                    <span className="meal-info">
+                      <b>
+                        {item.name} ¥{item.price}
+                        {item.contraband ? " · 违禁品" : ""}
+                      </b>
+                      <em>
+                        {item.slotLabel} · {item.bonusText}
+                      </em>
+                    </span>
+                    <button className="btn-gold small" disabled={busy} onClick={() => buyEquipment(item.itemId)}>
+                      买
+                    </button>
+                  </div>
+                ))}
+              </section>
+            )}
 
             <section className="phone-card">
               <div className="phone-card-title">吃饭</div>
@@ -494,12 +807,19 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               <div className="phone-card-sub">
                 {canSleep
                   ? "睡到下一个早上 07:00，精力回满。"
-                  : `只能在家里或宿舍睡。住处：${game.home.homeSceneName}`}
+                  : game.home.hasHome
+                    ? `只能在家里或宿舍睡。住处：${game.home.homeSceneName}`
+                    : "暂无住所：去网咖包夜/宾馆/公园长椅（住房卡里睡），攒钱租房安家。"}
               </div>
               <div className="life-btn-row">
-                {!atHome && (
+                {!atHome && game.home.hasHome && (
                   <button className="btn-ghost" disabled={busy} onClick={goHome}>
                     回家
+                  </button>
+                )}
+                {!game.home.hasHome && (
+                  <button className="btn-ghost" disabled={busy} onClick={() => setApp("rent")}>
+                    去租房
                   </button>
                 )}
                 <button className="btn-gold" disabled={busy || !canSleep} onClick={sleep}>
@@ -569,6 +889,12 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 </div>
               ))}
             </div>
+          </main>
+        )}
+
+        {app === "roster" && (
+          <main className="phone-sub">
+            <RelationshipsCard saveId={saveId} busy={busy} act={act} money={p.money} />
           </main>
         )}
 
@@ -886,6 +1212,32 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 发送
               </button>
             </div>
+          </main>
+        )}
+
+        {app === "work" && (
+          <main className="phone-sub">
+            <WorkApp saveId={saveId} busy={busy} act={act} />
+          </main>
+        )}
+        {app === "boss" && (
+          <main className="phone-sub">
+            <BossApp saveId={saveId} busy={busy} act={act} />
+          </main>
+        )}
+        {app === "feed" && (
+          <main className="phone-sub">
+            <FeedApp saveId={saveId} busy={busy} act={act} />
+          </main>
+        )}
+        {app === "business" && (
+          <main className="phone-sub">
+            <BusinessApp saveId={saveId} busy={busy} act={act} />
+          </main>
+        )}
+        {app === "rent" && (
+          <main className="phone-sub">
+            <RentApp saveId={saveId} busy={busy} act={act} currentSceneId={p.currentSceneId} money={p.money} />
           </main>
         )}
 

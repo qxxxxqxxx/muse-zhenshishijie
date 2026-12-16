@@ -57,6 +57,8 @@ export const BILL_LABELS: Record<string, string> = {
   phone: "话费",
   insurance: "车险",
   loan: "贷款月供",
+  fine: "罚款债务",
+  mortgage: "房贷月供",
 };
 
 /** 逾期账单每天的声誉惩罚（每张逾期账单） */

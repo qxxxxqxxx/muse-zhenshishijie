@@ -63,6 +63,79 @@ export const ITEMS: Record<string, ItemDef> = {
     type: "clothing",
     tags: ["可穿戴"],
   },
+  // Wave 14 创业物资（buyItem 通用购买，价格/售卖场景见 WORK_ITEMS）
+  item_computer: {
+    id: "item_computer",
+    name: "电脑",
+    aliases: ["电脑", "笔记本电脑"],
+    type: "device",
+    tags: ["电子", "创业物资"],
+    desc: "一台能办公的电脑，电商/编程/数据/AI 创业必备。",
+  },
+  item_tricycle: {
+    id: "item_tricycle",
+    name: "电动三轮车",
+    aliases: ["三轮车", "电动三轮车"],
+    type: "vehicle",
+    tags: ["创业物资"],
+    desc: "摆摊拉货的电动三轮车。",
+  },
+  item_stall_equipment: {
+    id: "item_stall_equipment",
+    name: "摆摊设备",
+    aliases: ["摆摊设备", "灶具", "保温箱"],
+    type: "equipment",
+    tags: ["创业物资"],
+    desc: "灶具、保温箱、折叠桌和招牌，摆摊全套。",
+  },
+  item_business_equipment: {
+    id: "item_business_equipment",
+    name: "经营设备",
+    aliases: ["经营设备", "工具", "器械"],
+    type: "equipment",
+    tags: ["创业物资"],
+    desc: "开店/接活要用的专业工具与器械。",
+  },
+};
+
+/** Wave 14 可购买物资：价格 + 售卖场景 type（buyItem 校验当前场景） */
+export interface WorkItemDef {
+  itemId: string;
+  name: string;
+  price: number;
+  shopSceneTypes: string[];
+  hint: string;
+}
+
+export const WORK_ITEMS: Record<string, WorkItemDef> = {
+  item_computer: {
+    itemId: "item_computer",
+    name: "电脑",
+    price: 4500,
+    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "office_lobby"],
+    hint: "去商场/商业街电子店买电脑（¥4500）。",
+  },
+  item_tricycle: {
+    itemId: "item_tricycle",
+    name: "电动三轮车",
+    price: 3200,
+    shopSceneTypes: ["commercial_street", "compound_shop", "parking_lot", "supermarket"],
+    hint: "去商业街/停车场附近车行买电动三轮车（¥3200）。",
+  },
+  item_stall_equipment: {
+    itemId: "item_stall_equipment",
+    name: "摆摊设备",
+    price: 1800,
+    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "supermarket"],
+    hint: "去商场/商业街五金店买摆摊设备（¥1800）。",
+  },
+  item_business_equipment: {
+    itemId: "item_business_equipment",
+    name: "经营设备",
+    price: 6000,
+    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "factory"],
+    hint: "去商场/五金店买经营设备（¥6000）。",
+  },
 };
 
 /** 把玩家背包里的 itemId 列表转成剧情态的 WorldObject id 列表（inv_<itemId>） */

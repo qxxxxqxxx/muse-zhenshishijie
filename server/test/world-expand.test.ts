@@ -44,14 +44,16 @@ const BACKDROP_TYPES = new Set([
   "billiards", "bar", "factory", "logistics", "rural", "village_gate",
   "school_gate", "primary_school", "middle_school", "high_school",
   "vocational_school", "university_gate", "office_lobby", "hotel",
+  "compound_shop", "property_center", "express_locker", "parking_lot",
+  "hospital_ward", "hospital_emergency", "pharmacy", "mall_floor", "household_door",
 ]);
 
 test("世界扩容：440 场景、各片区计数、id/名称唯一且非占位名", () => {
-  assert.equal(Object.keys(SCENES).length, 440);
+  assert.equal(Object.values(SCENES).filter((sc) => !sc.interior).length, 440);
   assert.equal(EXPANDED_SCENES.length, 426);
   const counts: Record<string, number> = {};
   const names = new Set<string>();
-  for (const scene of Object.values(SCENES)) {
+  for (const scene of Object.values(SCENES).filter((sc) => !sc.interior)) {
     counts[scene.districtId] = (counts[scene.districtId] ?? 0) + 1;
     assert.ok(!names.has(scene.name), `场景名重复 ${scene.name}`);
     names.add(scene.name);

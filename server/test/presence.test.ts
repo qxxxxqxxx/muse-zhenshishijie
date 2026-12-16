@@ -84,9 +84,9 @@ test("附近的人：本班教室固定名单（42 学生 + 1 任课教师）仅
   // 苏晚晴人物属性与手写档案一致
   const su = inClass.people.find((p) => p.npcId === "npc_su")!;
   assert.equal(su.name, "苏晚晴");
-  assert.equal(su.appearanceScore, 86);
+  assert.equal(su.appearanceScore, 95); // Wave 8 尾部拉伸 86→95
   assert.equal(su.focus, true);
-  assert.equal(su.glow, "blue"); // 86 分 → 蓝光
+  assert.equal(su.glow, "gold"); // 95 分 → 金光
 
   // 午休 / 课间 / 周末：教室无人
   assert.equal(getScenePresence(SEED, "scene_univ_class_302", at(0, 12, 30)).people.length, 0);

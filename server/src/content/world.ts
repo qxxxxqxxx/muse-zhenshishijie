@@ -7,12 +7,17 @@
  */
 import type { WorldObject } from "../engine/story/types.ts";
 import { EXPANDED_SCENES } from "./world-expand.generated.ts";
+import { INTERIOR_SCENES } from "./places.generated.ts";
 
 export interface SceneDef {
   id: string;
   name: string;
   districtId: string;
   type: string;
+  /** Wave 9 嵌套地图内部场景（L3+）：不进居民池/快捷出行/片区计数 */
+  interior?: boolean;
+  /** 所属地图节点（places.ts 层级树） */
+  placeNodeId?: string;
   /** 默认聚焦锚点（进入场景或开始剧情时的起始站位） */
   defaultAnchorId: string;
 }
@@ -411,6 +416,15 @@ const EXPANDED_ANCHOR_SPECS: Record<string, ExpandedAnchorSpec> = {
   factory: { label: "工厂", suffix: "厂门口", tags: ["工业", "室外", "工厂"], indoor: false, private: false, lighting: "bright", object: ["gate", "厂门", "door", ["门"]], secondary: ["车间", ["室内", "工业", "车间"], false] },
   logistics: { label: "物流场所", suffix: "装卸区", tags: ["工业", "室外", "物流"], indoor: false, private: false, lighting: "bright", object: ["crate", "周转箱", "container", ["容器"]], secondary: ["仓库", ["室内", "仓储", "物流"], false] },
   rural: { label: "乡野", suffix: "田埂边", tags: ["乡野", "室外", "农田"], indoor: false, private: false, lighting: "bright", object: ["shed", "农具棚", "container", ["容器", "农具"]] },
+  compound_shop: { label: "小区商铺", suffix: "店门口", tags: ["商业", "室外", "商铺"], indoor: false, private: false, lighting: "bright", object: ["counter", "柜台", "furniture", ["柜台"]], secondary: ["店内", ["商业", "室内", "店铺"], false] },
+  property_center: { label: "物业服务中心", suffix: "大厅", tags: ["小区", "室内", "物业"], indoor: true, private: false, lighting: "bright", object: ["counter", "服务柜台", "furniture", ["柜台"]] },
+  express_locker: { label: "快递柜", suffix: "柜前", tags: ["小区", "室外", "快递"], indoor: false, private: false, lighting: "bright", object: ["locker", "快递柜", "container", ["容器", "可开"]] },
+  parking_lot: { label: "停车场", suffix: "车位边", tags: ["公共", "室外", "停车"], indoor: false, private: false, lighting: "dim", object: ["car", "停放的汽车", "misc", ["车辆"]] },
+  hospital_ward: { label: "住院部", suffix: "病房走廊", tags: ["室内", "医疗", "住院"], indoor: true, private: false, lighting: "bright", object: ["bench", "走廊长椅", "furniture", ["座椅"]], secondary: ["病房", ["室内", "医疗", "病房"], true] },
+  hospital_emergency: { label: "急诊科", suffix: "分诊台", tags: ["室内", "医疗", "急诊"], indoor: true, private: false, lighting: "bright", object: ["counter", "分诊台", "furniture", ["柜台"]] },
+  pharmacy: { label: "药店", suffix: "柜台前", tags: ["商业", "室内", "药店"], indoor: true, private: false, lighting: "bright", object: ["shelf", "药架", "container", ["容器", "药品"]] },
+  mall_floor: { label: "商场楼层", suffix: "扶梯口", tags: ["商业", "室内", "商场"], indoor: true, private: false, lighting: "bright", object: ["directory", "导览牌", "misc", ["标识"]] },
+  household_door: { label: "住户房门", suffix: "门口", tags: ["小区", "室内", "房门"], indoor: true, private: true, lighting: "dim", object: ["door", "房门", "door", ["门", "可锁"]], secondary: ["客厅", ["室内", "住宅", "客厅"], true] },
   village_gate: { label: "村口", suffix: "", tags: ["乡村", "室外", "村口"], indoor: false, private: false, lighting: "bright", object: ["notice_board", "村务公告栏", "misc", ["标识"]] },
 };
 
@@ -469,8 +483,37 @@ for (const [sceneId, name, districtId, type, , , , areaId] of EXPANDED_SCENES) {
   }
 }
 
-export const SCENES: Record<string, SceneDef> = { ...LEGACY_SCENES, ...expandedScenes };
-export const ANCHORS: Record<string, AnchorDef> = { ...LEGACY_ANCHORS, ...expandedAnchors };
+// Wave 9 内部场景（L3+）：锚点口径同生成场景，areaId 为所属大地点
+const interiorScenes: Record<string, SceneDef> = {};
+const interiorAnchors: Record<string, AnchorDef> = {};
+for (const [sceneId, name, districtId, type, nodeId, areaId] of INTERIOR_SCENES) {
+  const spec = EXPANDED_ANCHOR_SPECS[type] ?? EXPANDED_ANCHOR_SPECS.commercial_street!;
+  const anchorId = expandedAnchorId(sceneId);
+  interiorScenes[sceneId] = { id: sceneId, name, districtId, type, defaultAnchorId: anchorId, interior: true, placeNodeId: nodeId };
+  interiorAnchors[anchorId] = {
+    id: anchorId,
+    name: spec.suffix && !name.endsWith(spec.suffix) ? `${name}${spec.suffix}` : name,
+    districtId,
+    aliases: [spec.label, name],
+    sceneId,
+    areaId,
+    tags: [...spec.tags],
+    indoor: spec.indoor,
+    private: spec.private,
+    lighting: spec.lighting,
+  };
+  if (spec.secondary) {
+    const [suffix, tags, isPrivate] = spec.secondary;
+    interiorAnchors[`${anchorId}_inside`] = {
+      id: `${anchorId}_inside`, name: `${name}${suffix}`, districtId,
+      aliases: [suffix, spec.label], sceneId, areaId, parentId: anchorId,
+      tags: [...tags], indoor: true, private: isPrivate, lighting: spec.lighting,
+    };
+  }
+}
+
+export const SCENES: Record<string, SceneDef> = { ...LEGACY_SCENES, ...expandedScenes, ...interiorScenes };
+export const ANCHORS: Record<string, AnchorDef> = { ...LEGACY_ANCHORS, ...expandedAnchors, ...interiorAnchors };
 
 /** 同一街区可步行互达的 areaId（双向自动补全，用 areaReachOf 查询） */
 const AREA_PAIRS: Array<[string, string]> = [

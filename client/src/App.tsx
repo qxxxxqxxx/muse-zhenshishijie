@@ -16,8 +16,8 @@ import {
 } from "./life";
 import { PhoneShell } from "./phone/PhoneShell";
 import { cacheImageFromUrl, getCachedImageUrl, putCachedImage, useAssetImage } from "./imageCache";
-import { CityMap, type CityMapView, type DistrictRow } from "./map/CityMap";
-import { DistrictMap, type DistrictMapView } from "./map/DistrictMap";
+import { MapNodeView, type MapNodeViewData } from "./map/MapNodeView";
+import { CombatStage, type CombatView } from "./combat/CombatStage";
 import type { MapViewState } from "./map/usePanZoom";
 
 type SaveRow = ApiResponse<typeof api, "listSaves">["saves"][number];
@@ -153,7 +153,7 @@ function Backdrop({
 /** 头像照片层（Wave 4）：缓存/资产就绪后淡入覆盖字母占位；无资产时什么都不渲染 */
 function AvatarImg({ avatarId, className }: { avatarId: string; className: string }) {
   const url = useAssetImage(avatarId);
-  if (!url) return null;
+  if (!avatarId || !url) return null;
   return <img className={className} src={url} alt="" draggable={false} />;
 }
 
@@ -377,13 +377,13 @@ export function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<ApiResponse<typeof api, "getNotifications"> | null>(null);
   const [transportPlans, setTransportPlans] = useState<TransportPlansView | null>(null);
+  // Wave 13 回合制战斗（落库 flags.combat，刷新恢复）
+  const [combat, setCombat] = useState<CombatView | null>(null);
+  const [policeResult, setPoliceResult] = useState<string | null>(null);
   // 地图（Wave 3）：城市/片区两级，视角按存档存 localStorage mapView:<saveId>
-  const [mapLevel, setMapLevel] = useState<"city" | "district" | null>(null);
-  const [cityMap, setCityMap] = useState<CityMapView | null>(null);
-  const [districtMap, setDistrictMap] = useState<DistrictMapView | null>(null);
-  const [mapViews, setMapViews] = useState<{ city: MapViewState | null; district: MapViewState | null }>({
-    city: null,
-    district: null,
+  const [mapLevel, setMapLevel] = useState<"node" | null>(null);
+  const [mapNode, setMapNode] = useState<MapNodeViewData | null>(null);
+  const [mapViews, setMapViews] = useState<Record<string, MapViewState | null>>({
   });
   const [apiCfg, setApiCfg] = useState<ApiConfig>(() => loadApiConfig());
   // 场景专属图（Wave 4）：手点 [✨] 生成；已生成先查本机缓存，不自动生成
@@ -408,14 +408,31 @@ export function App() {
   /** 状态变更后统一刷新：游戏状态 + 当前场景在场 + 去哪儿（money/needs/time/底图时段同步） */
   const refreshGame = useCallback(async () => {
     if (saveId === null) return;
-    const [g, p, t] = await Promise.all([
+    const [g, p, t, c] = await Promise.all([
       api.getGameState({ saveId }),
       api.getScenePeople({ saveId }),
       api.listTravelOptions({ saveId }),
+      api.getCombatState({ saveId }).catch(() => ({ combat: null })),
     ]);
     setGame(g);
     setPeople(p);
     setTravel(t);
+    if (c.combat?.phase === "active") setCombat(c.combat);
+  }, [saveId]);
+
+  // Wave 13：进档/刷新后恢复进行中的战斗舞台
+  useEffect(() => {
+    if (saveId === null) return;
+    let alive = true;
+    void api
+      .getCombatState({ saveId })
+      .then((res) => {
+        if (alive && res.combat?.phase === "active") setCombat(res.combat);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
   }, [saveId]);
 
   const openNotifications = useCallback(async () => {
@@ -975,6 +992,58 @@ export function App() {
     }
   }
 
+  async function startCombat(person: PersonRow, kind: "assault" | "robbery") {
+    if (saveId === null || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api.startCombat({ saveId, kind, npcIds: [person.npcId] });
+      setCombat(res.combat);
+    } catch (e) {
+      setToast(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function doCombatAction(action: string, targetId?: string) {
+    if (saveId === null || busy) return;
+    setBusy(true);
+    try {
+      const res = await api.combatAction({
+        saveId,
+        action: action as "attack" | "heavy" | "block" | "dodge" | "intimidate" | "disarm" | "flee",
+        ...(targetId ? { targetId } : {}),
+      });
+      setCombat(res.combat);
+      if (res.combat.phase === "finished") await refreshGame();
+    } catch (e) {
+      setToast(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function respondPolice(choice: "comply" | "hide" | "resist") {
+    if (saveId === null || busy) return;
+    setBusy(true);
+    try {
+      const res = await api.respondPoliceVisit({ saveId, choice });
+      if (res.combat) setCombat(res.combat);
+      else setPoliceResult([res.message, ...res.notifications].join("\n"));
+      await refreshGame();
+    } catch (e) {
+      setToast(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function closeCombat() {
+    setCombat(null);
+    await refreshGame();
+  }
+
   async function exitStory() {
     if (!story || busy) return;
     setBusy(true);
@@ -1019,24 +1088,23 @@ export function App() {
 
   function loadMapViews(sid: number) {
     try {
-      const raw = localStorage.getItem(`mapView:${sid}`);
+      const raw = localStorage.getItem(`mapNodeView:${sid}`);
       if (raw) {
-        const parsed = JSON.parse(raw) as { city?: MapViewState; district?: MapViewState };
-        setMapViews({ city: parsed.city ?? null, district: parsed.district ?? null });
+        setMapViews(JSON.parse(raw) as Record<string, MapViewState>);
         return;
       }
     } catch {
       /* 视角记录损坏则用默认视角 */
     }
-    setMapViews({ city: null, district: null });
+    setMapViews({});
   }
 
-  function saveMapView(level: "city" | "district", view: MapViewState) {
+  function saveMapView(nodeId: string, view: MapViewState) {
     setMapViews((prev) => {
-      const next = { ...prev, [level]: view };
+      const next = { ...prev, [nodeId]: view };
       if (saveId !== null) {
         try {
-          localStorage.setItem(`mapView:${saveId}`, JSON.stringify(next));
+          localStorage.setItem(`mapNodeView:${saveId}`, JSON.stringify(next));
         } catch {
           /* 存储不可用时只保留内存视角 */
         }
@@ -1045,37 +1113,15 @@ export function App() {
     });
   }
 
-  /** Dock「地图」：城市大地图 */
-  async function openCityMap() {
-    if (saveId === null || busy) return;
-    if (mapLevel === "city") return;
-    setBusy(true);
-    setError("");
-    try {
-      loadMapViews(saveId);
-      setCityMap(await api.getCityMap({ saveId }));
-      setMapLevel("city");
-    } catch (e) {
-      setToast(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  /** 进片区地图（城市徽标 / 场景页地点名） */
-  async function openDistrictMap(districtId: string) {
+  /** Wave 9 嵌套地图：打开任意层级节点（大世界/区/大地点/内部/楼层） */
+  async function openMapNode(nodeId: string) {
     if (saveId === null || busy) return;
     setBusy(true);
     setError("");
     try {
       loadMapViews(saveId);
-      const res = await api.getDistrictMap({ saveId, districtId });
-      if (!res.district.available) {
-        setToast("该片区尚未开放");
-        return;
-      }
-      setDistrictMap(res);
-      setMapLevel("district");
+      setMapNode(await api.getMapNode({ saveId, nodeId }));
+      setMapLevel("node");
     } catch (e) {
       setToast(errText(e));
     } finally {
@@ -1148,6 +1194,11 @@ export function App() {
     setError("");
     try {
       const res = await api.confirmStoryAction({ sessionId: story.sessionId });
+      if (res.combat) {
+        setCard(null);
+        setCombat(res.combat);
+        return;
+      }
       if (!res.legal) {
         setCard(null);
         setError(res.reason ?? "这个行动现在做不了。");
@@ -1359,8 +1410,8 @@ export function App() {
             </button>
             <button
               className="scene-title scene-title-btn"
-              onClick={() => void openDistrictMap(p.currentDistrictId)}
-              aria-label={`打开${p.currentDistrictName}地图`}
+              onClick={() => void openMapNode(p.currentNodeId)}
+              aria-label={`打开${p.currentSceneName}所在地图`}
             >
               <h1>{p.currentSceneName}</h1>
               <p>
@@ -1459,8 +1510,8 @@ export function App() {
 
             <div className="people-grid">
               {shown.map((person: PersonRow) => (
+                <div key={person.npcId} className="person-wrap">
                 <button
-                  key={person.npcId}
                   className={`person-card ${paletteClass(person.npcId)} ${glowClass(person.glow)}`}
                   disabled={busy}
                   onClick={() => enterStory(person.npcId)}
@@ -1485,6 +1536,17 @@ export function App() {
                     <span className="person-role">{person.title}</span>
                   </span>
                 </button>
+                {person.age >= 18 && (
+                  <span className="person-actions">
+                    <button type="button" disabled={busy} onClick={() => void startCombat(person, "assault")}>
+                      打人
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => void startCombat(person, "robbery")}>
+                      抢劫
+                    </button>
+                  </span>
+                )}
+                </div>
               ))}
             </div>
 
@@ -1495,32 +1557,23 @@ export function App() {
             )}
           </main>
         </div>
-        {mapLevel === "city" && cityMap && (
-          <CityMap
-            data={cityMap}
-            minute={p.gameMinute}
-            initialView={mapViews.city}
-            onViewChange={(v) => saveMapView("city", v)}
-            onDistrict={(d: DistrictRow) => void openDistrictMap(d.id)}
-            onToast={setToast}
-          />
-        )}
-        {mapLevel === "district" && districtMap && (
-          <DistrictMap
-            key={districtMap.district.id}
-            data={districtMap}
+        {mapLevel === "node" && mapNode && (
+          <MapNodeView
+            key={mapNode.node.id}
+            data={mapNode}
             minute={p.gameMinute}
             busy={busy}
-            initialView={mapViews.district}
-            onViewChange={(v) => saveMapView("district", v)}
-            onBack={() => void openCityMap()}
+            initialView={mapViews[mapNode.node.id] ?? null}
+            onViewChange={(v) => saveMapView(mapNode.node.id, v)}
+            onOpenNode={(nodeId) => void openMapNode(nodeId)}
             onGo={(sceneId) => void openTransport(sceneId)}
+            onClose={() => setMapLevel(null)}
           />
         )}
         <Dock
           phoneBadge={game.unreadNotifications}
           active={phoneOpen ? "phone" : mapLevel ? "map" : "scene"}
-          onMap={() => void openCityMap()}
+          onMap={() => void openMapNode("place_world")}
           onScene={() => {
             setPhoneOpen(false);
             setMapLevel(null);
@@ -1619,7 +1672,81 @@ export function App() {
             </div>
           </div>
         )}
-        {toast && <div className="toast">{toast}</div>}
+        {game?.player.wantedInfo.policeVisit && !combat && (
+          <div className="police-overlay">
+            <div className="police-card">
+              <div className="police-title">
+                {game.player.wantedInfo.policeVisit.kind === "checkpoint" ? "临检被认出" : "警察上门"}
+              </div>
+              <p>
+                {game.player.wantedInfo.policeVisit.kind === "checkpoint"
+                  ? `在${game.player.wantedInfo.policeVisit.sceneName}，民警核对身份时认出了你。`
+                  : "民警敲响了门，亮明证件要带你回去配合调查。"}
+                当前{game.player.wantedInfo.label}（通缉点 {game.player.wantedInfo.points}）。
+              </p>
+              <p className="police-sub">配合：拘留罚款照常结算。自首减免只在派出所主动投案时有效。拒捕：进回合制战斗，胜逃脱加重通缉、败逮捕加刑。躲藏：敏捷判定，成功暂避。</p>
+              <div className="life-btn-row">
+                <button className="btn-gold" disabled={busy} onClick={() => void respondPolice("comply")}>配合调查</button>
+                <button className="btn-ghost" disabled={busy} onClick={() => void respondPolice("hide")}>躲起来</button>
+                <button className="btn-ghost danger" disabled={busy} onClick={() => void respondPolice("resist")}>拒捕</button>
+              </div>
+            </div>
+          </div>
+        )}
+        {policeResult && (
+          <div className="police-overlay">
+            <div className="police-card">
+              <div className="police-title">治安结算</div>
+              {policeResult.split("\n").filter(Boolean).map((line, i) => (
+                <p key={i}>{line}</p>
+              ))}
+              <div className="life-btn-row">
+                <button className="btn-gold" onClick={() => setPoliceResult(null)}>知道了</button>
+              </div>
+            </div>
+          </div>
+        )}
+        {combat && (
+          <CombatStage combat={combat} busy={busy} onAction={(a, t) => void doCombatAction(a, t)} onClose={() => void closeCombat()} />
+        )}
+        {game?.player.wantedInfo.policeVisit && !combat && (
+        <div className="police-overlay">
+          <div className="police-card">
+            <div className="police-title">
+              {game.player.wantedInfo.policeVisit.kind === "checkpoint" ? "临检被认出" : "警察上门"}
+            </div>
+            <p>
+              {game.player.wantedInfo.policeVisit.kind === "checkpoint"
+                ? `在${game.player.wantedInfo.policeVisit.sceneName}，民警核对身份时认出了你。`
+                : "民警敲响了门，亮明证件要带你回去配合调查。"}
+              当前{game.player.wantedInfo.label}（通缉点 {game.player.wantedInfo.points}）。
+            </p>
+            <p className="police-sub">配合：拘留罚款照常结算。自首减免只在派出所主动投案时有效。拒捕：进回合制战斗，胜逃脱加重通缉、败逮捕加刑。躲藏：敏捷判定，成功暂避。</p>
+            <div className="life-btn-row">
+              <button className="btn-gold" disabled={busy} onClick={() => void respondPolice("comply")}>配合调查</button>
+              <button className="btn-ghost" disabled={busy} onClick={() => void respondPolice("hide")}>躲起来</button>
+              <button className="btn-ghost danger" disabled={busy} onClick={() => void respondPolice("resist")}>拒捕</button>
+            </div>
+          </div>
+        </div>
+        )}
+        {policeResult && (
+        <div className="police-overlay">
+          <div className="police-card">
+            <div className="police-title">治安结算</div>
+            {policeResult.split("\n").filter(Boolean).map((line, i) => (
+              <p key={i}>{line}</p>
+            ))}
+            <div className="life-btn-row">
+              <button className="btn-gold" onClick={() => setPoliceResult(null)}>知道了</button>
+            </div>
+          </div>
+        </div>
+        )}
+        {combat && (
+        <CombatStage combat={combat} busy={busy} onAction={(a, t) => void doCombatAction(a, t)} onClose={() => void closeCombat()} />
+      )}
+      {toast && <div className="toast">{toast}</div>}
       </div>
     );
   }
@@ -1837,6 +1964,9 @@ export function App() {
 
       {apiOpen && <ApiSheet initial={apiCfg} onSave={saveApiCfgAndClose} onClose={() => setApiOpen(false)} />}
       {historyOpen && <HistorySheet turns={turns} onClose={() => setHistoryOpen(false)} />}
+      {combat && (
+        <CombatStage combat={combat} busy={busy} onAction={(a, t) => void doCombatAction(a, t)} onClose={() => void closeCombat()} />
+      )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );

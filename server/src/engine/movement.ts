@@ -7,6 +7,7 @@
  */
 import { SCENES } from "../content/world.ts";
 import { DISTRICTS, DISTRICT_HOTSPOTS } from "../content/map.ts";
+import { breadcrumbOf, nodeOfScene } from "../content/places.ts";
 import { mix32 } from "./rng.ts";
 
 export const DISTRICT_LABELS: Record<string, string> = {
@@ -54,6 +55,45 @@ export function walkMinutes(fromSceneId: string, toSceneId: string): number {
   const x = fromSceneId < toSceneId ? fromSceneId : toSceneId;
   const y = fromSceneId < toSceneId ? toSceneId : fromSceneId;
   const h = mix32("walk", x, y) % 1000;
+  // Wave 9 跨层耗时：同一大地点内 1–5 分钟（同小区 1–3、楼内按层差），
+  // 进出大地点在原跨场景公式上加 2–5 分钟；原 14 场景两两口径不变（下方 legacy 分支）。
+  const nodeA = nodeOfScene(fromSceneId);
+  const nodeB = nodeOfScene(toSceneId);
+  if (nodeA && nodeB && (a.interior || b.interior)) {
+    const chainA = breadcrumbOf(nodeA.id);
+    const chainB = breadcrumbOf(nodeB.id);
+    let common = -1;
+    for (let i = 0; i < Math.min(chainA.length, chainB.length); i += 1) {
+      if (chainA[i]!.id === chainB[i]!.id) common = chainA[i]!.level;
+      else break;
+    }
+    if (common >= 4) {
+      // 同楼栋：楼层差 1 分钟/层 + 房门间 1 分钟
+      const floorOf = (chain: typeof chainA) =>
+        Number(chain.find((n) => n.type === "building_floor")?.name.match(/(\d+)层/)?.[1] ?? 1);
+      return Math.max(1, Math.abs(floorOf(chainA) - floorOf(chainB)) + 1);
+    }
+    if (common === 3 || common === 2) {
+      // 同大地点（小区/医院/大学/商场内部）：1–5 分钟
+      const dist = Math.hypot(nodeA.x - nodeB.x, nodeA.y - nodeB.y);
+      return Math.min(5, Math.max(1, Math.round(1 + dist * 4 + (h % 2))));
+    }
+    if (common === 1) {
+      // 同片区、进出大地点：片区内公式 + 2–5 分钟进出
+      const ca = HOTSPOT_COORDS.get(fromSceneId) ?? chainA.find((n) => n.level === 2) ?? nodeA;
+      const cb = HOTSPOT_COORDS.get(toSceneId) ?? chainB.find((n) => n.level === 2) ?? nodeB;
+      const distance = Math.hypot(ca.x - cb.x, ca.y - cb.y);
+      const base = Math.min(24, Math.max(4, Math.round(4 + distance * 18 + (h % 3))));
+      return base + 2 + (h % 4);
+    }
+    // 跨片区涉及内部场景：片区距离公式 + 进出 3 分钟
+    const da = DISTRICT_CENTERS.get(a.districtId);
+    const db = DISTRICT_CENTERS.get(b.districtId);
+    if (da && db) {
+      const distance = Math.hypot(da.x - db.x, da.y - db.y);
+      return Math.min(98, Math.max(23, Math.round(18 + distance * 62 + (h % 5)) + 3));
+    }
+  }
   const legacyPair = LEGACY_SCENE_IDS.has(fromSceneId) && LEGACY_SCENE_IDS.has(toSceneId);
   const oldUniversityPair =
     (a.districtId === "oldtown" && b.districtId === "university") ||
@@ -82,7 +122,7 @@ export function travelOptionsFrom(currentSceneId: string, limit?: number): Trave
   const from = SCENES[currentSceneId];
   const list: TravelOption[] = [];
   for (const scene of Object.values(SCENES)) {
-    if (scene.id === currentSceneId) continue;
+    if (scene.id === currentSceneId || scene.interior) continue; // 快捷列表只列 440 基线场景
     list.push({
       sceneId: scene.id,
       name: scene.name,

@@ -17,8 +17,23 @@ export function hash32(input: string): number {
 
 /** 把任意段 key 混成一个 32-bit 整数（同输入必同输出） */
 export function mix32(seed: string | number, ...parts: Array<string | number>): number {
-  const key = [String(seed), ...parts.map((p) => String(p))].join("|");
-  let h = hash32(key);
+  // 与旧版 join("|") 后 FNV-1a 完全同输出，但不分配中间数组/字符串（索引构建热路径）。
+  let h = 2166136261 >>> 0;
+  const seedStr = String(seed);
+  for (let i = 0; i < seedStr.length; i += 1) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  for (const part of parts) {
+    h ^= 124; // "|"
+    h = Math.imul(h, 16777619);
+    const partStr = String(part);
+    for (let i = 0; i < partStr.length; i += 1) {
+      h ^= partStr.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+  }
+  h = h >>> 0;
   h ^= h >>> 16;
   h = Math.imul(h, 0x7feb352d);
   h ^= h >>> 15;

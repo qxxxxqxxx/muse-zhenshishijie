@@ -5,7 +5,7 @@
 
 export interface VehicleModel {
   modelId: string;
-  kind: "ebike" | "car";
+  kind: "ebike" | "car" | "tricycle";
   name: string;
   price: number;
   canLoan: boolean;
@@ -23,6 +23,15 @@ export const VEHICLE_MODELS: VehicleModel[] = [
     canLoan: false,
     condition: 100,
     desc: "代步够用，充电便宜。电量低于 15% 就骑不了。",
+  },
+  {
+    modelId: "tricycle_basic",
+    kind: "tricycle",
+    name: "电动三轮车",
+    price: 3200,
+    canLoan: false,
+    condition: 100,
+    desc: "摆摊拉货神器（Wave 14 创业前置：与背包 item_tricycle 等效）。",
   },
   {
     modelId: "car_used",

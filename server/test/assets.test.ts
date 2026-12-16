@@ -13,20 +13,23 @@ import {
 import { SEED_ASSETS } from "../src/content/seedAssets.ts";
 import { SCENES } from "../src/content/world.ts";
 
-test("avatarIdOf：确定性、键格式 av_<f|m>_<band>_<01..09>、162 模板空间", () => {
-  const a = avatarIdOf("seed-1", "npc_x", "f", 21);
-  assert.equal(a, avatarIdOf("seed-1", "npc_x", "f", 21));
-  assert.match(a, /^av_f_18_22_0[1-9]$/);
-  assert.match(avatarIdOf("seed-1", "npc_y", "m", 65), /^av_m_60plus_0[1-9]$/);
+test("avatarIdOf：70+ 无图、<70 确定性抽 av_<f|m>_<band>_<01..36>、648 模板空间", () => {
+  const a = avatarIdOf("seed-1", "npc_x", "f", 21, 69);
+  assert.equal(a, avatarIdOf("seed-1", "npc_x", "f", 21, 69));
+  assert.match(a, /^av_f_18_22_(0[1-9]|[12][0-9]|3[0-6])$/);
+  assert.match(avatarIdOf("seed-1", "npc_y", "m", 65, 0), /^av_m_60plus_(0[1-9]|[12][0-9]|3[0-6])$/);
   // 9 个年龄档全覆盖
   const ages = [8, 13, 16, 20, 26, 35, 45, 55, 70];
   ages.forEach((age, i) => {
-    assert.ok(avatarIdOf("s", "n", "f", age).startsWith(`av_f_${AGE_BAND_IDS[i]}_`), `age ${age}`);
+    assert.ok(avatarIdOf("s", "n", "f", age, 69).startsWith(`av_f_${AGE_BAND_IDS[i]}_`), `age ${age}`);
   });
-  // 槽位只在 01..09
+  // 槽位只在 01..36；70–100 一律空字符串走默认占位
   for (let i = 0; i < 200; i++) {
-    const slot = Number(avatarIdOf("seed", `npc_${i}`, i % 2 ? "f" : "m", 18 + (i % 50)).slice(-2));
-    assert.ok(slot >= 1 && slot <= 9);
+    const slot = Number(avatarIdOf("seed", `npc_${i}`, i % 2 ? "f" : "m", 18 + (i % 50), 69).slice(-2));
+    assert.ok(slot >= 1 && slot <= 36);
+  }
+  for (const score of [70, 100]) {
+    assert.equal(avatarIdOf("seed", "npc_high", "f", 24, score), "");
   }
 });
 

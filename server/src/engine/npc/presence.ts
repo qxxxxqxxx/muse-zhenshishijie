@@ -59,7 +59,8 @@ export interface DistrictIndex {
 }
 
 const INDEX_CACHE = new Map<string, DistrictIndex>();
-const MAX_INDEX_CACHE = 4;
+// Wave 8: LRU 4→7，单存档七片区索引全常驻，避免跨区往返反复冷构建（约 5 万轻档案）。
+const MAX_INDEX_CACHE = 7;
 
 const HANGOUT_POOL: Record<string, Array<{ sceneId: string; weight: number }>> = {
   oldtown: [
@@ -177,6 +178,38 @@ function pickExpandedHangouts(
   return chosen;
 }
 
+// Wave 8: 新片区 title→(kind,workCategory) 分类缓存，标题种类有限，避免每居民重复 includes 链。
+const TITLE_CLASS_CACHE = new Map<string, { kind: ScheduleKind; workCategory: WorkCategory | null }>();
+function classifyDistrictTitle(t: string): { kind: ScheduleKind; workCategory: WorkCategory | null } {
+  const hit = TITLE_CLASS_CACHE.get(t);
+  if (hit) return hit;
+  const workCategory: WorkCategory | null =
+    t.includes("医生") || t.includes("护士") ? "medical"
+    : t.includes("教师") || t.includes("老师") ? "education"
+    : t.includes("公务员") ? "public"
+    : t.includes("银行") || t.includes("工程师") || t.includes("设计师") || t.includes("上班族") || t.includes("公司职员") ? "office"
+    : t.includes("工厂") ? "industrial"
+    : t.includes("物流") ? "logistics"
+    : t.includes("农户") || t.includes("合作社") ? "agriculture"
+    : t.includes("店主") ? "retail"
+    : t.includes("店员") || t.includes("服务员") || t.includes("摊主") || t.includes("收银") ? "service"
+    : t.includes("职工") ? "industrial"
+    : null;
+  let kind: ScheduleKind = "generic";
+  if (t.includes("小学生") || t.includes("初中生") || t.includes("高中生") || t.includes("中专生")) kind = "school_student";
+  else if (t.includes("大学生") || t.includes("研究生")) kind = "school_student";
+  else if (t.includes("骑手")) kind = "rider";
+  else if (t.includes("退休")) kind = "retiree";
+  else if (t.includes("主妇")) kind = "homemaker";
+  else if (t.includes("自由职业")) kind = "freelancer";
+  else if (workCategory === "industrial" || workCategory === "logistics" || workCategory === "agriculture") kind = "day_worker";
+  else if (workCategory === "service" || workCategory === "retail") kind = "service";
+  else if (workCategory) kind = "office_worker";
+  const result = { kind, workCategory };
+  TITLE_CLASS_CACHE.set(t, result);
+  return result;
+}
+
 function deriveKindAndPlaces(
   profile: ResidentLightBase,
   districtId: string,
@@ -200,9 +233,10 @@ function deriveKindAndPlaces(
       t.includes("中专生") ||
       t.includes("初中生") ||
       t.includes("小学生") ||
-      /^npc_uni_(class2401_|dorm412_)/.test(id) ||
-      /^npc_role_dorm3_student_/.test(id);
-    const homeSceneId = /^npc_uni_dorm412_|^npc_role_dorm3_student_/.test(id) ? "scene_univ_dorm_3" : null;
+      id.startsWith("npc_uni_class2401_") ||
+      id.startsWith("npc_uni_dorm412_") ||
+      id.startsWith("npc_role_dorm3_student_");
+    const homeSceneId = id.startsWith("npc_uni_dorm412_") || id.startsWith("npc_role_dorm3_student_") ? "scene_univ_dorm_3" : null;
     if (isStudent) return { kind: "univ_student", workSceneId: null, homeSceneId };
     if (t.includes("食堂")) return { kind: "campus_service", workSceneId: "scene_univ_canteen", homeSceneId: null };
     if (t.includes("便利店") || t.includes("奶茶") || t.includes("店员")) {
@@ -232,29 +266,8 @@ function deriveKindAndPlaces(
       if (sceneId) placeSceneIds[place] = sceneId;
     }
     const homeSceneId = pickPool(rng, pools?.home);
-    const workCategory: WorkCategory | null =
-      t.includes("医生") || t.includes("护士") ? "medical"
-      : t.includes("教师") || t.includes("老师") ? "education"
-      : t.includes("公务员") ? "public"
-      : t.includes("银行") || t.includes("工程师") || t.includes("设计师") || t.includes("上班族") || t.includes("公司职员") ? "office"
-      : t.includes("工厂") ? "industrial"
-      : t.includes("物流") ? "logistics"
-      : t.includes("农户") || t.includes("合作社") ? "agriculture"
-      : t.includes("店主") ? "retail"
-      : t.includes("店员") || t.includes("服务员") || t.includes("摊主") || t.includes("收银") ? "service"
-      : t.includes("职工") ? "industrial"
-      : null;
+    const { kind, workCategory } = classifyDistrictTitle(t);
     const workSceneId = workCategory ? pickPool(rng, pools?.work[workCategory]) : null;
-    let kind: ScheduleKind = "generic";
-    if (t.includes("小学生") || t.includes("初中生") || t.includes("高中生") || t.includes("中专生")) kind = "school_student";
-    else if (t.includes("大学生") || t.includes("研究生")) kind = "school_student";
-    else if (t.includes("骑手")) kind = "rider";
-    else if (t.includes("退休")) kind = "retiree";
-    else if (t.includes("主妇")) kind = "homemaker";
-    else if (t.includes("自由职业")) kind = "freelancer";
-    else if (workCategory === "industrial" || workCategory === "logistics" || workCategory === "agriculture") kind = "day_worker";
-    else if (workCategory === "service" || workCategory === "retail") kind = "service";
-    else if (workCategory) kind = "office_worker";
     return { kind, workSceneId, homeSceneId, placeSceneIds };
   }
 
@@ -344,18 +357,19 @@ export function getDistrictIndex(seed: string, districtId: string): DistrictInde
 
   const byScene = new Map<string, ResidentLight[]>();
   const placeKeys: PlaceTag[] = ["street", "gate", "alley", "trash", "building", "canteen", "convenience", "road", "dorm", "class"];
+  const sceneBuf: string[] = [];
   for (const light of residents.values()) {
-    const scenes: string[] = [];
-    const addScene = (sceneId: string | null | undefined) => {
-      if (sceneId && SCENES[sceneId] && !scenes.includes(sceneId)) scenes.push(sceneId);
+    sceneBuf.length = 0;
+    const collect = (sceneId: string | null | undefined) => {
+      if (sceneId && SCENES[sceneId] && !sceneBuf.includes(sceneId)) sceneBuf.push(sceneId);
     };
-    addScene(light.homeSceneId);
-    addScene(light.workSceneId);
-    for (const sceneId of light.hangoutSceneIds) addScene(sceneId);
+    collect(light.homeSceneId);
+    collect(light.workSceneId);
+    for (const sceneId of light.hangoutSceneIds) collect(sceneId);
     if (light.placeSceneIds) {
-      for (const place of placeKeys) addScene(light.placeSceneIds[place]);
+      for (const place of placeKeys) collect(light.placeSceneIds[place]);
     }
-    for (const sceneId of scenes) {
+    for (const sceneId of sceneBuf) {
       let list = byScene.get(sceneId);
       if (!list) {
         list = [];
@@ -374,12 +388,56 @@ export function getDistrictIndex(seed: string, districtId: string): DistrictInde
     builtInMs: Date.now() - started,
   };
   INDEX_CACHE.set(key, index);
+  schedulePrewarm(seed, districtId);
   while (INDEX_CACHE.size > MAX_INDEX_CACHE) {
     const oldest = INDEX_CACHE.keys().next().value;
     if (oldest === undefined) break;
     INDEX_CACHE.delete(oldest);
   }
   return index;
+}
+
+/**
+ * Wave 8 预热：某存档首次构建任一片区后，后台逐片区预构建其余片区索引，
+ * 每片区一个 macrotask，不阻塞当前请求；同 seed 只排一次。冷构建在本机节流下
+ * 仍可能 >100ms，预热把等待从玩家切区时挪到进档后的空闲时间。
+ */
+const PREWARM_SCHEDULED = new Set<string>();
+let prewarming = false;
+function schedulePrewarm(seed: string, builtDistrictId: string): void {
+  if (prewarming || PREWARM_SCHEDULED.has(seed)) return;
+  if (typeof setTimeout !== "function") return;
+  PREWARM_SCHEDULED.add(seed);
+  const pending = Object.keys(DISTRICT_QUOTA).filter(
+    (d) => d !== builtDistrictId && !INDEX_CACHE.has(`${seed}|${d}`),
+  );
+  const step = () => {
+    const next = pending.shift();
+    if (!next) return;
+    prewarming = true;
+    try {
+      getDistrictIndex(seed, next);
+    } catch {
+      // 预热失败不影响正常懒构建路径
+    } finally {
+      prewarming = false;
+    }
+    if (pending.length > 0) {
+      const timer = setTimeout(step, 0) as unknown as { unref?: () => void };
+      timer.unref?.();
+    }
+  };
+  if (pending.length > 0) {
+    const timer = setTimeout(step, 0) as unknown as { unref?: () => void };
+    timer.unref?.();
+  }
+}
+
+/** 测试/诊断用：某 seed 已缓存的片区索引数 */
+export function cachedDistrictCount(seed: string): number {
+  let n = 0;
+  for (const key of INDEX_CACHE.keys()) if (key.startsWith(`${seed}|`)) n += 1;
+  return n;
 }
 
 // ---------------------------------------------------------------------------
@@ -571,7 +629,7 @@ export interface ScenePresenceResult {
 }
 
 function avatarIdFor(seed: string, light: ResidentLight): string {
-  return avatarIdOf(seed, light.id, light.gender, light.age);
+  return avatarIdOf(seed, light.id, light.gender, light.age, light.appearanceScore);
 }
 
 function makePerson(seed: string, light: ResidentLight, role: string, pinned: boolean): PresencePerson {

@@ -20,6 +20,7 @@ import {
 } from "../content/transport.ts";
 import { LOAN_DOWN_PAYMENT_RATIO, VEHICLE_BILL_CYCLE_DAYS } from "../content/vehicles.ts";
 import { walkMinutes } from "./movement.ts";
+import { isInteriorScene } from "../content/places.ts";
 import { mix32, round1 } from "./rng.ts";
 import { minuteOfDay } from "./time.ts";
 
@@ -216,6 +217,15 @@ export function transportPlans(
     });
   }
 
+  // Wave 9：同一大地点内部短途（≤5 分钟）只步行，车辆方式不可用
+  if (w <= 5 && (isInteriorScene(fromSceneId) || isInteriorScene(toSceneId))) {
+    for (const plan of plans) {
+      if (plan.mode !== "walk" && plan.available) {
+        plan.available = false;
+        plan.reason = "太近了，步行即可";
+      }
+    }
+  }
   return { fromSceneId, toSceneId, distanceMin: w, km, plans };
 }
 

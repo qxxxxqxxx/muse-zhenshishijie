@@ -75,6 +75,16 @@ const TYPE_BACKDROPS: Record<string, BackdropDef> = {
   university_gate: { art: "campus_gate" },
   office_lobby: { art: "building" },
   hotel: { art: "home" },
+  // Wave 9 内部场景类型
+  compound_shop: { photo: "convenience" },
+  property_center: { art: "building" },
+  express_locker: { art: "corner" },
+  parking_lot: { art: "street" },
+  hospital_ward: { photo: "cafe" },
+  hospital_emergency: { photo: "cafe" },
+  pharmacy: { photo: "convenience" },
+  mall_floor: { art: "street" },
+  household_door: { art: "home" },
 };
 
 /** 场景 → 背景图 data URI（覆盖整屏）：专属登记优先，其次按 sceneType 默认，最后街道兜底 */

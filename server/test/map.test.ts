@@ -41,7 +41,7 @@ test("片区热点：440 场景全覆盖、id 存在于 world、坐标 0–1、�
     hs.map((h) => ({ districtId, ...h })),
   );
   assert.equal(all.length, 440);
-  assert.equal(all.length, Object.keys(SCENES).length);
+  assert.equal(all.length, Object.values(SCENES).filter((sc) => !sc.interior).length);
   const seen = new Set<string>();
   for (const h of all) {
     const scene = SCENES[h.sceneId];

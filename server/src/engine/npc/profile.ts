@@ -91,12 +91,20 @@ export function ageBandIndex(age: number): number {
 }
 
 /**
- * 头像模板 id（Wave 4，162 张：2 性别 × 9 年龄档 × 9 张）。
- * 公式与在场系统 avatarIdFor 一致：同 seed+NPC 永远同一张模板。
+ * 头像模板 id（648 张：2 性别 × 9 年龄档 × 36 槽位）。
+ * 用户口径：容貌 70–100 不配图，返回空字符串走默认字母占位（彩光/徽标照常）；
+ * 容貌 <70（男性/未成年当前评分为 0）从 36 槽位按 seed+NPC 确定性抽取。
  */
-export function avatarIdOf(seed: string, npcId: string, gender: string, age: number): string {
+export function avatarIdOf(
+  seed: string,
+  npcId: string,
+  gender: string,
+  age: number,
+  appearanceScore = 0,
+): string {
+  if (appearanceScore >= 70) return "";
   const band = AGE_BAND_IDS[ageBandIndex(age)] ?? "18_22";
-  const slot = (mix32(seed, npcId, "avatar") % 9) + 1;
+  const slot = (mix32(seed, npcId, "avatar") % 36) + 1;
   return `av_${gender}_${band}_${String(slot).padStart(2, "0")}`;
 }
 
@@ -167,6 +175,16 @@ function roleSpecOf(npcId: string): RoleSpec | null {
     if (item.pattern.test(npcId)) return item.spec;
   }
   return null;
+}
+
+/**
+ * Wave 8 金档修复 A（尾部拉伸）：原始容貌分公式上限 86，金档门槛 90 不可达。
+ * 原始分 ≥80 映射为 80+round((raw-80)*2.5)（86→95、84→90、82→85、80→80，封顶 95）；
+ * 80 以下不变。完整档案/轻档案/手写 NPC 统一过此函数，避免双写漂移。
+ */
+export function mapAppearanceScore(raw: number): number {
+  if (raw < 80) return raw;
+  return Math.min(95, 80 + Math.round((raw - 80) * 2.5));
 }
 
 /** 手写核心人物（性格完整，离线/测试直接可用） */
@@ -426,7 +444,7 @@ export function generateResidentLightBase(seed: string, npcId: string, districtI
       age: authored.age,
       title: authored.title,
       trait: authored.tags[0] ?? authored.title,
-      appearanceScore: authored.appearanceScore,
+      appearanceScore: mapAppearanceScore(authored.appearanceScore),
       authored: true,
     };
   }
@@ -463,7 +481,7 @@ export function generateResidentLightBase(seed: string, npcId: string, districtI
   if (gender === "f" && age >= 18) {
     const a = rng.next();
     const b = rng.next();
-    appearanceScore = Math.round(32 + ((a + b) / 2) * 54);
+    appearanceScore = mapAppearanceScore(Math.round(32 + ((a + b) / 2) * 54));
   }
   return { id: npcId, name, gender, age, title, trait, appearanceScore, authored: false };
 }
@@ -484,7 +502,7 @@ export function generateNpcProfile(seed: string, npcId: string, districtId: stri
       stats: authored.stats,
       homeAnchorId: authored.homeAnchorId,
       homeLabel: authored.homeLabel,
-      appearanceScore: authored.appearanceScore,
+      appearanceScore: mapAppearanceScore(authored.appearanceScore),
     };
   }
 
@@ -530,7 +548,7 @@ export function generateNpcProfile(seed: string, npcId: string, districtId: stri
   if (gender === "f" && age >= 18) {
     const a = rng.next();
     const b = rng.next();
-    appearanceScore = Math.round(32 + ((a + b) / 2) * 54);
+    appearanceScore = mapAppearanceScore(Math.round(32 + ((a + b) / 2) * 54));
   }
 
   const cash = role

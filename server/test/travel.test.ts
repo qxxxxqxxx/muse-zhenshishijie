@@ -25,7 +25,7 @@ test("步行移动：原 14 场景口径不变；生成场景按距离估算且�
     }
   }
   // 生成场景抽样：同片区 4–24，老城↔大学城 14–24，其他跨片区 20–95
-  const ids = Object.keys(SCENES);
+  const ids = Object.values(SCENES).filter((sc) => !sc.interior).map((sc) => sc.id);
   for (let i = 0; i < ids.length; i += 17) {
     for (let j = 0; j < ids.length; j += 29) {
       const a = ids[i]!;
@@ -54,7 +54,7 @@ test("步行移动：原 14 场景口径不变；生成场景按距离估算且�
 test("目的地列表：440 场景全覆盖、同片区优先、快捷列表可截断", () => {
   const from = "scene_oldtown_street";
   const options = travelOptionsFrom(from);
-  assert.equal(Object.keys(SCENES).length, 440);
+  assert.equal(Object.values(SCENES).filter((sc) => !sc.interior).length, 440);
   assert.equal(options.length, 439);
   assert.equal(options.filter((o) => o.sameDistrict).length, 39);
   assert.equal(options.filter((o) => !o.sameDistrict).length, 400);

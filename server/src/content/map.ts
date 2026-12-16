@@ -93,7 +93,7 @@ export function districtOf(districtId: string): DistrictDef | undefined {
 export function sceneCountOf(districtId: string): number {
   let n = 0;
   for (const scene of Object.values(SCENES)) {
-    if (scene.districtId === districtId) n += 1;
+    if (scene.districtId === districtId && !scene.interior) n += 1; // 片区计数只算 440 基线场景
   }
   return n;
 }

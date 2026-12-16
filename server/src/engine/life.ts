@@ -98,10 +98,29 @@ export interface BillDraft {
  * 账期账单：自建档 day 起每 30 天一个账期，只在账期日返回 3 张账单。
  * 水电煤 150±30，按 mix32(seed,"bill",day) 确定性波动（同存档同日恒定）。
  */
-export function billScheduleForDay(seed: string, saveCreatedDay: number, day: number): BillDraft[] {
+export interface HousingBillOpts {
+  /** legacy=老档合租小屋（默认旧口径）/ homeless=无房只交话费 / lease=租约房租水电按租约（生成时机由租约 nextRentDay 控制，这里只给水电话费） */
+  housing?: "legacy" | "homeless" | "lease";
+  utilitiesAmount?: number;
+}
+
+export function billScheduleForDay(
+  seed: string,
+  saveCreatedDay: number,
+  day: number,
+  opts: HousingBillOpts = {},
+): BillDraft[] {
   if (day <= saveCreatedDay) return [];
   if ((day - saveCreatedDay) % BILL_CYCLE_DAYS !== 0) return [];
+  const housing = opts.housing ?? "legacy";
+  if (housing === "homeless") return [{ kind: "phone", amount: BILL_AMOUNTS.phone }];
   const swing = (mix32(seed, "bill", day) % (BILL_AMOUNTS.utilitiesSwing * 2 + 1)) - BILL_AMOUNTS.utilitiesSwing;
+  if (housing === "lease") {
+    return [
+      { kind: "utilities", amount: opts.utilitiesAmount ?? BILL_AMOUNTS.utilitiesBase + swing },
+      { kind: "phone", amount: BILL_AMOUNTS.phone },
+    ];
+  }
   return [
     { kind: "rent", amount: BILL_AMOUNTS.rent },
     { kind: "utilities", amount: BILL_AMOUNTS.utilitiesBase + swing },
