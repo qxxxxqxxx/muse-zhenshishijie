@@ -151,6 +151,31 @@ function MapAssetLayer({ keys }: { keys: string[] }) {
   return null;
 }
 
+/** Wave 21：旧图垫底、新图覆盖（新图未导入时自动露出旧图，无需判 missing） */
+function MapAssetStack({ primary, fallback }: { primary: string[]; fallback: string[] }) {
+  return (
+    <>
+      <MapAssetLayer keys={fallback} />
+      <MapAssetLayer keys={primary} />
+    </>
+  );
+}
+
+const CATEGORY_ICON: Record<string, string> = {
+  commercial: "M4 7h16l-1.2 12.2a1.8 1.8 0 0 1-1.8 1.6H7a1.8 1.8 0 0 1-1.8-1.6L4 7Zm4 0a4 4 0 0 1 8 0",
+  residential: "M4 11.5 12 4l8 7.5M6.5 9.5V20h11V9.5",
+  public: "M4 20h16M5 20V9m4.7 11V9m4.6 11V9M19 20V9M3 9l9-5 9 5Z",
+  transport: "M5 16V6a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v10m-14 0h14m-14 0-1.5 4M19 16l1.5 4M8.5 13h.01M15.5 13h.01M5 10h14",
+  other: "M12 21s-6.5-5.4-6.5-10.4a6.5 6.5 0 0 1 13 0C18.5 15.6 12 21 12 21Zm0-8.2a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6Z",
+};
+function CategoryIcon({ category }: { category: string }) {
+  return (
+    <svg className="map-cat-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={CATEGORY_ICON[category] ?? CATEGORY_ICON.other} />
+    </svg>
+  );
+}
+
 function MapSingleImage({ assetKey }: { assetKey: string }) {
   const url = useAssetImage(assetKey);
   if (!url) return null;
@@ -218,14 +243,14 @@ export function MapNodeView({
     <div className="map-screen" ref={pz.viewportRef} {...pz.handlers}>
       <div className="map-world" ref={pz.worldRef}>
         <LayoutSvg data={data} />
-        <MapAssetLayer keys={data.mapAssetKeys ?? []} />
+        <MapAssetStack primary={data.mapAssetKeys ?? []} fallback={data.mapAssetFallbackKeys ?? []} />
       </div>
       <div className={`map-tint tod-${timeOfDay(minute)}`} />
       <div className="map-labels" ref={pz.labelsRef}>
         {data.children.map((child) => (
           <button
             key={child.nodeId}
-            className={`map-label-pos map-hotspot ${child.visited ? "visited" : ""} ${child.current ? "here" : ""} ${
+            className={`map-label-pos map-hotspot cat-${child.category} ${child.hasChildren ? "enterable" : ""} ${child.visited ? "visited" : ""} ${child.current ? "here" : ""} ${
               selected?.nodeId === child.nodeId ? "sel" : ""
             }`}
             aria-label={child.name}
@@ -234,16 +259,18 @@ export function MapNodeView({
             data-prio={child.current ? 0 : child.hasChildren ? 1 : child.visited ? 2 : 3}
             onClick={() => {
               if (pz.wasDragged()) return;
-              if (child.hasChildren && !child.sceneId) {
-                onOpenNode(child.nodeId);
-                return;
-              }
               setSelected(child);
             }}
           >
+            {child.current && <i className="map-player-halo" aria-hidden="true" />}
+            <span className="map-bubble">
+              <CategoryIcon category={child.category} />
+              <span className="map-bubble-name">{child.name}</span>
+              {child.visited && !child.current && <i className="map-visited-mark" aria-label="到访过">✓</i>}
+              {child.current && <em>你在这里</em>}
+            </span>
+            <i className="map-pointer" aria-hidden="true" />
             <i className="map-dot" />
-            <span>{child.name}</span>
-            {child.current && <em>你在这里</em>}
           </button>
         ))}
       </div>
@@ -261,7 +288,7 @@ export function MapNodeView({
           <h1>{data.node.name}</h1>
           <p>
             {MAP_TYPE_LABELS[data.node.type] ?? data.node.type} · {data.children.length} 个地点 ·
-            点热点查看{isWorld ? "" : "，可逐层进入"}
+            点名牌查看{isWorld ? "" : "，可逐层进入"}
           </p>
         </div>
         <button className="icon-btn map-close-btn" onClick={onClose} aria-label="关闭地图">
@@ -300,12 +327,13 @@ export function MapNodeView({
                 : selected.visited
                   ? " · 到访过"
                   : " · 还没去过"}
+              {selected.minutes !== null && selected.minutes > 0 ? ` · 步行约 ${selected.minutes} 分钟` : ""}
             </span>
           </div>
           <div className="map-card-actions">
             {selected.hasChildren && (
               <button className="btn-ghost map-go" disabled={busy} onClick={() => onOpenNode(selected.nodeId)}>
-                进入
+                进入下层
               </button>
             )}
             {selected.sceneId &&
@@ -319,7 +347,7 @@ export function MapNodeView({
                   disabled={busy}
                   onClick={() => onGo(selected.sceneId!)}
                 >
-                  前往
+                  去这里
                 </button>
               ))}
           </div>

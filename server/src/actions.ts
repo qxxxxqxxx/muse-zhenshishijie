@@ -173,7 +173,7 @@ import {
   WORLD_NODE_ID, breadcrumbOf, layoutOf, nodeOfScene, placeChildren, placeNode,
 } from "./content/places.ts";
 import { SEED_ASSETS } from "./content/seedAssets.ts";
-import { mapAssetKeyForNode, mapAssetKeysForNode } from "./content/mapAssets.ts";
+import { mapAssetFallbackKeysForNode, mapAssetKeyForNode, mapAssetKeysForNode, mapCategoryOf } from "./content/mapAssets.ts";
 import { MAP_ASSET_MANIFEST } from "./content/mapAssetManifest.ts";
 import { MAP_ASSET_PROMPTS } from "./content/mapPrompts.ts";
 import { AVATAR_ASSET_MANIFEST } from "./content/avatarManifest.ts";
@@ -5348,6 +5348,9 @@ export const Actions = {
         nodeId: z.string(), sceneId: z.string().nullable(), name: z.string(), type: z.string(),
         level: z.number(), x: z.number(), y: z.number(),
         hasChildren: z.boolean(), visited: z.boolean(), current: z.boolean(),
+        /** Wave 21：名牌分类图标 + 步行预计分钟（无场景 null） */
+        category: z.enum(["commercial", "residential", "public", "transport", "other"]),
+        minutes: z.number().nullable(),
       })),
       layout: z.object({
         terrain: z.string(),
@@ -5358,8 +5361,10 @@ export const Actions = {
       playerNodeId: z.string(),
       /** Wave 10 底图主资产 key（大世界 map_overview / 区图 / 小地图模板；无映射 null） */
       mapAssetKey: z.string().nullable(),
-      /** Wave 10 底图资产 keys（大世界九瓦片 map_tile_1..9，其余单张；空数组走程序化底图） */
+      /** Wave 21 新底图 keys（单张：卫星大图/区近景/等距模板图） */
       mapAssetKeys: z.array(z.string()),
+      /** Wave 21 回退旧底图 keys（新图未导入时用；大世界为九瓦片） */
+      mapAssetFallbackKeys: z.array(z.string()),
     }),
     async handler(ctx, args) {
       const nodeId = args.nodeId ?? WORLD_NODE_ID;
@@ -5395,12 +5400,15 @@ export const Actions = {
             ? visitedSet.has(child.sceneId) || child.sceneId === player.currentSceneId
             : playerChain.has(child.id),
           current: playerChain.has(child.id),
+          category: mapCategoryOf(child.type),
+          minutes: child.sceneId ? walkMinutes(player.currentSceneId, child.sceneId) : null,
         })),
         layout: layoutOf(node.id),
         playerSceneId: player.currentSceneId,
         playerNodeId: playerNode?.id ?? WORLD_NODE_ID,
         mapAssetKey: mapAssetKeyForNode(node),
         mapAssetKeys: mapAssetKeysForNode(node),
+        mapAssetFallbackKeys: mapAssetFallbackKeysForNode(node),
       };
     },
   }),

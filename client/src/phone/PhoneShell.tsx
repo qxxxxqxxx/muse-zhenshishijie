@@ -1,6 +1,6 @@
 /**
  * 手机壳（Wave 1）：全屏浅色玻璃抽屉 + 3×3 九 App。
- * 完整实现：状态/背包/名册/相册/钱包/日程/设置与存档；Wave 2 车辆、Wave 5 微聊完整实现。
+ * 完整实现：状态/背包/名册/相册/钱包/日程/设置；Wave 2 车辆、Wave 5 微聊完整实现。
  * 状态源在 App.tsx，这里通过 props 注入 saveId/game 与刷新回调。
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
@@ -55,7 +55,7 @@ const APPS: Array<{ key: AppKey; name: string; glyph: string; color: string }> =
   { key: "schedule", name: "日程", glyph: "程", color: "#b56576" },
   { key: "wallet", name: "钱包", glyph: "钱", color: "#d9a441" },
   { key: "vehicle", name: "车辆", glyph: "车", color: "#778da9" },
-  { key: "settings", name: "设置与存档", glyph: "设", color: "#8f8273" },
+  { key: "settings", name: "设置", glyph: "设", color: "#8f8273" },
   { key: "work", name: "工作技能", glyph: "工", color: "#2a9d8f" },
   { key: "boss", name: "Boss直聘", glyph: "聘", color: "#00a8cc" },
   { key: "feed", name: "小红书", glyph: "红", color: "#e63946" },
@@ -311,7 +311,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
     });
 
 
-  // Wave 7 设置与存档：成人模式 / 删档（二次确认）/ 导出摘要
+  // Wave 7 设置：成人模式 / 删档（二次确认）/ 导出摘要
   const nextSlot = (() => {
     if (!savesList) return null;
     const max = savesList.reduce((m, sv) => Math.max(m, sv.slot), 0);
@@ -326,7 +326,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
       const res = await api.updateSettings({ saveId, adultMode: !game.settings.adultMode });
       setConfirmKey("");
       await onRefresh();
-      onToast(res.settings.adultMode ? "成人模式已开启" : "成人模式已关闭，亲近向入口已隐藏");
+      onToast(res.settings.adultMode ? "成人模式已开启" : "成人模式已关");
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -597,14 +597,14 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 <div className="wanted-banner">
                   {p.wantedInfo.label}（{p.wantedInfo.level} 级 · 通缉点 {p.wantedInfo.points} · 已破未捕 {p.wantedInfo.caseCount} 案
                   {p.wantedInfo.escapes > 0 ? ` · 拒捕逃脱 ${p.wantedInfo.escapes} 次` : ""}）
-                  <div className="phone-card-sub">去派出所/政务大厅自首，拘留与罚款减免 40%；躲藏只能降热度，通缉不会消失。</div>
+                  <div className="phone-card-sub">去自首，拘留与罚款减免 40%；躲藏只能降热度，通缉不会消失。</div>
                   <div className="life-btn-row">
                     <button
                       className="btn-gold"
                       disabled={busy || p.currentSceneType !== "government"}
                       onClick={() => act(async () => (await api.surrender({ saveId })).message)}
                     >
-                      {p.currentSceneType === "government" ? "自首（减免 40%）" : "去派出所/政务大厅自首"}
+                      {p.currentSceneType === "government" ? "自首（减免 40%）" : "去自首"}
                     </button>
                   </div>
                 </div>
@@ -658,7 +658,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
             <section className="phone-card" id="st-stats">
               <div className="phone-card-title">五维</div>
-              {!equipment && <div className="empty-state">正在读取五维…</div>}
+              {!equipment && <div className="empty-state">载入中…</div>}
               {equipment?.status.stats.map((s) => (
                 <div key={s.key}>
                   <NeedBar label={`${s.label} ${s.effective}${s.bonus ? `（装备${s.bonus > 0 ? "+" : ""}${s.bonus}）` : ""}`} value={s.effective} />
@@ -693,7 +693,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
             <section className="phone-card" id="st-equip">
               <div className="phone-card-title">装备</div>
-              {!equipment && <div className="empty-state">正在整理装备…</div>}
+              {!equipment && <div className="empty-state">载入中…</div>}
               {equipment?.slots.map((slot) => (
                 <div key={slot.slot}>
                   <div className="meal-row">
@@ -704,7 +704,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                       <em>
                         {slot.item
                           ? `${slot.item.bonusText} · 耐久 ${slot.item.durability}/${slot.item.durabilityMax}${slot.item.durability <= 0 ? "（已损坏不生效）" : ""}`
-                          : "点右侧选背包装备穿上"}
+                          : "点右侧穿上"}
                       </em>
                     </span>
                     <button
@@ -748,7 +748,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                         </div>
                       ))}
                   {openSlot === slot.slot && equipment.bag.every((b) => b.slot !== slot.slot) && (
-                    <div className="empty-state">背包里没有这个槽位的装备。去商店买、拾取或……想办法弄一件。</div>
+                    <div className="empty-state">暂无该槽位装备</div>
                   )}
                 </div>
               ))}
@@ -798,9 +798,9 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
             <section className="phone-card" id="st-life">
               <div className="phone-card-title">吃饭</div>
-              {!meals && <div className="empty-state">正在看有什么吃的…</div>}
+              {!meals && <div className="empty-state">载入中…</div>}
               {meals && meals.meals.length === 0 && (
-                <div className="empty-state">这里没有卖吃的，背包里也没有。去便利店、食堂或商业街看看吧。</div>
+                <div className="empty-state">暂无食物</div>
               )}
               {meals?.meals.map((m, i) => (
                 <div key={`${m.source}-${m.itemId}-${i}`} className="meal-row">
@@ -834,10 +834,10 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               <div className="phone-card-title">睡觉</div>
               <div className="phone-card-sub">
                 {canSleep
-                  ? "睡到下一个早上 07:00，精力回满。"
+                  ? "睡至07:00 · 精力回满"
                   : game.home.hasHome
                     ? `只能在家里或宿舍睡。住处：${game.home.homeSceneName}`
-                    : "暂无住所：去网咖包夜/宾馆/公园长椅（住房卡里睡），攒钱租房安家。"}
+                    : "暂无住所 · 网咖/宾馆/长椅过夜"}
               </div>
               <div className="life-btn-row">
                 {!atHome && game.home.hasHome && (
@@ -860,12 +860,12 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
         {app === "bag" && (
           <main className="phone-sub">
-            {!inventory && <div className="empty-state">正在翻背包…</div>}
+            {!inventory && <div className="empty-state">载入中…</div>}
             {inventory && inventory.items.length === 0 && (
               <div className="empty-state">
-                背包是空的。去商店买吃的和装备，或先赚钱。
+                背包为空
                 <div className="life-btn-row empty-actions">
-                  <button className="btn-gold small" onClick={() => setApp("work")}>去工作赚钱</button>
+                  <button className="btn-gold small" onClick={() => setApp("work")}>去赚钱</button>
                   <button className="btn-ghost small" onClick={onClose}>回场景逛逛</button>
                 </div>
               </div>
@@ -890,12 +890,12 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
         {app === "roster" && (
           <main className="phone-sub">
-            {!roster && <div className="empty-state">正在翻名册…</div>}
+            {!roster && <div className="empty-state">载入中…</div>}
             {roster && roster.people.length === 0 && (
               <div className="empty-state">
-                还没有认识的人。去场景里点一个人聊聊吧。
+                暂无熟人
                 <div className="life-btn-row empty-actions">
-                  <button className="btn-gold small" onClick={onClose}>回场景找人</button>
+                  <button className="btn-gold small" onClick={onClose}>找人</button>
                 </div>
               </div>
             )}
@@ -936,12 +936,12 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
         {app === "album" && (
           <main className="phone-sub">
-            {!album && <div className="empty-state">正在翻相册…</div>}
+            {!album && <div className="empty-state">载入中…</div>}
             {album && album.scenes.length === 0 && (
               <div className="empty-state">
-                还没有到访记录。去新地方走走就会记下来。
+                暂无到访记录
                 <div className="life-btn-row empty-actions">
-                  <button className="btn-gold small" onClick={onClose}>出发逛逛</button>
+                  <button className="btn-gold small" onClick={onClose}>出发</button>
                 </div>
               </div>
             )}
@@ -964,7 +964,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
         {app === "wallet" && (
           <main className="phone-sub">
-            {!wallet && <div className="empty-state">正在打开钱包…</div>}
+            {!wallet && <div className="empty-state">载入中…</div>}
             {wallet && (
               <>
                 <section className="phone-card">
@@ -976,7 +976,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 </section>
                 <section className="phone-card">
                   <div className="phone-card-title">账单</div>
-                  {wallet.bills.length === 0 && <div className="empty-state">还没有账单。房租/水电/话费每 30 天一期。</div>}
+                  {wallet.bills.length === 0 && <div className="empty-state">暂无账单 · 30天/期</div>}
                   {wallet.bills.map((bill) => (
                     <div key={bill.id} className="meal-row">
                       <span className="meal-info">
@@ -1015,7 +1015,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 )}
                 <section className="phone-card">
                   <div className="phone-card-title">流水</div>
-                  {wallet.transactions.length === 0 && <div className="empty-state">还没有流水。</div>}
+                  {wallet.transactions.length === 0 && <div className="empty-state">暂无流水</div>}
                   {wallet.transactions.map((tx, i) => (
                     <div key={i} className="tx-row">
                       <span className="tx-info">
@@ -1037,7 +1037,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
         {app === "schedule" && (
           <main className="phone-sub">
-            {!schedule && <div className="empty-state">正在看日程…</div>}
+            {!schedule && <div className="empty-state">载入中…</div>}
             {schedule && (
               <>
                 <div className="phone-card-sub sched-head">{schedule.timeText} 的安排</div>
@@ -1070,12 +1070,12 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
         {app === "vehicle" && (
           <main className="phone-sub">
-            {!vehicles && <div className="empty-state">正在看车库…</div>}
+            {!vehicles && <div className="empty-state">载入中…</div>}
             {vehicles && (
               <section className="phone-card">
                 <div className="phone-card-title">我的车</div>
                 {vehicles.vehicles.length === 0 && (
-                  <div className="empty-state">还没有车。步行、公交、网约车先凑合，或在下面买一辆。</div>
+                  <div className="empty-state">暂无车辆</div>
                 )}
                 {vehicles.vehicles.map((vehicle) => (
                   <div key={vehicle.id} className="vehicle-row">
@@ -1097,7 +1097,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                       warnBelow={15}
                     />
                     {vehicle.kind === "ebike" && vehicle.batteryOrFuel < 15 && (
-                      <div className="phone-card-sub">电量低于 15% 骑不了，记得充电。</div>
+                      <div className="phone-card-sub">电量不足 · 需充电</div>
                     )}
                   </div>
                 ))}
@@ -1191,14 +1191,14 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
         {app === "chat" && !chatNpc && (
           <main className="phone-sub">
-            {!chats && <div className="empty-state">正在打开微聊…</div>}
+            {!chats && <div className="empty-state">载入中…</div>}
             {chats && chats.chats.length === 0 && (
               <div className="empty-state">
                 还没有联系人。
                 <br />
                 在场景里点一个人聊聊，聊得投机时问一句「可以加个微信吗」，加了就能在这里聊天。
                 <div className="life-btn-row empty-actions">
-                  <button className="btn-gold small" onClick={onClose}>回场景找人</button>
+                  <button className="btn-gold small" onClick={onClose}>找人</button>
                 </div>
               </div>
             )}
@@ -1265,7 +1265,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                     <span className="portrait">{initialOf(chatNpc.name)}</span>
                     <RosterAvatarImg avatarId={chatNpc.avatarId} />
                   </span>
-                  <span className="chat-bubble typing">对方正在输入…</span>
+                  <span className="chat-bubble typing">对方输入中…</span>
                 </div>
               )}
             </div>
@@ -1324,10 +1324,10 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               </div>
               <div className="life-btn-row">
                 <button className="btn-ghost" disabled={busy} onClick={onBackToSaves}>
-                  返回存档列表
+                  存档列表
                 </button>
                 <button className="btn-ghost" disabled={busy} onClick={() => void exportCurrentSave(false)}>
-                  导出存档 JSON
+                  导出存档
                 </button>
                 <button className="btn-ghost" disabled={busy} onClick={() => void exportCurrentSave(true)}>
                   复制导出 JSON
@@ -1367,8 +1367,8 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                   ))}
                   <div className="phone-card-sub">
                     {nextSlot === null
-                      ? "档位已满（20 个），删掉一个旧档才能新建。"
-                      : `新建存档将使用档位 ${nextSlot}（在存档列表页填名字开始）。删档不可恢复，关联数据一并清理，全局图片资产保留。`}
+                      ? "档位已满 20/20"
+                      : `新档位 ${nextSlot} · 删档不可恢复`}
                   </div>
                 </div>
               )}
@@ -1377,7 +1377,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               <div className="phone-card-title">内容设置</div>
               <div className="phone-card-sub">
                 成人模式{game.settings.adultMode ? "已开启" : "已关闭"}：关闭后隐藏加微信/请喝奶茶等亲近向快捷入口。
-                未成年角色在任何设置下都只有普通互动，服务端硬限制不变。
+                未成年仅普通互动
               </div>
               <div className="life-btn-row">
                 {confirmKey === "adult" ? (
@@ -1425,7 +1425,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
             <section className="phone-card">
               <div className="phone-card-title">AI 接口</div>
               <div className="phone-card-sub">
-                {apiEnabled ? "自有 API 启用中（密钥只存本机）" : "当前使用 Muse 内置 AI（队列 + 5 秒轮询）"}
+                {apiEnabled ? "自有API · 启用中" : "Muse内置AI"}
               </div>
               <div className="life-btn-row">
                 <button className="btn-ghost" disabled={busy} onClick={onOpenApiSettings}>
@@ -1434,7 +1434,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               </div>
             </section>
             <section className="phone-card">
-              <div className="phone-card-title">本机图片缓存</div>
+              <div className="phone-card-title">图片缓存</div>
               <div className="phone-card-sub">
                 头像 / 地图 / 场景图缓存在本机（IndexedDB）
                 {cacheCount !== null
@@ -1451,7 +1451,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                       await clearImageCache();
                       setCacheCount(0);
                       setCacheBytes(0);
-                      onToast("本机图片缓存已清理");
+                      onToast("缓存已清");
                     })();
                   }}
                 >

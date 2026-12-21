@@ -81,7 +81,7 @@ export function WorkApp({ saveId, busy, act }: WorkAppProps) {
     <>
       <section className="phone-card">
         <div className="phone-card-title">我的工作</div>
-        {!skills && <div className="empty-state">正在读取…</div>}
+        {!skills && <div className="empty-state">载入中…</div>}
         {skills && !emp && !skills.business && (
           <div className="phone-card-sub">还没有全职工作。在公司/店铺场景挨个问岗、付中介费看单，或去 Boss 直聘投递；也可以先做兼职日结。</div>
         )}
@@ -278,7 +278,7 @@ export function BossApp({ saveId, busy, act }: WorkAppProps) {
     <section className="phone-card">
       <div className="phone-card-title">Boss直聘 · 今日岗位{boss ? `（第${boss.day + 1}天刷新）` : ""}</div>
       <HowTo>技能达标才能投递；面试看魅力与五维，没过可能收到面试邀约，次日再投成功率更高。</HowTo>
-      {!boss && <div className="empty-state">正在刷新岗位…</div>}
+      {!boss && <div className="empty-state">刷新中…</div>}
       {boss?.jobs.map((job) => (
         <JobRow
           key={job.id}
@@ -311,7 +311,7 @@ export function FeedApp({ saveId, busy, act }: WorkAppProps) {
   return (
     <>
       <HowTo>小红书 · 今日帖子{feed ? `（第${feed.day + 1}天）` : ""}，招租/合租帖是真实房源，点看房去房门、满意签约。</HowTo>
-      {!feed && <div className="empty-state">正在刷帖子…</div>}
+      {!feed && <div className="empty-state">刷新中…</div>}
       {feed?.posts.map((post) => (
         <section key={post.id} className="phone-card feed-post">
           <div className="phone-card-title">
@@ -462,7 +462,7 @@ export function BusinessApp({ saveId, busy, act }: WorkAppProps) {
       {!biz && (
         <>
           <section className="phone-card">
-            <div className="phone-card-title">选技能树看创业项目</div>
+            <div className="phone-card-title">选技能树</div>
             <HowTo>352个职业都能创业：摆摊只要三轮车+设备+熟练度，电商要办公室/住房+电脑，开店要租金装修证照。条件不满足的会标明去哪补。</HowTo>
             <div className="skill-chip-wrap">
               <button
@@ -518,7 +518,7 @@ export function BusinessApp({ saveId, busy, act }: WorkAppProps) {
             </section>
           )}
 
-          {!data && <div className="empty-state">正在读取创业项目…</div>}
+          {!data && <div className="empty-state">载入中…</div>}
           {data?.projects.map((proj) => (
             <section key={proj.professionId} className="phone-card">
               <div className="phone-card-title">

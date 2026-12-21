@@ -154,14 +154,14 @@ export function DistrictMap({
         ))}
       </div>
       <header className="map-top">
-        <button className="icon-btn" onClick={onBack} aria-label="返回城市地图">
+        <button className="icon-btn" onClick={onBack} aria-label="回城市图">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </button>
         <div className="map-title">
           <h1>{data.district.name}</h1>
-          <p>{data.hotspots.length} 个地点 · 显示 {visibleHotspots.length} 个 · 点热点查看并前往</p>
+          <p>{data.hotspots.length} 个地点 · 显示 {visibleHotspots.length} 个 · 点名牌查看并前往</p>
         </div>
       </header>
       <div className="map-filter" role="tablist" aria-label="热点筛选">

@@ -90,7 +90,7 @@ export function HousingCard({ saveId, busy, act, currentSceneId, money }: RentAp
             水电约 ¥{h.owned.utilitiesMonthly}/月{h.owned.loanId ? " · 房贷还款中（月供账单）" : " · 无贷款"}
           </div>
           <div className="phone-card-sub">
-            家具：{h.furniture.length > 0 ? h.furniture.join("、") : "暂无，去租房 App 买房区添置"}
+            家具：{h.furniture.length > 0 ? h.furniture.join("、") : "暂无房产"}
           </div>
         </>
       ) : h.lease ? (
@@ -152,7 +152,7 @@ export function HousingCard({ saveId, busy, act, currentSceneId, money }: RentAp
           </div>
         </>
       ) : h.hasHome ? (
-        <div className="phone-card-sub">老档合租小屋，房租水电按账期自动缴纳。</div>
+        <div className="phone-card-sub">合租小屋 · 自动缴租</div>
       ) : (
         <>
           <div className="phone-card-sub">
@@ -163,7 +163,7 @@ export function HousingCard({ saveId, busy, act, currentSceneId, money }: RentAp
               {g.done ? "✓" : "○"} {g.label}
             </div>
           ))}
-          <div className="phone-card-sub">无房睡眠（须站在对应场景）：</div>
+          <div className="phone-card-sub">无房过夜</div>
           <div className="life-btn-row">
             {home.homelessOptions.map((o) => (
               <button
@@ -251,7 +251,7 @@ export function BuyHouseSection({ saveId, busy, act, currentSceneId, money }: Re
       ) : (
         <div className="phone-card-sub">首付三成，房贷 60/120/240 期年利率 5%，月供每 30 天账单。看房到房门前签约。</div>
       )}
-      <div className="phone-card-sub">添置家具（须在家，数值加成）：</div>
+      <div className="phone-card-sub">家具（在家添置）</div>
       <div className="life-btn-row">
         {data.furniture.map((f) => (
           <button key={f.id} className="btn-ghost small" disabled={busy || f.owned || money < f.price}
@@ -339,7 +339,7 @@ export function RentApp({ saveId, busy, act, currentSceneId, money }: RentAppPro
             }
           />
         ))}
-        {data && data.listings.length === 0 && data.paid && <div className="empty-state">暂无房源。</div>}
+        {data && data.listings.length === 0 && data.paid && <div className="empty-state">暂无房源</div>}
       </section>
       <BuyHouseSection saveId={saveId} busy={busy} act={act} currentSceneId={currentSceneId} money={money} />
     </>

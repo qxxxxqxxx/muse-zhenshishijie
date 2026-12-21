@@ -250,7 +250,7 @@ export function TransportSheet({
             <button className="transport-row off transport-unowned" disabled={busy} onClick={onBuyHint}>
               <span className="transport-info">
                 <b>电动车 / 汽车</b>
-                <span className="transport-reason">未购买 · 点这里去手机车辆里买</span>
+                <span className="transport-reason">未购买</span>
               </span>
               <span className="transport-cost">去买 ›</span>
             </button>

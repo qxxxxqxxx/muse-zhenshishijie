@@ -3,7 +3,7 @@ import { api, type ApiResponse } from "./api";
 import { backdropOf, landingBackdrop, timeOfDay } from "./backdrops";
 import { callCustomAi, testCustomAi, type ApiConfig } from "./directAi";
 import { buildTurnSegments, type StorySegment } from "./segments";
-import { clearResume, loadApiConfig, loadResume, saveApiConfig, saveResume } from "./storage";
+import { clearResume, loadApiConfig, loadLastSaveId, loadResume, saveApiConfig, saveResume } from "./storage";
 import {
   Dock,
   TransportSheet,
@@ -205,15 +205,15 @@ function ApiSheet({ initial, onSave, onClose }: { initial: ApiConfig; onSave: (c
           <span className={`status-dot ${draft.enabled ? "on" : "gold"}`} />
           <span>
             {draft.enabled
-              ? "启用中：每回合优先由自有 API 直连生成，失败自动交回 Muse 队列"
-              : "当前使用 Muse 内置 AI（队列 + 5 秒轮询）"}
+              ? "自有API优先 · 失败回退Muse"
+              : "Muse内置AI"}
           </span>
         </div>
 
         <div className="switch-row">
           <div className="switch-text">
             <b>启用自有 API</b>
-            <span>开启后，剧情生成直接请求下面的接口</span>
+            <span>开启后直连下方接口</span>
           </div>
           <button
             className={`switch ${draft.enabled ? "on" : ""}`}
@@ -271,7 +271,7 @@ function ApiSheet({ initial, onSave, onClose }: { initial: ApiConfig; onSave: (c
             </div>
           </label>
           <label className="form-field">
-            <span>最大输出 tokens</span>
+            <span>输出上限</span>
             <input
               type="number"
               min={256}
@@ -319,7 +319,7 @@ function HistorySheet({ turns, onClose }: { turns: TurnLog[]; onClose: () => voi
             <IconX />
           </button>
         </div>
-        {turns.length === 0 && <div className="empty-state">还没有回合。写下第一句话吧。</div>}
+        {turns.length === 0 && <div className="empty-state">暂无回合</div>}
         <div className="log-list">
           {turns.map((t) => (
             <div key={t.turnId} className="log-item">
@@ -361,7 +361,6 @@ export function App() {
   const [people, setPeople] = useState<PeopleView | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [conflictFor, setConflictFor] = useState<string | null>(null);
-  const [showAllTravel, setShowAllTravel] = useState(false);
   const [exitInfo, setExitInfo] = useState<ExitView | null>(null);
   const [travel, setTravel] = useState<TravelView | null>(null);
 
@@ -524,11 +523,11 @@ export function App() {
             } else if (r.status === "failed") {
               stopSceneImgPoll();
               setSceneImg({ sceneId, status: "failed", url: null });
-              setToast(r.error ?? "场景图生成失败，可重试");
+              setToast(r.error ?? "生成失败 · 重试");
             } else if (Date.now() > deadline) {
               stopSceneImgPoll();
               setSceneImg({ sceneId, status: "failed", url: null });
-              setToast("场景图生成超时，可稍后重试");
+              setToast("生成超时 · 重试");
             }
           } catch {
             if (Date.now() > deadline) {
@@ -691,8 +690,11 @@ export function App() {
         const res = await api.listSaves({});
         if (cancelled) return;
         setSaves(res.saves);
-        const r = loadResume();
-        if (r && res.saves.some((s) => s.saveId === r.saveId)) {
+        const r0 = loadResume();
+        const lastId = loadLastSaveId();
+        const fallbackId = res.saves.some((s) => s.saveId === lastId) ? lastId : res.saves[0]?.saveId ?? null;
+        const r = r0 && res.saves.some((s) => s.saveId === r0.saveId) ? r0 : fallbackId ? { saveId: fallbackId, sessionId: null } : null;
+        if (r) {
           try {
             const [g, p, t] = await Promise.all([
               api.getGameState({ saveId: r.saveId }),
@@ -775,8 +777,8 @@ export function App() {
         } else {
           if (res.notice) setToast(res.notice);
           if (res.pendingAction) setCard(res.pendingAction);
-          if (res.status === "template" && res.expired) setToast("AI 这次没来得及回，先用离线版接上了");
-          else if (res.status === "template" && res.aiFailed) setToast("AI 返回内容未通过校验，已用离线版接上");
+          if (res.status === "template" && res.expired) setToast("离线版接上");
+          else if (res.status === "template" && res.aiFailed) setToast("离线版接上");
           await completeLive();
         }
       } catch {
@@ -904,7 +906,7 @@ export function App() {
     try {
       const maxSlot = saves.reduce((m, s) => Math.max(m, s.slot), 0);
       if (maxSlot >= 20) {
-        setError("档位已满（20 个），先删掉一个旧档再新建。");
+        setError("档位已满 20/20");
         return;
       }
       const nextSlot = maxSlot + 1;
@@ -1216,7 +1218,7 @@ export function App() {
       }
       if (!res.legal) {
         setCard(null);
-        setError(res.reason ?? "这个行动现在做不了。");
+        setError(res.reason ?? "做不了");
         return;
       }
       setCard(null);
@@ -1268,7 +1270,7 @@ export function App() {
       <div className="app-frame">
         <div className="boot-screen">
           <div className="boot-mark">临</div>
-          <div>正在走进临江…</div>
+          <div>载入中…</div>
         </div>
       </div>
     );
@@ -1387,7 +1389,7 @@ export function App() {
     if (!game) {
       return (
         <div className="app-frame">
-          <div className="boot-screen">正在载入…</div>
+          <div className="boot-screen">载入中…</div>
         </div>
       );
     }
@@ -1419,10 +1421,7 @@ export function App() {
                   : "场景图"}
           </button>
 
-          <header className="scene-top">
-            <button className="icon-btn" onClick={backToSaves} aria-label="返回存档列表">
-              <IconBack />
-            </button>
+          <header className="scene-top scene-top-clean">
             <button
               className="scene-title scene-title-btn"
               onClick={() => void openMapNode(p.currentNodeId)}
@@ -1430,59 +1429,50 @@ export function App() {
             >
               <h1>{p.currentSceneName}</h1>
               <p>
-                {p.timeText} · {p.currentDistrictName} · 点这里看地图
+                {p.timeText} · {p.currentDistrictName}
               </p>
             </button>
-            <button className="icon-btn" onClick={() => setApiOpen(true)} aria-label="AI 接口设置">
-              <IconGear />
+            <button className="scene-bell" onClick={() => void openNotifications()} aria-label={`通知${game.unreadNotifications > 0 ? `，${game.unreadNotifications} 条未读` : ""}`}>
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15L6 16Zm4.5 5a1.8 1.8 0 0 0 3 0" />
+              </svg>
+              {game.unreadNotifications > 0 && <i className="scene-bell-badge">{game.unreadNotifications > 99 ? "99+" : game.unreadNotifications}</i>}
             </button>
           </header>
 
-          <div className="resource-ribbon">
-            <span className="res-chip">
-              现金 <b>¥{p.money}</b>
+          <div className="hud-bar" aria-label="状态">
+            <span className="hud-item hud-money">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7v10M15 9.2c-.6-1-1.7-1.4-3-1.4-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4 0 1.3-1.3 2.2-3 2.2-1.3 0-2.4-.5-3-1.5" /></svg>
+              <b>¥{p.money.toLocaleString()}</b>
             </span>
-            <span className={`res-chip ${p.health < 60 ? "warn" : ""}`}>
-              健康 <b>{p.health}</b>
-            </span>
-            <span className="res-chip">
-              精力 <b>{p.energy}</b>
-            </span>
-            <span className="res-chip">
-              饱食 <b>{p.satiety}</b>
-            </span>
-            <span className="res-chip">
-              心情 <b>{p.mood}</b>
-            </span>
-            {p.hungry && (
-              <span className="res-chip warn">
-                饿了 <b>吃点东西</b>
+            {([
+              ["health", "健康", p.health, "M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z"],
+              ["energy", "精力", p.energy, "M13 2.5 5 13.5h5L9.5 21.5 19 10h-5.5L13 2.5Z"],
+              ["satiety", "饱食", p.satiety, "M4 12h16a8 8 0 0 1-16 0Zm4-4c0-1.5 1.5-1.5 1.5-3M12 8c0-1.5 1.5-1.5 1.5-3M16 8c0-1.5 1.5-1.5 1.5-3"],
+              ["mood", "心情", p.mood, "M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm-3.5-6.5a5.2 5.2 0 0 0 7 0M9 10h.01M15 10h.01"],
+            ] as const).map(([key, label, value, d]) => (
+              <span key={key} className={`hud-item hud-${key} ${value < 30 ? "hud-low" : value < 55 ? "hud-mid" : ""}`} title={`${label} ${value}`}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>
+                <span className="hud-meta">
+                  <b>{value}</b>
+                  <i className="hud-track"><i className="hud-fill" style={{ width: `${Math.max(0, Math.min(100, value))}%` }} /></i>
+                </span>
               </span>
-            )}
-            {p.exhausted && (
-              <span className="res-chip warn">
-                很困 <b>回家睡觉</b>
-              </span>
-            )}
-            {game.billsSummary.unpaidCount > 0 && (
-              <span className="res-chip warn">
-                账单未缴 <b>{game.billsSummary.unpaidCount} 张</b>
-              </span>
-            )}
-            {p.wanted && (
-              <span className="res-chip warn">
-                被通缉
-              </span>
-            )}
-            <button className="res-chip chip-btn" onClick={() => void openNotifications()} aria-label="打开通知">
-              通知{game.unreadNotifications > 0 ? <b>{game.unreadNotifications}</b> : ""}
-            </button>
-            {p.injuries.length > 0 && (
-              <span className="res-chip warn">
-                伤势 <b>{p.injuries.join("、")}</b>
-              </span>
-            )}
+            ))}
           </div>
+          {(p.hungry || p.exhausted || game.billsSummary.unpaidCount > 0 || p.wanted || p.injuries.length > 0) && (
+            <div className="resource-ribbon hud-warns">
+              {p.hungry && <span className="res-chip warn">饿了 <b>吃点东西</b></span>}
+              {p.exhausted && <span className="res-chip warn">很困 <b>回家睡觉</b></span>}
+              {game.billsSummary.unpaidCount > 0 && (
+                <span className="res-chip warn">账单未缴 <b>{game.billsSummary.unpaidCount} 张</b></span>
+              )}
+              {p.wanted && <span className="res-chip warn">被通缉</span>}
+              {p.injuries.length > 0 && (
+                <span className="res-chip warn">伤势 <b>{p.injuries.join("、")}</b></span>
+              )}
+            </div>
+          )}
 
           <main className="scene-main">
             {exitInfo && (
@@ -1497,37 +1487,19 @@ export function App() {
 
             {error && <div className="error-bar">{error}</div>}
 
-            {travel && travel.options.length > 0 && (
-              <div className="travel-row">
-                {(showAllTravel ? travel.options : travel.options.slice(0, 3)).map((o) => (
-                  <button key={o.sceneId} className="travel-chip" disabled={busy} onClick={() => openTransport(o.sceneId)}>
-                    {o.name}
-                    <em>{o.minutes}′</em>
-                  </button>
-                ))}
-                {travel.options.length > 3 && (
-                  <button className="travel-chip travel-more" disabled={busy} onClick={() => setShowAllTravel((v) => !v)}>
-                    {showAllTravel ? "收起" : `更多去处 ${travel.options.length - 3}`}
-                  </button>
-                )}
-                <button className="travel-chip travel-more" disabled={busy} onClick={() => void openMapNode("place_world")}>
-                  地图
-                </button>
-              </div>
-            )}
 
             <div className="people-cap">
-              <span className="cap-title">此刻在这里的人</span>
+              <span className="cap-title">附近人</span>
               <span className="cap-count">
-                {nearby.length} 人{people && nearby.length > 0 ? ` · 容量 ${people.capacity}` : ""}
+                {people ? `${nearby.length}/${people.capacity}人` : `${nearby.length}人`}
               </span>
             </div>
 
             {shown.length === 0 && (
               <div className="empty-state">
-                此刻这里很安静，没有别人。
+                附近无人
                 <br />
-                换个地方或时段再看看吧。
+                换个地方看看
               </div>
             )}
 
@@ -1677,9 +1649,9 @@ export function App() {
                 </button>
               </header>
               <main className="phone-sub">
-                {!notifications && <div className="empty-state">正在加载通知…</div>}
+                {!notifications && <div className="empty-state">载入中…</div>}
                 {notifications && notifications.items.length === 0 && (
-                  <div className="empty-state">还没有通知。账单、治安和系统消息会出现在这里。</div>
+                  <div className="empty-state">暂无通知</div>
                 )}
                 {notifications?.items.map((item) => (
                   <button
@@ -1796,7 +1768,7 @@ export function App() {
   if (!story) {
     return (
       <div className="app-frame">
-        <div className="boot-screen">正在载入…</div>
+        <div className="boot-screen">载入中…</div>
       </div>
     );
   }
@@ -1979,7 +1951,7 @@ export function App() {
               <div className="input-row">
                 <input
                   value={input}
-                  placeholder="说点什么，或写下你想做的事…"
+                  placeholder="说点什么…"
                   onChange={(e) => setInput(e.target.value.slice(0, 500))}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy) {
@@ -1995,14 +1967,14 @@ export function App() {
             </>
           )}
 
-          {livePending && <div className="dock-hint">她正在组织回应…（等不及可以继续看画面）</div>}
+          {livePending && <div className="dock-hint">对方输入中…</div>}
 
           {!livePending && play && !play.done && (
-            <div className="dock-hint">轻点画面，继续阅读</div>
+            <div className="dock-hint">轻点继续</div>
           )}
 
           {!livePending && play && play.done && card && (
-            <div className="dock-hint">点击画面，继续阅读</div>
+            <div className="dock-hint">轻点继续</div>
           )}
         </footer>
       </div>

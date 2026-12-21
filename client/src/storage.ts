@@ -7,6 +7,7 @@ export interface ResumeState {
 }
 
 const RESUME_KEY = "lzj.resume.v2";
+const LAST_SAVE_KEY = "lzj.lastSaveId.v1";
 const API_KEY = "lzj.aiApi.v1";
 
 function safeGet(key: string): string | null {
@@ -89,6 +90,7 @@ export function loadResume(): ResumeState | null {
 }
 
 export function saveResume(state: ResumeState): void {
+  safeSet(LAST_SAVE_KEY, String(state.saveId));
   safeSet(RESUME_KEY, JSON.stringify(state));
   writeHash(state);
 }
@@ -125,3 +127,10 @@ export function loadApiConfig(): ApiConfig {
 export function saveApiConfig(cfg: ApiConfig): void {
   safeSet(API_KEY, JSON.stringify(cfg));
 }
+
+/** Wave 21：上次存档（回存档页不清，冷开默认直达）；无记录 null */
+export function loadLastSaveId(): number | null {
+  const n = Number(safeGet(LAST_SAVE_KEY));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+export function saveLastSaveId(saveId: number): void { safeSet(LAST_SAVE_KEY, String(saveId)); }

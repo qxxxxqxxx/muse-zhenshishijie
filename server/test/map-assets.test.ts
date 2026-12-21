@@ -6,22 +6,25 @@ import assert from "node:assert/strict";
 import { PLACE_NODE_BY_ID } from "../src/content/places.ts";
 import { DISTRICTS } from "../src/content/map.ts";
 import {
-  compoundTemplateOf, mapAssetKeyForNode, mapAssetKeysForNode, MAP_ASSET_MANIFEST,
+  compoundTemplateOf, mapAssetFallbackKeysForNode, mapAssetKeyForNode, mapAssetKeysForNode,
+  mapCategoryOf, MAP_ASSET_MANIFEST,
 } from "../src/content/mapAssets.ts";
 import { MAP_ASSET_PROMPTS, MAP_STYLE_BIBLE, BUILDING_TEMPLATES } from "../src/content/mapPrompts.ts";
 
-test("大世界九瓦片 + 总览 key", () => {
+test("Wave21 大世界卫星单图 + 九瓦片回退", () => {
   const world = PLACE_NODE_BY_ID["place_world"]!;
-  assert.deepEqual(mapAssetKeysForNode(world),
+  assert.deepEqual(mapAssetKeysForNode(world), ["map_world_satellite"]);
+  assert.equal(mapAssetKeyForNode(world), "map_world_satellite");
+  assert.deepEqual(mapAssetFallbackKeysForNode(world),
     Array.from({ length: 9 }, (_, i) => `map_tile_${i + 1}`));
-  assert.equal(mapAssetKeyForNode(world), "map_overview");
 });
 
 test("七片区区图 key 与片区一一对应", () => {
   for (const d of DISTRICTS) {
     const node = PLACE_NODE_BY_ID[`place_district_${d.id}`]!;
-    assert.deepEqual(mapAssetKeysForNode(node), [`district_map:${d.id}`]);
-    assert.equal(mapAssetKeyForNode(node), `district_map:${d.id}`);
+    assert.deepEqual(mapAssetKeysForNode(node), [`map_district2_${d.id}`]);
+    assert.equal(mapAssetKeyForNode(node), `map_district2_${d.id}`);
+    assert.deepEqual(mapAssetFallbackKeysForNode(node), [`district_map:${d.id}`]);
   }
 });
 
@@ -35,7 +38,8 @@ test("小区按片区档次分图", () => {
   const compounds = Object.values(PLACE_NODE_BY_ID).filter((n) => n.type === "compound");
   assert.equal(compounds.length, 63);
   for (const c of compounds) {
-    assert.deepEqual(mapAssetKeysForNode(c), [`place_map:${compoundTemplateOf(c.districtId)}`]);
+    assert.deepEqual(mapAssetKeysForNode(c), [`place2_map_${compoundTemplateOf(c.districtId)}`]);
+    assert.deepEqual(mapAssetFallbackKeysForNode(c), [`place_map:${compoundTemplateOf(c.districtId)}`]);
   }
 });
 
@@ -45,7 +49,7 @@ test("全部节点都有底图 key 或明确回退（空数组）", () => {
     const keys = mapAssetKeysForNode(node);
     if (keys.length > 0) mapped += 1;
     for (const k of keys) {
-      assert.match(k, /^(map_tile_[1-9]|district_map:[a-z]+|place_map:[a-z_]+)$/);
+      assert.match(k, /^(map_world_satellite|map_district2_[a-z]+|place2_map_[a-z_]+)$/);
     }
   }
   // L0/L1/L2 全覆盖；深层节点至少回退到楼栋/楼层模板
@@ -63,7 +67,7 @@ test("清单条目预算与字段完整，键与映射/提示词对齐", () => {
     if (e.key.startsWith("map_tile_")) assert.ok(e.bytes <= 800_000, `${e.key} 超瓦片预算`);
     else if (e.key.startsWith("district_map:")) assert.ok(e.bytes <= 500_000, `${e.key} 超区图预算`);
     else if (e.key.startsWith("place_map:")) assert.ok(e.bytes <= 350_000, `${e.key} 超小图预算`);
-    assert.ok(MAP_ASSET_PROMPTS[e.key], `${e.key} 缺提示词记录`);
+    if (!/^(map_world_satellite|map_district2_|place2_map_)/.test(e.key)) assert.ok(MAP_ASSET_PROMPTS[e.key], `${e.key} 缺提示词记录`);
   }
   // 九瓦片 + 七区图 + 小地图模板齐全
   for (let i = 1; i <= 9; i += 1) assert.ok(MAP_ASSET_MANIFEST[`map_tile_${i}`]);
@@ -78,4 +82,13 @@ test("风格圣经含无文字要求，提示词全部带风格后缀", () => {
   for (const [key, prompt] of Object.entries(MAP_ASSET_PROMPTS)) {
     assert.ok(prompt.endsWith(MAP_STYLE_BIBLE), `${key} 提示词未带风格圣经`);
   }
+});
+
+test("Wave21 热点分类", () => {
+  assert.equal(mapCategoryOf("compound_shop"), "commercial");
+  assert.equal(mapCategoryOf("compound"), "residential");
+  assert.equal(mapCategoryOf("household_door"), "residential");
+  assert.equal(mapCategoryOf("hospital_place"), "public");
+  assert.equal(mapCategoryOf("bus_stop"), "transport");
+  assert.equal(mapCategoryOf("parking_lot"), "transport");
 });

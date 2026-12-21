@@ -30,7 +30,7 @@ export function MapControls({
       <button aria-label="缩小" onClick={onZoomOut}>
         －
       </button>
-      <button aria-label="定位到我所在片区" onClick={onLocate}>
+      <button aria-label="定位我" onClick={onLocate}>
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3.2" />
           <path d="M12 2.5v3.4M12 18.1v3.4M2.5 12h3.4M18.1 12h3.4" />
@@ -116,7 +116,7 @@ export function CityMap({
             onClick={() => {
               if (pz.wasDragged()) return;
               if (!d.available) {
-                onToast("该片区尚未开放");
+                onToast("未开放");
                 return;
               }
               onDistrict(d);
@@ -139,7 +139,7 @@ export function CityMap({
       <header className="map-top">
         <div className="map-title">
           <h1>临江市</h1>
-          <p>点片区徽标进入片区地图 · 拖动 / 双指缩放</p>
+          <p>点片区进入 · 拖动/缩放</p>
         </div>
       </header>
       <MapControls

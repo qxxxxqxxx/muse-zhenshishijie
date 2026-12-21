@@ -67,7 +67,7 @@ const r = await api.getGoals({ saveId});
 setData(r);
 return r.claimedNow.length > 0
 ? `达成目标：${r.claimedNow.join("、")}，奖励 ¥${r.rewardTotal}`
-: "目标进度已刷新，继续加油。";
+: "目标已刷新";
 })
 }
 >
@@ -107,7 +107,7 @@ onClick={() => setGiftId(g.id)}
 </div>
 {gift && <div className="phone-card-sub">{gift.desc}</div>}
 </>)}
-{data.people.length === 0 && <div className="empty-state">还没有认识的人。</div>}
+{data.people.length === 0 && <div className="empty-state">暂无熟人</div>}
 {data.people.map((p) => (
 <div key={p.npcId} className="meal-row">
 <span className="meal-info">
