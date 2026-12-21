@@ -118,7 +118,7 @@ import {
   settleOverdueFlags,
   sleepPlan,
 } from "./engine/life.ts";
-import { avatarIdOf, generateNpcProfile, type NpcProfile } from "./engine/npc/profile.ts";
+import { avatarIdOf, spriteIdOf, bgIdOf, generateNpcProfile, type NpcProfile } from "./engine/npc/profile.ts";
 import {
   agencyListings,
   allListings,
@@ -177,6 +177,8 @@ import { mapAssetKeyForNode, mapAssetKeysForNode } from "./content/mapAssets.ts"
 import { MAP_ASSET_MANIFEST } from "./content/mapAssetManifest.ts";
 import { MAP_ASSET_PROMPTS } from "./content/mapPrompts.ts";
 import { AVATAR_ASSET_MANIFEST } from "./content/avatarManifest.ts";
+import { SPRITE_ASSET_MANIFEST } from "./content/spriteManifest.ts";
+import { BG_ASSET_MANIFEST } from "./content/bgManifest.ts";
 import { AVATAR_ASSET_PROMPTS } from "./content/avatarPrompts.ts";
 import { buildSceneImagePrompt } from "./content/imagePrompts.ts";
 import {
@@ -1707,6 +1709,9 @@ const storySessionShape = z.object({
     appearanceScore: z.number(),
     glow: z.enum(["green", "blue", "gold"]).nullable(),
     avatarId: z.string(),
+    // Wave 20 只增：galgame 立绘 id（透明 PNG，与头像同槽位）
+    spriteId: z.string(),
+    bgId: z.string(),
   }),
   location: z.object({
     sceneId: z.string(),
@@ -3272,6 +3277,8 @@ export const Actions = {
           authored: z.boolean(),
           tagline: z.string(),
           avatarId: z.string(),
+          spriteId: z.string(),
+          bgId: z.string(),
           role: z.string(),
           pinned: z.boolean(),
           met: z.boolean(),
@@ -3344,6 +3351,8 @@ export const Actions = {
               authored: false,
               tagline: `你的员工·${prof?.name ?? ""}`,
               avatarId: avatarIdOf(save.seed, emp.npcId, profile.gender, profile.age, profile.appearanceScore),
+              spriteId: spriteIdOf(save.seed, emp.npcId, profile.gender, profile.age, profile.appearanceScore),
+              bgId: bgIdOf(save.seed, emp.npcId),
               role: "员工",
               pinned: true,
               met: true,
@@ -3380,6 +3389,8 @@ export const Actions = {
               authored: false,
               tagline: "你的合租室友",
               avatarId: avatarIdOf(save.seed, mate.npcId, mate.gender, mate.age, profile.appearanceScore),
+              spriteId: spriteIdOf(save.seed, mate.npcId, mate.gender, mate.age, profile.appearanceScore),
+              bgId: bgIdOf(save.seed, mate.npcId),
               role: "室友",
               pinned: true,
               met: true,
@@ -5419,6 +5430,8 @@ export const Actions = {
         appearanceScore: z.number(),
         glow: z.enum(["green", "blue", "gold"]).nullable(),
         avatarId: z.string(),
+        spriteId: z.string(),
+        bgId: z.string(),
       }),
       location: z.object({
         sceneId: z.string(),
@@ -5470,6 +5483,8 @@ export const Actions = {
                 appearanceScore: existingScore,
                 glow: glowOf(npc.gender, npc.age, existingScore),
                 avatarId: avatarIdOf(save.seed, npc.id, npc.gender, npc.age, existingScore),
+                spriteId: spriteIdOf(save.seed, npc.id, npc.gender, npc.age, existingScore),
+                bgId: bgIdOf(save.seed, npc.id),
               },
               location: {
                 sceneId: existing.sceneId,
@@ -5562,6 +5577,8 @@ export const Actions = {
           appearanceScore: profile.appearanceScore,
           glow: glowOf(profile.gender, profile.age, profile.appearanceScore),
           avatarId: avatarIdOf(save.seed, targetNpc.id, targetNpc.gender, targetNpc.age, profile.appearanceScore),
+          spriteId: spriteIdOf(save.seed, targetNpc.id, targetNpc.gender, targetNpc.age, profile.appearanceScore),
+          bgId: bgIdOf(save.seed, targetNpc.id),
         },
         location: {
           sceneId,
@@ -5634,6 +5651,8 @@ export const Actions = {
             appearanceScore: activeScore,
             glow: glowOf(npc.gender, npc.age, activeScore),
             avatarId: avatarIdOf(saveRow?.seed ?? "", npc.id, npc.gender, npc.age, activeScore),
+            spriteId: spriteIdOf(saveRow?.seed ?? "", npc.id, npc.gender, npc.age, activeScore),
+            bgId: bgIdOf(saveRow?.seed ?? "", npc.id),
           },
           location: {
             sceneId: session.sceneId,
@@ -7379,6 +7398,112 @@ export const Actions = {
     },
   }),
 
+  importSpriteAsset: defineAction({
+    description:
+      "导入一张 galgame 立绘资产（648 张：2 性别×9 年龄档×36 槽位，九宫格纯色底人像抠图的透明 PNG，与头像同槽位）：assetId 必须在 spriteManifest 清单内，dataBase64 解码后字节数与 sha256 必须与清单一致才落 ctx.blobs 并登记 assets（source=muse）；重复导入同图幂等覆盖、不涨 version。清单外 key 或校验不符直接报错，绝不落库。立绘缺失时前端回退头像/字母占位。",
+    request: z.object({
+      assetId: z.string().trim().min(1).max(120),
+      dataBase64: z.string().min(1).max(2_000_000),
+    }),
+    response: z.object({
+      assetId: z.string(),
+      status: z.literal("ready"),
+      source: z.literal("muse"),
+      version: z.number(),
+      bytes: z.number(),
+    }),
+    async handler(ctx, args): Promise<{
+      assetId: string;
+      status: "ready";
+      source: "muse";
+      version: number;
+      bytes: number;
+    }> {
+      const entry = SPRITE_ASSET_MANIFEST[args.assetId];
+      if (!entry) throw new Error(`立绘资产不在清单内：${args.assetId}`);
+      const bytes = Buffer.from(args.dataBase64, "base64");
+      if (bytes.length !== entry.bytes) {
+        throw new Error(`立绘资产字节数不符：${args.assetId} 收到 ${bytes.length}，清单 ${entry.bytes}`);
+      }
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const sha = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      if (sha !== entry.sha256) {
+        throw new Error(`立绘资产 sha256 不符：${args.assetId}`);
+      }
+      const row = await storeImageAsset(ctx, {
+        assetId: entry.key,
+        source: entry.source,
+        mime: entry.mime,
+        previewBase64: args.dataBase64,
+        width: entry.width,
+        height: entry.height,
+        prompt: null,
+        bumpVersion: false,
+      });
+      ctx.invalidateQueries();
+      return {
+        assetId: entry.key,
+        status: "ready" as const,
+        source: entry.source,
+        version: row.version,
+        bytes: bytes.length,
+      };
+    },
+  }),
+
+  importBgAsset: defineAction({
+    description:
+      "导入一张人物卡背景图资产（90 种，键 bg_01…bg_90，人物卡/立绘卡背景层按 NPC 种子随机选一张）：assetId 必须在 bgManifest 清单内，dataBase64 解码后字节数与 sha256 必须与清单一致才落 ctx.blobs 并登记 assets（source=muse）；重复导入同图幂等覆盖、不涨 version。清单外 key 或校验不符直接报错，绝不落库。缺图时前端回退现有渐变/场景图。",
+    request: z.object({
+      assetId: z.string().trim().min(1).max(120),
+      dataBase64: z.string().min(1).max(2_000_000),
+    }),
+    response: z.object({
+      assetId: z.string(),
+      status: z.literal("ready"),
+      source: z.literal("muse"),
+      version: z.number(),
+      bytes: z.number(),
+    }),
+    async handler(ctx, args): Promise<{
+      assetId: string;
+      status: "ready";
+      source: "muse";
+      version: number;
+      bytes: number;
+    }> {
+      const entry = BG_ASSET_MANIFEST[args.assetId];
+      if (!entry) throw new Error(`背景图资产不在清单内：${args.assetId}`);
+      const bytes = Buffer.from(args.dataBase64, "base64");
+      if (bytes.length !== entry.bytes) {
+        throw new Error(`背景图资产字节数不符：${args.assetId} 收到 ${bytes.length}，清单 ${entry.bytes}`);
+      }
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const sha = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      if (sha !== entry.sha256) {
+        throw new Error(`背景图资产 sha256 不符：${args.assetId}`);
+      }
+      const row = await storeImageAsset(ctx, {
+        assetId: entry.key,
+        source: entry.source,
+        mime: entry.mime,
+        previewBase64: args.dataBase64,
+        width: entry.width,
+        height: entry.height,
+        prompt: entry.sceneName ?? null,
+        bumpVersion: false,
+      });
+      ctx.invalidateQueries();
+      return {
+        assetId: entry.key,
+        status: "ready" as const,
+        source: entry.source,
+        version: row.version,
+        bytes: bytes.length,
+      };
+    },
+  }),
+
   requestSceneImage: defineAction({
     description:
       "请求生成场景专属图（只有玩家手点才调用）：已生成返回 ready；同场景已有 pending/claimed 请求返回 generating 不重复下单；否则入队 ai_requests（kind=image、purpose=scene_bg、1440×1440）等 Muse 钩子生图。",
@@ -7501,6 +7626,8 @@ export const Actions = {
           name: z.string(),
           title: z.string(),
           avatarId: z.string(),
+          spriteId: z.string(),
+          bgId: z.string(),
           lastText: z.string(),
           lastMinuteText: z.string(),
           unread: z.number(),
@@ -7526,6 +7653,8 @@ export const Actions = {
           name: profile.name,
           title: profile.title,
           avatarId: avatarIdOf(save.seed, row.npcId, profile.gender, profile.age, profile.appearanceScore),
+          spriteId: spriteIdOf(save.seed, row.npcId, profile.gender, profile.age, profile.appearanceScore),
+          bgId: bgIdOf(save.seed, row.npcId),
           lastText: last ? last.text : "已加微信，还没聊过",
           lastMinuteText: last ? formatDayTime(chatMinuteOf(last)) : "",
           unread: msgs.filter((m) => m.role === "npc" && m.id > lastReadId).length,
@@ -7541,6 +7670,13 @@ export const Actions = {
     description: "微聊对话记录（按时间升序）；打开即标记已读。",
     request: z.object({ saveId: z.number().int().positive(), npcId: z.string().trim().min(1).max(80) }),
     response: z.object({
+      // Wave 20 只增：对话 NPC 的立绘/头像（galgame 说话人立绘）
+      npc: z.object({
+        npcId: z.string(),
+        name: z.string(),
+        avatarId: z.string(),
+        spriteId: z.string(),
+      }),
       messages: z.array(
         z.object({
           id: z.number(),
@@ -7548,12 +7684,14 @@ export const Actions = {
           text: z.string(),
           minute: z.number(),
           timeText: z.string(),
+          // Wave 20 只增：npc 消息的说话人立绘 id（player 消息为空串）
+          spriteId: z.string(),
         }),
       ),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      await loadSaveAndPlayer(ctx, args.saveId);
+      const { save } = await loadSaveAndPlayer(ctx, args.saveId);
       const msgs = await chatRowsOf(ctx, args.saveId, args.npcId);
       const lastNpc = [...msgs].reverse().find((m) => m.role === "npc");
       if (lastNpc) {
@@ -7573,7 +7711,27 @@ export const Actions = {
           }
         }
       }
-      return { messages: msgs.slice(-100).map(chatMessageView) };
+      const [npcStateRow] = await db
+        .select()
+        .from(schema.npcStates)
+        .where(and(eq(schema.npcStates.saveId, args.saveId), eq(schema.npcStates.npcId, args.npcId)))
+        .limit(1);
+      const npcFlags = parseJson<Record<string, unknown>>(npcStateRow?.flags, {});
+      const npcProfile = generateNpcProfile(save.seed, args.npcId, guessDistrictId(args.npcId, npcFlags));
+      const npcSpriteId = spriteIdOf(save.seed, args.npcId, npcProfile.gender, npcProfile.age, npcProfile.appearanceScore);
+      return {
+        npc: {
+          npcId: args.npcId,
+          name: npcProfile.name,
+          avatarId: avatarIdOf(save.seed, args.npcId, npcProfile.gender, npcProfile.age, npcProfile.appearanceScore),
+          spriteId: npcSpriteId,
+          bgId: bgIdOf(save.seed, args.npcId),
+        },
+        messages: msgs.slice(-100).map((m) => ({
+          ...chatMessageView(m),
+          spriteId: m.role === "npc" ? npcSpriteId : "",
+        })),
+      };
     },
   }),
 

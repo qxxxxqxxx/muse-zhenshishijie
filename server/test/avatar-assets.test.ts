@@ -46,16 +46,21 @@ test("avatarIdOf 映射覆盖全性别全年龄档且命中清单", () => {
     "0_11": 8, "12_14": 13, "15_17": 16, "18_22": 20, "23_29": 26,
     "30_39": 35, "40_49": 45, "50_59": 55, "60plus": 70,
   };
+  // Wave 20 容貌分档：69 分→槽位 01–12、50 分→13–24、30 分→25–36；
+  // 未成年恒普通档 01–12。三档合起来全覆盖 36 槽位。
   for (const g of ["f", "m"]) {
     for (const band of BANDS) {
       const seen = new Set<string>();
-      for (let i = 0; i < 2000; i += 1) {
-        const id = avatarIdOf("seed-wave11", `npc_${g}_${band}_${i}`, g, ages[band]!, 69);
-        assert.match(id, new RegExp(`^av_${g}_${band}_(0[1-9]|[12][0-9]|3[0-6])$`));
-        assert.ok(AVATAR_ASSET_MANIFEST[id], `${id} 不在清单内`);
-        seen.add(id);
+      for (const score of [69, 50, 30]) {
+        for (let i = 0; i < 2000; i += 1) {
+          const id = avatarIdOf("seed-wave11", `npc_${g}_${band}_${i}`, g, ages[band]!, score);
+          assert.match(id, new RegExp(`^av_${g}_${band}_(0[1-9]|[12][0-9]|3[0-6])$`));
+          assert.ok(AVATAR_ASSET_MANIFEST[id], `${id} 不在清单内`);
+          seen.add(id);
+        }
       }
-      assert.equal(seen.size, 36, `${g}/${band} 槽位未全覆盖`);
+      const expected = ages[band]! < 18 ? 12 : 36;
+      assert.equal(seen.size, expected, `${g}/${band} 槽位未全覆盖`);
     }
   }
   // 同 seed+NPC 永远同一张

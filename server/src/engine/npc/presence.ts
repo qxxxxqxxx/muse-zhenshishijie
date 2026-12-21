@@ -8,7 +8,7 @@
 import { mix32, seededRandom, clamp, Rng } from "../rng.ts";
 import { dayIndex, minuteOfDay, isWeekend } from "../time.ts";
 import { SCENES } from "../../content/world.ts";
-import { generateResidentLightBase, avatarIdOf, type ResidentLightBase } from "./profile.ts";
+import { generateResidentLightBase, avatarIdOf, spriteIdOf, bgIdOf, eraNameOf, type ResidentLightBase } from "./profile.ts";
 import {
   SCENE_TYPE_CAPACITY,
   SCENE_CAPACITY_OVERRIDES,
@@ -608,6 +608,10 @@ export interface PresencePerson {
   authored: boolean;
   tagline: string;
   avatarId: string;
+  /** galgame 立绘 id（Wave 20，透明 PNG，与头像同槽位） */
+  spriteId: string;
+  /** 人物卡背景图 id（Wave 20，90 种按种子随机） */
+  bgId: string;
   /** 店员 / 任课教师 / 本班学生 / 住户 / 住宿生 / 访客 等 */
   role: string;
   /** 是否固定名单（必在场） */
@@ -646,6 +650,8 @@ function makePerson(seed: string, light: ResidentLight, role: string, pinned: bo
     authored: light.authored,
     tagline: `${light.trait}·${light.title}`,
     avatarId: avatarIdFor(seed, light),
+    spriteId: spriteIdOf(seed, light.id, light.gender, light.age, light.appearanceScore),
+    bgId: bgIdOf(seed, light.id),
     role,
     pinned,
   };
@@ -734,6 +740,21 @@ export function getScenePresence(seed: string, sceneId: string, absMinute: numbe
   }
   for (const light of chosen) {
     people.push(makePerson(seed, light, "访客", false));
+  }
+
+  // 同场景重名去重（Wave 20 年代名）：非手写者与先到者重名时按 attempt 重抽，至多 8 次。
+  const seenNames = new Set<string>();
+  for (const person of people) {
+    if (seenNames.has(person.name) && !person.authored) {
+      for (let attempt = 1; attempt <= 8; attempt++) {
+        const redrawn = eraNameOf(seed, person.npcId, person.gender, person.age, attempt);
+        if (!seenNames.has(redrawn)) {
+          person.name = redrawn;
+          break;
+        }
+      }
+    }
+    seenNames.add(person.name);
   }
 
   const result: ScenePresenceResult = {

@@ -7,6 +7,7 @@
  */
 import { Rng, mix32 } from "../rng.ts";
 import { DISTRICT_DEFAULT_ROUTE } from "../../content/world.ts";
+import { NAME_POOLS } from "../../content/names.generated.ts";
 
 export interface NpcProfile {
   id: string;
@@ -91,9 +92,24 @@ export function ageBandIndex(age: number): number {
 }
 
 /**
- * 头像模板 id（648 张：2 性别 × 9 年龄档 × 36 槽位）。
- * 用户口径：容貌 70–100 不配图，返回空字符串走默认字母占位（彩光/徽标照常）；
- * 容貌 <70（男性/未成年当前评分为 0）从 36 槽位按 seed+NPC 确定性抽取。
+ * 容貌分档槽位（Wave 20 用户定）：槽位 01–12=容貌 60–69 普通、13–24=40–59 丑、
+ * 25–36=40 以下特别丑，缺陷随分数降低递增；区间内种子随机。
+ * 70+ 不配图/无立绘。未评分者（男性/未成年 appearanceScore=0）用种子伪分
+ * 35–69 选档（不落库、不影响彩光口径）；未成年固定普通档。
+ */
+export function appearanceSlotOf(seed: string, npcId: string, age: number, appearanceScore: number): number {
+  let tierBase = 0;
+  if (age >= 18) {
+    const effective =
+      appearanceScore > 0 ? appearanceScore : 35 + (mix32(seed, npcId, "appearance-tier") % 35);
+    tierBase = effective >= 60 ? 0 : effective >= 40 ? 12 : 24;
+  }
+  return tierBase + (mix32(seed, npcId, "avatar") % 12) + 1;
+}
+
+/**
+ * 头像模板 id（648 张：2 性别 × 9 年龄档 × 36 槽位，按容貌分档选槽位区间）。
+ * 用户口径：容貌 70–100 不配图，返回空字符串走默认字母占位（彩光/徽标照常）。
  */
 export function avatarIdOf(
   seed: string,
@@ -104,8 +120,63 @@ export function avatarIdOf(
 ): string {
   if (appearanceScore >= 70) return "";
   const band = AGE_BAND_IDS[ageBandIndex(age)] ?? "18_22";
-  const slot = (mix32(seed, npcId, "avatar") % 36) + 1;
+  const slot = appearanceSlotOf(seed, npcId, age, appearanceScore);
   return `av_${gender}_${band}_${String(slot).padStart(2, "0")}`;
+}
+
+/**
+ * galgame 立绘 id（Wave 20）：透明 PNG 半身立绘，与头像同性别/年龄档/分档槽位种子，
+ * 故同一 NPC 的头像与立绘是同一个人。70+ 无立绘（返回空串，前端回退占位/彩光）；
+ * 缺图时前端回退头像/占位。
+ */
+export function spriteIdOf(
+  seed: string,
+  npcId: string,
+  gender: string,
+  age: number,
+  appearanceScore = 0,
+): string {
+  if (appearanceScore >= 70) return "";
+  const band = AGE_BAND_IDS[ageBandIndex(age)] ?? "18_22";
+  const slot = appearanceSlotOf(seed, npcId, age, appearanceScore);
+  return `sprite_${gender}_${band}_${String(slot).padStart(2, "0")}`;
+}
+
+/**
+ * 人物卡背景图 id（Wave 20 追加）：90 种背景按 NPC 种子确定性随机选一张，
+ * 同一 NPC 固定不跳变。缺图时前端回退现有渐变/场景图。
+ */
+export function bgIdOf(seed: string, npcId: string): string {
+  const n = (mix32(seed, npcId, "card-bg") % 90) + 1;
+  return `bg_${String(n).padStart(2, "0")}`;
+}
+
+/** 游戏现年（年代名换算基准）。 */
+export const GAME_CURRENT_YEAR = 2026;
+
+/** 年龄 → 出生年代档（姓名库 modern-<年代> 池）：1950s 及以前归 50 档，2020s 归 10 档。 */
+export function nameEraOf(age: number): string {
+  const birthYear = GAME_CURRENT_YEAR - age;
+  if (birthYear < 1960) return "50";
+  if (birthYear < 1970) return "60";
+  if (birthYear < 1980) return "70";
+  if (birthYear < 1990) return "80";
+  if (birthYear < 2000) return "90";
+  if (birthYear < 2010) return "00";
+  return "10";
+}
+
+/**
+ * 按出生年代从姓名库抽名（Wave 20）：85% 年代池、15% 通用池掺抽，
+ * 独立种子流（mix32 seed+npcId+"era-name"+attempt），不扰动档案主 RNG 序列；
+ * attempt>0 供同场景重名去重重抽。手写固定 NPC 不走这里。
+ */
+export function eraNameOf(seed: string, npcId: string, gender: "f" | "m", age: number, attempt = 0): string {
+  // 单次 mix32 拆两段用（索引构建热路径，避免额外 Rng 分配）
+  const h = mix32(seed, npcId, "era-name", attempt);
+  const era = h % 100 < 15 ? "通用" : nameEraOf(age);
+  const pool = NAME_POOLS[`${era}_${gender}`] ?? NAME_POOLS[`通用_${gender}`]!;
+  return pool[Math.floor(h / 100) % pool.length]!;
 }
 
 export function ageBandOf(age: number): AgeBand {
@@ -406,20 +477,20 @@ const DISTRICT_HOME_LABELS: Record<string, string> = {
   liuxi: "柳溪村住处",
 };
 
-function makeName(rng: Rng, gender: "f" | "m"): string {
+function makeName(rng: Rng, seed: string, npcId: string, gender: "f" | "m", age: number): string {
+  // 旧拼名取数保留（只为不扰动后续 trait/容貌/现金的 RNG 序列，结果弃用）；
+  // 实际姓名按出生年代从姓名库抽（eraNameOf 独立种子流）。
   const surnames = gender === "f" ? FEMALE_SURNAMES : MALE_SURNAMES;
   const given = gender === "f" ? FEMALE_GIVEN : MALE_GIVEN;
   const chars = gender === "f" ? FEMALE_CHARS : MALE_CHARS;
-  const surname = surnames[Math.floor(rng.next() * surnames.length)]!;
-  let givenName: string;
+  void surnames[Math.floor(rng.next() * surnames.length)];
   if (rng.next() < 0.55) {
-    givenName = given[Math.floor(rng.next() * given.length)]!;
+    void given[Math.floor(rng.next() * given.length)];
   } else {
-    const a = chars[Math.floor(rng.next() * chars.length)]!;
-    const b = chars[Math.floor(rng.next() * chars.length)]!;
-    givenName = a === b ? a : a + b;
+    void chars[Math.floor(rng.next() * chars.length)];
+    void chars[Math.floor(rng.next() * chars.length)];
   }
-  return `${surname}${givenName}`;
+  return eraNameOf(seed, npcId, gender, age);
 }
 
 export interface ResidentLightBase {
@@ -474,7 +545,7 @@ export function generateResidentLightBase(seed: string, npcId: string, districtI
     age = band.min + Math.floor(rng.next() * (band.max - band.min + 1));
     title = legacyTitleFor(age, gender, rng.next()).title;
   }
-  const name = makeName(rng, gender);
+  const name = makeName(rng, seed, npcId, gender, age);
   const traitPool = gender === "f" ? TRAIT_TAGS_F : TRAIT_TAGS_M;
   const trait = traitPool[Math.floor(rng.next() * traitPool.length)]!;
   let appearanceScore = 0;
@@ -538,7 +609,7 @@ export function generateNpcProfile(seed: string, npcId: string, districtId: stri
     titleInfo = legacyTitleFor(age, gender, rng.next());
   }
 
-  const name = makeName(rng, gender);
+  const name = makeName(rng, seed, npcId, gender, age);
 
   const traitPool = gender === "f" ? TRAIT_TAGS_F : TRAIT_TAGS_M;
   const trait = traitPool[Math.floor(rng.next() * traitPool.length)]!;

@@ -3,11 +3,17 @@
  * 完整实现：状态/背包/名册/相册/钱包/日程/设置与存档；Wave 2 车辆、Wave 5 微聊完整实现。
  * 状态源在 App.tsx，这里通过 props 注入 saveId/game 与刷新回调。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, type ApiResponse } from "../api";
 import { backdropOf } from "../backdrops";
 import { NeedBar, fmtClockOfDay, fmtMinute, glowClass, initialOf, paletteClass } from "../life";
 import { clearImageCache, imageCacheStats, useAssetImage } from "../imageCache";
+import {
+  DIALOG_OPACITY_MAX,
+  DIALOG_OPACITY_MIN,
+  saveDialogOpacity,
+  useDialogOpacity,
+} from "../dialogPrefs";
 import { BossApp, BusinessApp, FeedApp, WorkApp } from "./WorkApps";
 import { HousingCard, RentApp } from "./RentApp";
 import { GoalsCard, RelationshipsCard } from "./LifeApp";
@@ -127,6 +133,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
     }
   });
   const wallpaperUrl = useAssetImage(`phone_wallpaper_${wallpaperIdx + 1}`);
+  const dialogOpacity = useDialogOpacity();
 
   useEffect(() => {
     if (app !== "settings") return;
@@ -151,6 +158,8 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
   // 微聊（Wave 5）
   const [chats, setChats] = useState<ChatListView | null>(null);
   const [chatNpc, setChatNpc] = useState<ChatRow | null>(null);
+  const chatSpriteUrl = useAssetImage(chatNpc?.spriteId ?? "");
+  const chatBgUrl = useAssetImage(chatNpc?.bgId ?? "");
   const [chatMsgs, setChatMsgs] = useState<ChatMsg[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatTyping, setChatTyping] = useState(false);
@@ -396,7 +405,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
       const sent = await api.sendChatMessage({ saveId, npcId, text });
       setChatMsgs((prev) => [
         ...prev,
-        { id: sent.messageId, role: "player" as const, text, minute: p.gameMinute, timeText: p.timeText },
+        { id: sent.messageId, role: "player" as const, text, minute: p.gameMinute, timeText: p.timeText, spriteId: "" },
       ]);
       setChatTyping(true);
       const deadline = Date.now() + 60_000;
@@ -1214,7 +1223,24 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
         )}
 
         {app === "chat" && chatNpc && (
-          <main className="phone-sub chat-page">
+          <main
+            className="phone-sub chat-page"
+            style={{ "--dialog-opacity": dialogOpacity } as CSSProperties}
+          >
+            {(chatBgUrl || chatSpriteUrl) && (
+              <div className="chat-gal-stage" aria-hidden="true">
+                {chatBgUrl && <img className="chat-gal-bg" src={chatBgUrl} alt="" draggable={false} />}
+                {chatSpriteUrl && (
+                  <img
+                    className={`chat-gal-sprite ${chatTyping ? "speaking" : ""}`}
+                    src={chatSpriteUrl}
+                    alt=""
+                    draggable={false}
+                  />
+                )}
+                <span className="chat-gal-nameplate">{chatNpc.name}</span>
+              </div>
+            )}
             <div className="chat-scroll" ref={chatScrollRef}>
               {chatMsgs.length === 0 && (
                 <div className="empty-state">和{chatNpc.name}打个招呼吧。</div>
@@ -1368,6 +1394,32 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                     {game.settings.adultMode ? "关闭成人模式" : "开启成人模式"}
                   </button>
                 )}
+              </div>
+            </section>
+            <section className="phone-card">
+              <div className="phone-card-title">对话框透明度</div>
+              <div className="phone-card-sub">
+                剧情与微聊对话框的底色透明度，当前 {Math.round(dialogOpacity * 100)}%。拖动即时预览，自动保存到本机。
+              </div>
+              <div
+                className="dialogue-box narrator dialog-opacity-preview"
+                style={{ "--dialog-opacity": dialogOpacity } as CSSProperties}
+              >
+                <div className="dialogue-nameplate">预览</div>
+                <div className="dialogue-text">「这样看着舒服吗？」</div>
+              </div>
+              <div className="range-field dialog-opacity-range">
+                <span>透</span>
+                <input
+                  type="range"
+                  min={DIALOG_OPACITY_MIN}
+                  max={DIALOG_OPACITY_MAX}
+                  step={0.01}
+                  value={dialogOpacity}
+                  aria-label="对话框透明度"
+                  onChange={(e) => saveDialogOpacity(Number(e.target.value))}
+                />
+                <span>实</span>
               </div>
             </section>
             <section className="phone-card">

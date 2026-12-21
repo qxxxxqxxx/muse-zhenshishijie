@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, type ApiResponse } from "./api";
 import { backdropOf, landingBackdrop, timeOfDay } from "./backdrops";
 import { callCustomAi, testCustomAi, type ApiConfig } from "./directAi";
@@ -17,6 +17,7 @@ import {
 import { PhoneShell } from "./phone/PhoneShell";
 import { cacheImageFromUrl, getCachedImageUrl, putCachedImage, useAssetImage } from "./imageCache";
 import { MapNodeView, type MapNodeViewData } from "./map/MapNodeView";
+import { useDialogOpacity } from "./dialogPrefs";
 import { CombatStage, type CombatView } from "./combat/CombatStage";
 import type { MapViewState } from "./map/usePanZoom";
 
@@ -155,6 +156,13 @@ function AvatarImg({ avatarId, className }: { avatarId: string; className: strin
   const url = useAssetImage(avatarId);
   if (!avatarId || !url) return null;
   return <img className={className} src={url} alt="" draggable={false} />;
+}
+
+/** 人物卡背景层（Wave 20）：90 种背景按 NPC 种子随机，缺图回退卡片渐变 */
+function CardBgImg({ bgId }: { bgId: string }) {
+  const url = useAssetImage(bgId);
+  if (!bgId || !url) return null;
+  return <img className="card-bg-img" src={url} alt="" draggable={false} />;
 }
 
 // ---------------------------------------------------------------------------
@@ -395,6 +403,10 @@ export function App() {
     url: string | null;
   }>({ sceneId: "", status: "idle", url: null });
   const sceneImgPollRef = useRef<number | null>(null);
+  // Wave 20：对话框透明度（设置 App 调节）+ 说话人立绘/背景图
+  const dialogOpacity = useDialogOpacity();
+  const spriteUrl = useAssetImage(story?.npc.spriteId ?? "");
+  const npcBgUrl = useAssetImage(story?.npc.bgId ?? "");
 
   const apiCfgRef = useRef(apiCfg);
   apiCfgRef.current = apiCfg;
@@ -1528,6 +1540,7 @@ export function App() {
                   onClick={() => enterStory(person.npcId)}
                   aria-label={`${person.name}，${person.age}岁，${person.title}`}
                 >
+                  <CardBgImg bgId={person.bgId} />
                   <span className="portrait">{initialOf(person.name)}</span>
                   <AvatarImg avatarId={person.avatarId} className="portrait-img" />
                   {person.appearanceScore > 0 && (
@@ -1809,7 +1822,7 @@ export function App() {
         <Backdrop
           sceneId={story.location.sceneId}
           minute={displayMinute}
-          imageUrl={sceneImg.sceneId === story.location.sceneId ? sceneImg.url : null}
+          imageUrl={sceneImg.sceneId === story.location.sceneId && sceneImg.url ? sceneImg.url : npcBgUrl}
         />
 
         <header className="story-topbar">
@@ -1834,22 +1847,28 @@ export function App() {
 
         <main className="stage-main" onClick={advancePlay}>
           <div className="stage-center">
-            <div
-              className={`standee ${paletteClass(story.npc.id)} ${glowClass(story.npc.glow)} ${npcSpeaking ? "speaking" : ""} ${
-                portraitDim ? "dim" : ""
-              }`}
-            >
-              <span className="standee-letter">{initialOf(story.npc.name)}</span>
-              <AvatarImg avatarId={story.npc.avatarId} className="standee-img" />
-              <div className="standee-plate">
-                <b>{story.npc.name}</b>
-                <span>
-                  {story.npc.title} · {story.npc.age}岁
-                  {story.npc.appearanceScore > 0 ? ` · 容貌 ${story.npc.appearanceScore}` : ""}
-                </span>
-                {story.npc.tags.length > 0 && <em>{story.npc.tags.slice(0, 3).join(" / ")}</em>}
+            {spriteUrl ? (
+              <div className={`gal-sprite-wrap ${glowClass(story.npc.glow)} ${npcSpeaking ? "speaking" : ""} ${portraitDim ? "dim" : ""}`}>
+                <img className="gal-sprite" src={spriteUrl} alt="" draggable={false} />
               </div>
-            </div>
+            ) : (
+              <div
+                className={`standee ${paletteClass(story.npc.id)} ${glowClass(story.npc.glow)} ${npcSpeaking ? "speaking" : ""} ${
+                  portraitDim ? "dim" : ""
+                }`}
+              >
+                <span className="standee-letter">{initialOf(story.npc.name)}</span>
+                <AvatarImg avatarId={story.npc.avatarId} className="standee-img" />
+                <div className="standee-plate">
+                  <b>{story.npc.name}</b>
+                  <span>
+                    {story.npc.title} · {story.npc.age}岁
+                    {story.npc.appearanceScore > 0 ? ` · 容貌 ${story.npc.appearanceScore}` : ""}
+                  </span>
+                  {story.npc.tags.length > 0 && <em>{story.npc.tags.slice(0, 3).join(" / ")}</em>}
+                </div>
+              </div>
+            )}
           </div>
 
           {livePending && (
@@ -1869,7 +1888,7 @@ export function App() {
           )}
 
           {!livePending && play && currentSeg && (
-            <section className={`dialogue-box ${speaker}`}>
+            <section className={`dialogue-box ${speaker}`} style={{ "--dialog-opacity": dialogOpacity } as CSSProperties}>
               <div className={`dialogue-nameplate ${speaker === "npc" ? "" : speaker}`}>
                 {nameLabel}
                 {currentSeg.emotion && <span className="emo">{currentSeg.emotion}</span>}
@@ -1892,7 +1911,7 @@ export function App() {
           )}
 
           {!livePending && !play && (
-            <section className="dialogue-box narrator">
+            <section className="dialogue-box narrator" style={{ "--dialog-opacity": dialogOpacity } as CSSProperties}>
               <div className="dialogue-nameplate narrator">场景</div>
               <div className="dialogue-text">{introText}</div>
               {card && !stageDone && (
