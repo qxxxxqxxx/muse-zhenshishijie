@@ -31,6 +31,11 @@ export function usePanZoom(opts: PanZoomOptions) {
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const pinchRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
   const movedRef = useRef(0);
+  // Wave 25 性能：rAF 合并 + 手势中只做 transform + 名牌尺寸缓存（消除每帧 offsetWidth 重排）
+  const rafRef = useRef(0);
+  const layoutAtRef = useRef(0);
+  const layoutTierRef = useRef(-1);
+  const sizeCacheRef = useRef(new WeakMap<HTMLElement, { w: number; h: number }>());
   const optsRef = useRef(opts);
   optsRef.current = opts;
 
@@ -44,7 +49,7 @@ export function usePanZoom(opts: PanZoomOptions) {
     v.ty = ws <= vh ? (vh - ws) / 2 : Math.min(0, Math.max(vh - ws, v.ty));
   }, []);
 
-  const apply = useCallback(() => {
+  const apply = useCallback((forceLayout = false) => {
     clampView();
     const { world } = sizeRef.current;
     const v = viewRef.current;
@@ -62,34 +67,71 @@ export function usePanZoom(opts: PanZoomOptions) {
         const my = Number(el.dataset.my ?? 0.5);
         el.style.transform = `translate(${v.tx + mx * ws}px, ${v.ty + my * ws}px) translate(-50%, -50%)`;
       }
-      // Wave 19 标签碰撞避让：按优先级贪心保留不重叠标签，其余降圆点（仍可点）
+      // Wave 25 名牌分级 + 性能：手势中（多指/拖动）只更新 transform，
+      // 名牌避让布局节流 140ms、缩放档位变化或手势结束时才重算
       const els = Array.from(labelsEl.children) as HTMLElement[];
-      if (els.length > 12) {
-        const sorted = [...els].sort(
-          (a, b) => Number(a.dataset.prio ?? 3) - Number(b.dataset.prio ?? 3),
-        );
-        const kept: { x: number; y: number; w: number; h: number }[] = [];
-        for (const el of sorted) {
-          el.classList.remove("dot-only");
-          const mx = Number(el.dataset.mx ?? 0.5);
-          const my = Number(el.dataset.my ?? 0.5);
-          const cx = v.tx + mx * ws;
-          const cy = v.ty + my * ws;
-          const w = Math.min(el.offsetWidth || 90, 150);
-          const h = el.offsetHeight || 28;
-          const box = { x: cx - w / 2, y: cy - h / 2, w, h };
+      const { vw } = sizeRef.current;
+      const tier = v.scale < 1.35 ? 0 : v.scale < 2.1 ? 1 : 2; // 远/中/近
+      const now = performance.now();
+      const gesturing = pointersRef.current.size > 0;
+      if (!forceLayout && gesturing && tier === layoutTierRef.current && now - layoutAtRef.current < 140) return;
+      layoutAtRef.current = now;
+      layoutTierRef.current = tier;
+      labelsEl.dataset.zoomTier = String(tier);
+      const sorted = [...els].sort(
+        (a, b) => Number(a.dataset.prio ?? 3) - Number(b.dataset.prio ?? 3),
+      );
+      const kept: { x: number; y: number; w: number; h: number }[] = [];
+      for (const el of sorted) {
+        el.classList.remove("dot-only");
+        el.style.setProperty("--shift", "0px");
+        const mx = Number(el.dataset.mx ?? 0.5);
+        const my = Number(el.dataset.my ?? 0.5);
+        const cx = v.tx + mx * ws;
+        const cy = v.ty + my * ws;
+        const prio = Number(el.dataset.prio ?? 3);
+        const force = el.classList.contains("sel") || el.classList.contains("here");
+        // 分级门槛：远 prio<=1、中 prio<=2、近全部（热点少时全显）
+        const tierOk = els.length <= 14 || force || prio <= tier + 1;
+        if (!tierOk) {
+          el.classList.add("dot-only");
+          continue;
+        }
+        let cached = sizeCacheRef.current.get(el);
+        if (!cached) {
+          cached = { w: el.offsetWidth || 110, h: el.offsetHeight || 34 };
+          sizeCacheRef.current.set(el, cached);
+        }
+        const w = Math.max(64, Math.min(cached.w, 196));
+        const h = cached.h;
+        // 边缘收边：气泡不出屏
+        const edge = Math.max(6 + w / 2 - cx, Math.min(0, vw - 6 - w / 2 - cx));
+        el.style.setProperty("--edge", `${edge}px`);
+        let placed = false;
+        for (const shift of [0, -h - 6, h + 6, -2 * (h + 6)]) {
+          const box = { x: cx + edge - w / 2, y: cy + shift - h / 2, w, h };
           const hit = kept.some(
             (k) => box.x < k.x + k.w + 4 && box.x + box.w + 4 > k.x && box.y < k.y + k.h + 3 && box.y + box.h + 3 > k.y,
           );
-          if (hit && !el.classList.contains("sel") && !el.classList.contains("here")) {
-            el.classList.add("dot-only");
-          } else {
+          if (!hit || force) {
+            el.style.setProperty("--shift", `${shift}px`);
             kept.push(box);
+            placed = true;
+            break;
           }
         }
+        if (!placed) el.classList.add("dot-only");
       }
     }
   }, [clampView]);
+
+  const schedule = useCallback(() => {
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0;
+      apply();
+    });
+  }, [apply]);
 
   const emit = useCallback(() => {
     optsRef.current.onViewChange?.({ ...viewRef.current });
@@ -195,7 +237,7 @@ export function usePanZoom(opts: PanZoomOptions) {
         movedRef.current += Math.abs(dx) + Math.abs(dy);
         v.tx += dx;
         v.ty += dy;
-        apply();
+        schedule();
       } else if (pointersRef.current.size === 2 && pinchRef.current) {
         const [a, b] = Array.from(pointersRef.current.values());
         const dist = Math.hypot(a!.x - b!.x, a!.y - b!.y);
@@ -207,7 +249,7 @@ export function usePanZoom(opts: PanZoomOptions) {
           zoomAt(midX - rect.left, midY - rect.top, v.scale * (dist / pinchRef.current.dist));
           v.tx += midX - pinchRef.current.midX;
           v.ty += midY - pinchRef.current.midY;
-          apply();
+          schedule();
         }
         pinchRef.current = { dist, midX, midY };
       }
@@ -219,9 +261,12 @@ export function usePanZoom(opts: PanZoomOptions) {
     (e: React.PointerEvent) => {
       pointersRef.current.delete(e.pointerId);
       if (pointersRef.current.size < 2) pinchRef.current = null;
-      if (pointersRef.current.size === 0) emit();
+      if (pointersRef.current.size === 0) {
+        apply(true);
+        emit();
+      }
     },
-    [emit],
+    [apply, emit],
   );
 
   const onDoubleClick = useCallback(

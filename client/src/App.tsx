@@ -287,7 +287,7 @@ function ApiSheet({ initial, onSave, onClose }: { initial: ApiConfig; onSave: (c
         {testResult && <div className={`test-result ${testResult.ok ? "ok" : "err"}`}>{testResult.message}</div>}
 
         <div className="api-note">
-          <b>说明：</b>密钥只存在本机浏览器（localStorage），不会上传到服务器或写进代码。启用后每回合由页面认领 AI 任务并直连上面的接口，返回内容仍会交给服务端校验与记账；调用失败/超时会自动交回 Muse 队列，不会卡住剧情。如果浏览器提示跨域（CORS）被拦截，请改用支持浏览器直连的接口或中转地址，或关闭此项继续使用 Muse 内置 AI。
+          <b>说明：</b>密钥只存本机浏览器，不上传。失败自动交回 Muse 队列；跨域被拦截时换支持直连的接口或关闭此项。
         </div>
 
         <div className="sheet-actions">

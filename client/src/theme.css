@@ -3927,3 +3927,75 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
 .stage-center { position: relative; }
 .combat-card-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
 .combat-card-sprite { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: bottom center; z-index: 1; filter: drop-shadow(0 10px 16px rgba(60,36,14,.3)); }
+
+/* ===== Wave 25：铃铛/头像不重叠 + HUD 清晰 + 名牌分级 ===== */
+.scene-top-clean { display: flex; align-items: center; gap: 10px; justify-content: initial; }
+.scene-top-clean .scene-title { flex: 1; min-width: 0; text-align: center; }
+.scene-top-clean .scene-hero { flex: none; }
+.scene-top-clean .scene-bell {
+  position: static; transform: none; flex: none;
+  width: 44px; height: 44px;
+}
+.hud-bar { background: rgba(255, 252, 247, 0.92); padding: 9px 12px; gap: 9px; }
+.hud-item svg { width: 21px; height: 21px; stroke-width: 2.1; }
+.hud-money b { font-size: 17px; font-weight: 850; letter-spacing: 0.2px; font-variant-numeric: tabular-nums; }
+.hud-meta b { font-size: 15.5px; font-weight: 850; color: #241c14; }
+.hud-track { height: 7px; background-color: rgba(90, 70, 50, 0.22); }
+/* 名牌完整显示：长名两行、不截断，错位/收边由 --shift/--edge 驱动 */
+.map-bubble {
+  max-width: 196px; white-space: normal; text-align: center;
+  line-height: 1.28; font-size: 12.5px; font-weight: 720;
+  transform: translate(var(--edge, 0px), var(--shift, 0px));
+}
+.map-bubble-name { overflow: visible; text-overflow: clip; word-break: break-all; }
+.map-pointer { transform: translate(var(--edge, 0px), var(--shift, 0px)); }
+.map-hotspot { min-width: 44px; min-height: 44px; justify-content: flex-end; }
+.map-hotspot .map-dot { width: 10px; height: 10px; border-width: 3px; box-shadow: 0 2px 8px rgba(72,46,20,0.35); }
+.map-dot-icon { display: none; }
+/* 降级大圆点：分类色底+白图标+白边阴影，看得清点得准 */
+.map-hotspot.dot-only { padding: 9px; }
+.map-hotspot.dot-only .map-dot { display: none; }
+.map-hotspot.dot-only .map-dot-icon {
+  display: grid; place-items: center;
+  width: 27px; height: 27px; border-radius: 50%;
+  background: #8a7a66; color: #fff;
+  border: 2.5px solid #fff;
+  box-shadow: 0 4px 14px rgba(72,46,20,0.4);
+}
+.map-hotspot.dot-only.cat-commercial .map-dot-icon { background: #c25e2e; }
+.map-hotspot.dot-only.cat-residential .map-dot-icon { background: #5d7d4a; }
+.map-hotspot.dot-only.cat-public .map-dot-icon { background: #4a6d8c; }
+.map-hotspot.dot-only.cat-transport .map-dot-icon { background: #7a5c9e; }
+.map-hotspot.dot-only .map-cat-icon { color: #fff; width: 15px; height: 15px; }
+.map-hotspot.dot-only.enterable .map-dot-icon { outline: 2px solid var(--accent); outline-offset: 1.5px; }
+
+/* Wave 25 地图 UI 精简 + 缩放合成层 */
+.map-world { will-change: transform; }
+.map-asset-img { image-rendering: auto; }
+.map-label-pos { will-change: transform; }
+.map-top-slim { padding: 8px 10px; gap: 8px; }
+.map-title-slim { padding: 7px 14px; border-radius: 999px; display: flex; align-items: baseline; gap: 8px; }
+.map-title-slim h1 { font-size: 16px; margin: 0; }
+.map-title-slim p { font-size: 11.5px; margin: 0; opacity: 0.75; white-space: nowrap; }
+.map-controls-slim { gap: 0; }
+.map-controls-slim button { width: 38px; height: 38px; }
+.map-card-slim { padding: 12px 14px; border-radius: 18px; }
+.map-card-slim .map-card-info b { font-size: 15.5px; }
+.map-card-slim .map-card-info span { font-size: 12px; }
+.map-card-x-out {
+  position: absolute; top: -14px; right: -6px; z-index: 3;
+  width: 34px; height: 34px; border-radius: 50%;
+  background: rgba(255,252,247,0.97); border: 1px solid var(--line);
+  box-shadow: 0 6px 18px rgba(72,46,20,0.3);
+  font-size: 17px; line-height: 1; display: grid; place-items: center;
+}
+.map-card { overflow: visible; }
+
+/* Wave 25 地图拖拽不回弹：浮层固定、标签/世界层无 transform 过渡、边界硬停 */
+.map-screen { overscroll-behavior: none; touch-action: none; }
+.map-world, .map-label-pos, .map-hotspot, .map-bubble, .map-pointer,
+.map-top, .map-breadcrumb, .map-card, .map-controls, .map-filter {
+  transition: none !important;
+  animation: none;
+}
+.map-top, .map-breadcrumb, .map-card, .map-controls, .map-filter { position: absolute; }

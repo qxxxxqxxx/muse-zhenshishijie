@@ -10,10 +10,11 @@ import { PLACE_NODE_BY_ID, type PlaceNode } from "./places.ts";
 import { MAP_ASSET_MANIFEST as MANIFEST_V1 } from "./mapAssetManifest.ts";
 import { MAP_ASSET_MANIFEST2 } from "./mapAssetManifest2.ts";
 import { COMPOUND_MANIFEST } from "./compoundManifest.ts";
+import { INTERIOR_MANIFEST } from "./interiorManifest.ts";
 import { compoundTierOf } from "../engine/rent.ts";
 
 /** Wave 21/24：新清单合并进总清单，importMapAsset 通道复用（新键校验同口径） */
-export const MAP_ASSET_MANIFEST = { ...MANIFEST_V1, ...MAP_ASSET_MANIFEST2, ...COMPOUND_MANIFEST };
+export const MAP_ASSET_MANIFEST = { ...MANIFEST_V1, ...MAP_ASSET_MANIFEST2, ...COMPOUND_MANIFEST, ...INTERIOR_MANIFEST };
 export type { MapAssetManifestEntry } from "./mapAssetManifest.ts";
 
 /** 小区档次模板（按片区） */
@@ -145,11 +146,29 @@ export function mapAssetKeysForNode(node: PlaceNode): string[] {
   if (node.level === 1) return node.districtId ? [`map_district2_${node.districtId}`] : [];
   const compoundKey = compoundMapKeyForNode(node);
   if (compoundKey) return [compoundKey];
+  const interior = INTERIOR_TEMPLATE[node.type];
+  if (interior) return [interior];
   const old = mapAssetFallbackKeysForNode(node)[0];
   if (!old) return [];
   const template = old.replace(/^place_map:/, "").replace(/^place2_map_/, "");
   return [`place2_map_${template}`];
 }
+
+/**
+ * Wave 25 建筑内视地图：小建筑/内部节点用近距离内景模板，
+ * 不再套商业街街区图（超市货架/酒店大堂/图书馆阅览/仓库/体育馆/药店/便利店/餐馆/银行）。
+ */
+export const INTERIOR_TEMPLATE: Record<string, string> = {
+  supermarket: "interior_map_supermarket",
+  hotel: "interior_map_hotel", hotel_place: "interior_map_hotel",
+  library: "interior_map_library", library_place: "interior_map_library",
+  logistics: "interior_map_warehouse", logistics_place: "interior_map_warehouse",
+  stadium: "interior_map_stadium", stadium_place: "interior_map_stadium",
+  pharmacy: "interior_map_pharmacy",
+  convenience_store: "interior_map_convenience", compound_shop: "interior_map_convenience",
+  restaurant: "interior_map_restaurant", canteen: "interior_map_restaurant",
+  bank: "interior_map_bank",
+};
 
 /** 主资产 key（Wave 21 新图 key；无映射 null） */
 export function mapAssetKeyForNode(node: PlaceNode): string | null {

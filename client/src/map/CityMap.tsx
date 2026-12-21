@@ -13,23 +13,10 @@ import { usePanZoom, type MapViewState } from "./usePanZoom";
 export type CityMapView = ApiResponse<typeof api, "getCityMap">;
 export type DistrictRow = CityMapView["districts"][number];
 
-export function MapControls({
-  onZoomIn,
-  onZoomOut,
-  onLocate,
-}: {
-  onZoomIn: () => void;
-  onZoomOut: () => void;
-  onLocate: () => void;
-}) {
+/** Wave 25：去掉 +/− 缩放按钮（手势缩放），只留极小定位钮 */
+export function MapControls({ onLocate }: { onLocate: () => void }) {
   return (
-    <div className="map-controls">
-      <button aria-label="放大" onClick={onZoomIn}>
-        ＋
-      </button>
-      <button aria-label="缩小" onClick={onZoomOut}>
-        －
-      </button>
+    <div className="map-controls map-controls-slim">
       <button aria-label="定位我" onClick={onLocate}>
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3.2" />
@@ -60,7 +47,7 @@ function CityTile({ tile, visible, onUrl }: { tile: number; visible: boolean; on
     if (url) onUrl(url);
   }, [url, onUrl]);
   if (!url || !visible) return <span className="map-tile" />;
-  return <img className="map-tile map-asset-img" src={url} alt="" draggable={false} />;
+  return <img className="map-tile map-asset-img" src={url} alt="" draggable={false} decoding="async" />;
 }
 
 export function CityMap({
@@ -94,7 +81,7 @@ export function CityMap({
       <div className="map-world" ref={pz.worldRef}>
         <CityFallbackSvg districts={data.districts} />
         {overviewUrl ? (
-          <img className="map-asset-fill map-asset-img" src={overviewUrl} alt="" draggable={false} />
+          <img className="map-asset-fill map-asset-img" src={overviewUrl} alt="" draggable={false} decoding="async" />
         ) : (
           <CityTileLayer />
         )}
@@ -136,17 +123,12 @@ export function CityMap({
           </button>
         ))}
       </div>
-      <header className="map-top">
-        <div className="map-title">
+      <header className="map-top map-top-slim">
+        <div className="map-title map-title-slim">
           <h1>临江市</h1>
-          <p>点片区进入 · 拖动/缩放</p>
         </div>
       </header>
-      <MapControls
-        onZoomIn={() => pz.zoomBy(1.45)}
-        onZoomOut={() => pz.zoomBy(1 / 1.45)}
-        onLocate={pz.locate}
-      />
+      <MapControls onLocate={pz.locate} />
     </div>
   );
 }

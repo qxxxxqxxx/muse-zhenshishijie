@@ -185,7 +185,7 @@ function CategoryIcon({ category }: { category: string }) {
 function MapSingleImage({ assetKey }: { assetKey: string }) {
   const url = useAssetImage(assetKey);
   if (!url) return null;
-  return <img className="map-asset-fill map-asset-img" src={url} alt="" draggable={false} />;
+  return <img className="map-asset-fill map-asset-img" src={url} alt="" draggable={false} decoding="async" />;
 }
 
 function MapTileLayer({ keys }: { keys: string[] }) {
@@ -211,7 +211,7 @@ function MapTile({ assetKey, visible, onUrl }: { assetKey: string; visible: bool
     if (url) onUrl(url);
   }, [url, onUrl]);
   if (!url || !visible) return <span className="map-tile" />;
-  return <img className="map-tile map-asset-img" src={url} alt="" draggable={false} />;
+  return <img className="map-tile map-asset-img" src={url} alt="" draggable={false} decoding="async" />;
 }
 
 export function MapNodeView({
@@ -243,7 +243,6 @@ export function MapNodeView({
     focus: current ? { x: current.x, y: current.y } : null,
     onViewChange,
   });
-  const isWorld = data.node.level === 0;
 
   return (
     <div className="map-screen" ref={pz.viewportRef} {...pz.handlers}>
@@ -277,10 +276,13 @@ export function MapNodeView({
             </span>
             <i className="map-pointer" aria-hidden="true" />
             <i className="map-dot" />
+            <span className="map-dot-icon" aria-hidden="true">
+              <CategoryIcon category={child.category} />
+            </span>
           </button>
         ))}
       </div>
-      <header className="map-top">
+      <header className="map-top map-top-slim">
         <button
           className="icon-btn"
           onClick={() => (data.parent ? onOpenNode(data.parent.id) : onClose())}
@@ -290,16 +292,10 @@ export function MapNodeView({
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </button>
-        <div className="map-title">
+        <div className="map-title map-title-slim">
           <h1>{data.node.name}</h1>
-          <p>
-            {MAP_TYPE_LABELS[data.node.type] ?? data.node.type} · {data.children.length} 个地点 ·
-            点名牌查看{isWorld ? "" : "，可逐层进入"}
-          </p>
+          <p>{data.children.length} 地点</p>
         </div>
-        <button className="icon-btn map-close-btn" onClick={onClose} aria-label="关闭地图">
-          ×
-        </button>
       </header>
       <nav className="map-breadcrumb" aria-label="地图路径">
         {data.breadcrumb.slice(0, -1).map((crumb, i) => (
@@ -314,32 +310,24 @@ export function MapNodeView({
           </span>
         ))}
       </nav>
-      <MapControls
-        onZoomIn={() => pz.zoomBy(1.4)}
-        onZoomOut={() => pz.zoomBy(1 / 1.4)}
-        onLocate={pz.locate}
-      />
+      <MapControls onLocate={pz.locate} />
       {selected && (
-        <div className="map-card">
-          <button className="map-card-x" onClick={() => setSelected(null)} aria-label="关闭">
+        <div className="map-card map-card-slim">
+          <button className="map-card-x map-card-x-out" onClick={() => setSelected(null)} aria-label="关闭">
             ×
           </button>
           <div className="map-card-info">
             <b>{selected.name}</b>
             <span>
               {MAP_TYPE_LABELS[selected.type] ?? selected.type}
-              {selected.current
-                ? " · 你在这里"
-                : selected.visited
-                  ? " · 到访过"
-                  : " · 还没去过"}
-              {selected.minutes !== null && selected.minutes > 0 ? ` · 步行约 ${selected.minutes} 分钟` : ""}
+              {selected.current ? " · 在这里" : selected.visited ? " · 到访过" : ""}
+              {selected.minutes !== null && selected.minutes > 0 ? ` · 步行 ${selected.minutes} 分` : ""}
             </span>
           </div>
           <div className="map-card-actions">
             {selected.hasChildren && (
               <button className="btn-ghost map-go" disabled={busy} onClick={() => onOpenNode(selected.nodeId)}>
-                进入下层
+                进入
               </button>
             )}
             {selected.sceneId &&

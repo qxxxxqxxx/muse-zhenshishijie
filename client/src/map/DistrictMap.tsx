@@ -127,7 +127,7 @@ export function DistrictMap({
       <div className="map-world" ref={pz.worldRef}>
         <DistrictFallbackSvg districtId={data.district.id} color={data.district.color} />
         {districtImgUrl && (
-          <img className="map-asset-fill map-asset-img" src={districtImgUrl} alt="" draggable={false} />
+          <img className="map-asset-fill map-asset-img" src={districtImgUrl} alt="" draggable={false} decoding="async" />
         )}
       </div>
       <div className={`map-tint tod-${timeOfDay(minute)}`} />
@@ -153,15 +153,15 @@ export function DistrictMap({
           </button>
         ))}
       </div>
-      <header className="map-top">
+      <header className="map-top map-top-slim">
         <button className="icon-btn" onClick={onBack} aria-label="回城市图">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </button>
-        <div className="map-title">
+        <div className="map-title map-title-slim">
           <h1>{data.district.name}</h1>
-          <p>{data.hotspots.length} 个地点 · 显示 {visibleHotspots.length} 个 · 点名牌查看并前往</p>
+          <p>{visibleHotspots.length}/{data.hotspots.length} 地点</p>
         </div>
       </header>
       <div className="map-filter" role="tablist" aria-label="热点筛选">
@@ -175,21 +175,17 @@ export function DistrictMap({
           </button>
         ))}
       </div>
-      <MapControls
-        onZoomIn={() => pz.zoomBy(1.4)}
-        onZoomOut={() => pz.zoomBy(1 / 1.4)}
-        onLocate={pz.locate}
-      />
+      <MapControls onLocate={pz.locate} />
       {selected && (
-        <div className="map-card">
-          <button className="map-card-x" onClick={() => setSelected(null)} aria-label="关闭">
+        <div className="map-card map-card-slim">
+          <button className="map-card-x map-card-x-out" onClick={() => setSelected(null)} aria-label="关闭">
             ×
           </button>
           <div className="map-card-info">
             <b>{selected.name}</b>
             <span>
               {TYPE_LABELS[selected.type] ?? selected.type}
-              {selected.current ? " · 你在这里" : selected.visited ? " · 到访过" : " · 还没去过"}
+              {selected.current ? " · 在这里" : selected.visited ? " · 到访过" : ""}
             </span>
           </div>
           {selected.current ? (

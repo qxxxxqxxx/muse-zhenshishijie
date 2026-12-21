@@ -39,6 +39,28 @@ for (const [id, parentId, name, type, level, districtId, x, y, sceneId] of PLACE
   if (sceneId) NODE_OF_SCENE[sceneId] = id;
 }
 
+/**
+ * Wave 25 小建筑合并：超市/酒店/图书馆只有 3 个子场景（本体/分区/收银等），
+ * 地图上合并为单场景节点（不再下钻三点）；子场景节点与 sceneId 全部保留
+ * （NODE_OF_SCENE 不动），旧存档站在子场景/工作地点/出行目标均不失效，
+ * 只是地图 children 不再列出子场景，主节点 sceneId 指向本体场景。
+ */
+export const MERGED_SMALL_TYPES: ReadonlySet<string> = new Set(["supermarket", "hotel", "library"]);
+export const MERGED_PLACE_COUNT = ((): number => {
+  let merged = 0;
+  for (const node of Object.values(PLACE_NODE_BY_ID)) {
+    if (node.level !== 2 || !MERGED_SMALL_TYPES.has(node.type)) continue;
+    const kids = CHILDREN[node.id] ?? [];
+    if (kids.length === 0) continue;
+    const main = kids.find((k) => k.name === node.name && k.sceneId) ?? kids.find((k) => k.sceneId);
+    if (!main?.sceneId) continue;
+    node.sceneId = main.sceneId;
+    CHILDREN[node.id] = [];
+    merged += 1;
+  }
+  return merged;
+})();
+
 export const WORLD_NODE_ID = "place_world";
 export const districtNodeId = (districtId: string): string => `place_district_${districtId}`;
 

@@ -53,7 +53,7 @@ test("全部节点都有底图 key 或明确回退（空数组）", () => {
     const keys = mapAssetKeysForNode(node);
     if (keys.length > 0) mapped += 1;
     for (const k of keys) {
-      assert.match(k, /^(map_world_satellite|map_district2_[a-z]+|place2_map_[a-z_]+|compound2_[a-z]+_(luxury|modern|old|county|township|village))$/);
+      assert.match(k, /^(map_world_satellite|map_district2_[a-z]+|place2_map_[a-z_]+|compound2_[a-z]+_(luxury|modern|old|county|township|village)|interior_map_[a-z]+)$/);
     }
   }
   // L0/L1/L2 全覆盖；深层节点至少回退到楼栋/楼层模板
@@ -71,7 +71,7 @@ test("清单条目预算与字段完整，键与映射/提示词对齐", () => {
     if (e.key.startsWith("map_tile_")) assert.ok(e.bytes <= 800_000, `${e.key} 超瓦片预算`);
     else if (e.key.startsWith("district_map:")) assert.ok(e.bytes <= 500_000, `${e.key} 超区图预算`);
     else if (e.key.startsWith("place_map:")) assert.ok(e.bytes <= 350_000, `${e.key} 超小图预算`);
-    if (!/^(map_world_satellite|map_district2_|place2_map_|compound2_)/.test(e.key)) assert.ok(MAP_ASSET_PROMPTS[e.key], `${e.key} 缺提示词记录`);
+    if (!/^(map_world_satellite|map_district2_|place2_map_|compound2_|interior_map_)/.test(e.key)) assert.ok(MAP_ASSET_PROMPTS[e.key], `${e.key} 缺提示词记录`);
   }
   // 九瓦片 + 七区图 + 小地图模板齐全
   for (let i = 1; i <= 9; i += 1) assert.ok(MAP_ASSET_MANIFEST[`map_tile_${i}`]);
