@@ -3898,3 +3898,32 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
 .hud-low .hud-meta b { color: #d64541; }
 @keyframes hudPulse { 50% { opacity: 0.45; } }
 .hud-warns { margin-top: 7px; }
+
+/* Wave 22 主角形象 */
+.hero-figure { position: relative; display: block; overflow: hidden; border-radius: 14px; background: linear-gradient(160deg, #f3e7d7, #e4d3bd); isolation: isolate; }
+.hero-figure-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.hero-figure-sprite { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: bottom center; filter: drop-shadow(0 8px 14px rgba(60,36,14,.28)); }
+.hero-figure-letter { position: absolute; inset: 0; display: grid; place-items: center; font-size: 28px; font-weight: 800; color: #a06a42; }
+.hero-avatar { width: 100%; height: 100%; border-radius: 50%; }
+.hero-avatar .hero-figure-sprite { object-fit: cover; object-position: top center; }
+.scene-hero { width: 44px; height: 44px; border-radius: 50%; overflow: hidden; border: 2px solid rgba(255,255,255,.75); box-shadow: var(--shadow-sm); padding: 0; flex: none; background: none; }
+.widget-hero { float: right; width: 52px; height: 52px; border-radius: 50%; overflow: hidden; border: 2px solid rgba(255,255,255,.7); padding: 0; background: none; }
+.status-hero-row { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+.status-hero { width: 84px; aspect-ratio: 9/13; flex: none; }
+.hero-preview-card { text-align: center; }
+.hero-preview { width: min(220px, 62vw); aspect-ratio: 9/13; margin: 0 auto 8px; }
+.hero-sec { margin: 14px 2px 8px; }
+.hero-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.hero-cell { border: 2px solid transparent; border-radius: 14px; padding: 0; background: none; display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--ink); }
+.hero-cell .hero-figure { aspect-ratio: 9/13; width: 100%; }
+.hero-cell.on { border-color: #e0683a; }
+.hero-bg-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; padding-bottom: 16px; }
+.hero-bg-cell { aspect-ratio: 9/13; border: 2px solid transparent; border-radius: 10px; overflow: hidden; padding: 0; background: #ead9c4; font-size: 11px; color: #8a7a66; }
+.hero-bg-cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hero-bg-cell.on { border-color: #e0683a; }
+.chat-avatar.hero { overflow: hidden; padding: 0; }
+.chat-gal-sprite.hero { left: auto; right: 6%; transform: none; height: 150px; opacity: .96; }
+.gal-sprite-wrap.hero-stage { position: absolute; right: 2vw; bottom: 0; height: min(46dvh, 440px); margin-bottom: -72px; }
+.stage-center { position: relative; }
+.combat-card-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
+.combat-card-sprite { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: bottom center; z-index: 1; filter: drop-shadow(0 10px 16px rgba(60,36,14,.3)); }

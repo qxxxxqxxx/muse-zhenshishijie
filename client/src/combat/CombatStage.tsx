@@ -16,6 +16,22 @@ function CombatAvatar({ avatarId }: { avatarId: string }) {
   return <img className="portrait-img" src={url} alt="" draggable={false} />;
 }
 
+/** Wave 22 形象卡层：背景垫底 + 透明立绘（主角所选形象/敌方立绘池），缺图回退头像/字母 */
+function CombatFigure({ c }: { c: Combatant }) {
+  const bgUrl = useAssetImage(c.bgId);
+  const spriteUrl = useAssetImage(c.spriteId);
+  return (
+    <>
+      {bgUrl && <img className="combat-card-bg" src={bgUrl} alt="" draggable={false} />}
+      {spriteUrl ? (
+        <img className="combat-card-sprite" src={spriteUrl} alt="" draggable={false} />
+      ) : (
+        <CombatAvatar avatarId={c.avatarId} />
+      )}
+    </>
+  );
+}
+
 function Bar({ value, max, kind }: { value: number; max: number; kind: "hp" | "energy" }) {
   const pct = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
   return (
@@ -50,7 +66,7 @@ function FighterCard({
   const inner = (
     <>
       <span className="portrait">{initialOf(c.name)}</span>
-      <CombatAvatar avatarId={c.avatarId} />
+      <CombatFigure c={c} />
       <span className="combat-card-foot">
         <b>{c.name}</b>
         <em>

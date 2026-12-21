@@ -173,12 +173,13 @@ import {
   WORLD_NODE_ID, breadcrumbOf, layoutOf, nodeOfScene, placeChildren, placeNode,
 } from "./content/places.ts";
 import { SEED_ASSETS } from "./content/seedAssets.ts";
-import { mapAssetFallbackKeysForNode, mapAssetKeyForNode, mapAssetKeysForNode, mapCategoryOf } from "./content/mapAssets.ts";
-import { MAP_ASSET_MANIFEST } from "./content/mapAssetManifest.ts";
+import { MAP_ASSET_MANIFEST, mapAssetFallbackKeysForNode, mapAssetKeyForNode, mapAssetKeysForNode, mapCategoryOf } from "./content/mapAssets.ts";
 import { MAP_ASSET_PROMPTS } from "./content/mapPrompts.ts";
 import { AVATAR_ASSET_MANIFEST } from "./content/avatarManifest.ts";
 import { SPRITE_ASSET_MANIFEST } from "./content/spriteManifest.ts";
 import { BG_ASSET_MANIFEST } from "./content/bgManifest.ts";
+import { HERO_ASSET_MANIFEST, HERO_LOOKS } from "./content/heroManifest.ts";
+import { defaultHeroFlags, heroLookOf, isHeroBgId, isHeroSpriteId } from "./engine/hero.ts";
 import { AVATAR_ASSET_PROMPTS } from "./content/avatarPrompts.ts";
 import { buildSceneImagePrompt } from "./content/imagePrompts.ts";
 import {
@@ -1984,6 +1985,8 @@ const statusShape = z.object({
 const combatantShape = z.object({
   id: z.string(), name: z.string(), isPlayer: z.boolean(), age: z.number(), title: z.string(),
   avatarId: z.string(), glow: z.enum(["green", "blue", "gold"]).nullable(),
+  /** Wave 22 形象卡：透明立绘 + 背景（主角=所选形象，敌方=立绘池/随机背景） */
+  spriteId: z.string(), bgId: z.string(),
   stats: fiveStatsShape, attack: z.number(), defense: z.number(),
   weaponAttack: z.number(), weaponName: z.string(), contrabandWeapon: z.boolean(),
   maxHp: z.number(), hp: z.number(), maxEnergy: z.number(), energy: z.number(),
@@ -2007,11 +2010,18 @@ const combatShape = z.object({
   skills: z.array(z.object({ kind: z.string(), label: z.string(), energyCost: z.number(), desc: z.string() })),
 });
 
-function combatView(state: CombatState) {
+function combatView(state: CombatState, flags: Record<string, unknown> = {}, seed = "") {
+  const hero = heroLookOf(flags, seed || state.seed);
   return {
     ...state,
     // 兼容旧战斗存档：有彩光即容貌 70+，按新口径清掉已落库头像走默认占位。
-    combatants: state.combatants.map((c) => (c.glow ? { ...c, avatarId: "" } : c)),
+    // Wave 22：主角卡用所选形象立绘+背景（未设置默认普通人），敌方立绘由头像键推导。
+    combatants: state.combatants.map((c) => {
+      const base = c.glow ? { ...c, avatarId: "" } : c;
+      if (c.isPlayer) return { ...base, spriteId: hero.heroSpriteId, bgId: hero.heroBgId };
+      const spriteId = !c.glow && c.avatarId.startsWith("av_") ? `sprite_${c.avatarId.slice(3)}` : "";
+      return { ...base, spriteId, bgId: bgIdOf(seed || state.seed, c.id) };
+    }),
     skills: COMBAT_SKILLS.map((x) => ({ ...x })),
   };
 }
@@ -3026,7 +3036,7 @@ export const Actions = {
           // Wave 15：新档初始无房，先找工作攒钱再租房（老档保留合租小屋）
           homeSceneId: null,
           housingId: null,
-          flags: JSON.stringify({ housingState: "homeless" }),
+          flags: JSON.stringify({ housingState: "homeless", ...defaultHeroFlags(seed) }),
         })
         .returning();
       if (!player) throw new Error("创建主角失败。");
@@ -3144,6 +3154,10 @@ export const Actions = {
         inCombat: z.boolean(),
         /** Wave 16 通缉/案底/警察上门待抉择 */
         wantedInfo: wantedShape,
+        /** Wave 22 主角形象：立绘/背景/形象名，未设置默认普通人+种子随机背景 */
+        heroSpriteId: z.string(),
+        heroBgId: z.string(),
+        heroLabel: z.string(),
       }),
       unreadNotifications: z.number(),
       police: z.object({ activeCases: z.number(), solvedCases: z.number() }),
@@ -3237,6 +3251,7 @@ export const Actions = {
           defense: status.derived.defense,
           injury: injuryView(injury, player),
           inCombat: normalizeCombatState(flags.combat)?.phase === "active",
+          ...heroLookOf(flags, save.seed),
         },
         unreadNotifications: notifRows.filter((r) => r.read === 0).length,
         police: { activeCases, solvedCases },
@@ -4791,7 +4806,7 @@ export const Actions = {
         });
       }
       const state = await buildAndStoreCombat(ctx, save, player, args.kind, enemies);
-      return { combat: combatView(state) };
+      return { combat: combatView(state, parseJson<Record<string, unknown>>(player.flags, {}), save.seed) };
     },
   }),
 
@@ -4809,7 +4824,7 @@ export const Actions = {
       const flags = parseJson<Record<string, unknown>>(player.flags, {});
       const current = normalizeCombatState(flags.combat);
       if (!current) throw new Error("现在没有进行中的战斗。");
-      if (current.phase !== "active") return { combat: combatView(current), notifications: [] };
+      if (current.phase !== "active") return { combat: combatView(current, flags, save.seed), notifications: [] };
       const next = combatRound(current, {
         action: args.action as CombatActionKind,
         targetId: args.targetId,
@@ -4819,13 +4834,13 @@ export const Actions = {
         const notes = [settled.settlementText];
         if (settled.policeNote) notes.push(settled.policeNote);
         if (settled.injuryLabel) notes.push(`你受了${settled.injuryLabel}，去医院可以治疗。`);
-        return { combat: combatView(settled), notifications: notes };
+        return { combat: combatView(settled, flags, save.seed), notifications: notes };
       }
       flags.combat = next;
       const db = ctx.db<typeof schema>();
       await db.update(schema.players).set({ flags: JSON.stringify(flags) }).where(eq(schema.players.id, player.id));
       ctx.invalidateQueries();
-      return { combat: combatView(next), notifications: [] };
+      return { combat: combatView(next, flags, save.seed), notifications: [] };
     },
   }),
 
@@ -4834,10 +4849,10 @@ export const Actions = {
     request: z.object({ saveId: z.number().int().positive() }),
     response: z.object({ combat: combatShape.nullable() }),
     async handler(ctx, args) {
-      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
       const flags = parseJson<Record<string, unknown>>(player.flags, {});
       const state = normalizeCombatState(flags.combat);
-      return { combat: state ? combatView(state) : null };
+      return { combat: state ? combatView(state, flags, save.seed) : null };
     },
   }),
 
@@ -4998,7 +5013,7 @@ export const Actions = {
       const state = await buildAndStoreCombat(ctx, save, { ...player, flags: JSON.stringify(flags) }, "defense", enemies);
       return {
         message: "你推开民警夺路而逃，冲突爆发——打赢或逃掉能暂时脱身，被制服则逮捕加刑。",
-        combat: combatView(state), arrest: null,
+        combat: combatView(state, flags, save.seed), arrest: null,
         wantedInfo: wantedView(wanted, normalizeRecord(flags.record), null),
         notifications: [],
       };
@@ -6121,7 +6136,7 @@ export const Actions = {
             legal: true,
             deltas: ["冲突爆发，进入回合制战斗"],
             pages: [`气氛骤然绷紧——${targetNpc.name}后退半步，摆出了戒备的姿势。接下来靠拳脚说话。`],
-            combat: combatView(combat),
+            combat: combatView(combat, parseJson<Record<string, unknown>>(player.flags, {}), save.seed),
           };
         }
       }
@@ -7509,6 +7524,79 @@ export const Actions = {
         version: row.version,
         bytes: bytes.length,
       };
+    },
+  }),
+
+  setHeroLook: defineAction({
+    description:
+      "设置主角形象（Wave 22）：heroSpriteId 为 hero_01…hero_10 之一、heroBgId 为 bg_01…bg_90 之一，可只传其一；reset=true 恢复默认（普通人+种子随机背景）。存玩家 flags，只增字段。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      heroSpriteId: z.string().trim().max(20).optional(),
+      heroBgId: z.string().trim().max(20).optional(),
+      reset: z.boolean().optional(),
+    }),
+    response: z.object({ heroSpriteId: z.string(), heroBgId: z.string(), heroLabel: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
+      if (args.heroSpriteId !== undefined && !isHeroSpriteId(args.heroSpriteId)) throw new Error("形象不存在。");
+      if (args.heroBgId !== undefined && !isHeroBgId(args.heroBgId)) throw new Error("背景不存在。");
+      const flags = parseJson<Record<string, unknown>>(player.flags, {});
+      if (args.reset) {
+        Object.assign(flags, defaultHeroFlags(save.seed));
+      } else {
+        if (args.heroSpriteId !== undefined) flags.heroSpriteId = args.heroSpriteId;
+        if (args.heroBgId !== undefined) flags.heroBgId = args.heroBgId;
+      }
+      await db.update(schema.players).set({ flags: JSON.stringify(flags) }).where(eq(schema.players.id, player.id));
+      ctx.invalidateQueries();
+      return heroLookOf(flags, save.seed);
+    },
+  }),
+
+  importHeroAsset: defineAction({
+    description:
+      "导入一张主角形象资产（Wave 22，10 种透明抠图 PNG，键 hero_01…hero_10）：assetId 必须在 heroManifest 清单内，字节数与 sha256 校验一致才落库；重复导入幂等、不涨 version。缺图时前端回退字母占位。",
+    request: z.object({
+      assetId: z.string().trim().min(1).max(120),
+      dataBase64: z.string().min(1).max(2_000_000),
+    }),
+    response: z.object({
+      assetId: z.string(),
+      status: z.literal("ready"),
+      source: z.literal("muse"),
+      version: z.number(),
+      bytes: z.number(),
+    }),
+    async handler(ctx, args): Promise<{
+      assetId: string;
+      status: "ready";
+      source: "muse";
+      version: number;
+      bytes: number;
+    }> {
+      const entry = HERO_ASSET_MANIFEST[args.assetId];
+      if (!entry) throw new Error(`主角形象资产不在清单内：${args.assetId}`);
+      const bytes = Buffer.from(args.dataBase64, "base64");
+      if (bytes.length !== entry.bytes) {
+        throw new Error(`主角形象资产字节数不符：${args.assetId} 收到 ${bytes.length}，清单 ${entry.bytes}`);
+      }
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const sha = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      if (sha !== entry.sha256) throw new Error(`主角形象资产 sha256 不符：${args.assetId}`);
+      const row = await storeImageAsset(ctx, {
+        assetId: entry.key,
+        source: entry.source,
+        mime: entry.mime,
+        previewBase64: args.dataBase64,
+        width: entry.width,
+        height: entry.height,
+        prompt: entry.label ?? HERO_LOOKS.find((h) => h.id === entry.key)?.label ?? null,
+        bumpVersion: false,
+      });
+      ctx.invalidateQueries();
+      return { assetId: entry.key, status: "ready" as const, source: entry.source, version: row.version, bytes: bytes.length };
     },
   }),
 

@@ -15,6 +15,7 @@ import {
   useDialogOpacity,
 } from "../dialogPrefs";
 import { BossApp, BusinessApp, FeedApp, WorkApp } from "./WorkApps";
+import { HERO_BG_IDS, HERO_LOOKS, HeroAvatar, HeroFigure } from "../hero";
 import { HousingCard, RentApp } from "./RentApp";
 import { GoalsCard, RelationshipsCard } from "./LifeApp";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -44,7 +45,7 @@ type ChatMsg = ApiResponse<typeof api, "getChatMessages">["messages"][number];
 type VehicleShopView = ApiResponse<typeof api, "getVehicleShop">;
 type SaveListRow = ApiResponse<typeof api, "listSaves">["saves"][number];
 
-type AppKey = "status" | "bag" | "roster" | "album" | "chat" | "schedule" | "wallet" | "vehicle" | "settings" | "work" | "boss" | "feed" | "business" | "rent";
+type AppKey = "status" | "bag" | "roster" | "album" | "chat" | "schedule" | "wallet" | "vehicle" | "settings" | "work" | "boss" | "feed" | "business" | "rent" | "hero";
 
 const APPS: Array<{ key: AppKey; name: string; glyph: string; color: string }> = [
   { key: "status", name: "状态", glyph: "状", color: "#e0683a" },
@@ -61,6 +62,7 @@ const APPS: Array<{ key: AppKey; name: string; glyph: string; color: string }> =
   { key: "feed", name: "小红书", glyph: "红", color: "#e63946" },
   { key: "business", name: "创业", glyph: "创", color: "#6d28a8" },
   { key: "rent", name: "租房", glyph: "房", color: "#0f766e" },
+  { key: "hero", name: "形象", glyph: "形", color: "#c2517d" },
 ];
 
 /** App 图标图案（Wave 14 Muse 生图资产，缺失回退字形） */
@@ -90,9 +92,18 @@ function relationStage(affection: number, contactAdded: boolean): string {
   return "初识";
 }
 
+function HeroBgCell({ id, on, onPick }: { id: string; on: boolean; onPick: () => void }) {
+  const url = useAssetImage(id);
+  return (
+    <button className={`hero-bg-cell ${on ? "on" : ""}`} onClick={onPick} aria-label={`背景 ${id}`}>
+      {url ? <img src={url} alt="" draggable={false} loading="lazy" /> : <span>{id.slice(3)}</span>}
+    </button>
+  );
+}
+
 export interface PhoneShellProps {
   /** 打开手机时直接进的 App（交通面板未购车辆引导 / 通知跳转用） */
-  initialApp?: "vehicle" | "chat" | "wallet" | "status" | null;
+  initialApp?: "vehicle" | "chat" | "wallet" | "status" | "hero" | null;
   /** 未读通知数（Wave 5：手机桌面提醒 + 微聊红点） */
   notificationsUnread?: number;
   onOpenNotifications?: () => void;
@@ -134,6 +145,21 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
   });
   const wallpaperUrl = useAssetImage(`phone_wallpaper_${wallpaperIdx + 1}`);
   const dialogOpacity = useDialogOpacity();
+  // Wave 22 主角形象：本地预览，点选即保存
+  const [heroDraft, setHeroDraft] = useState<{ spriteId: string; bgId: string } | null>(null);
+  const heroSpriteId = heroDraft?.spriteId ?? game.player.heroSpriteId;
+  const heroBgId = heroDraft?.bgId ?? game.player.heroBgId;
+  const heroSpriteUrl = useAssetImage(heroSpriteId);
+  const saveHero = async (spriteId: string, bgId: string) => {
+    setHeroDraft({ spriteId, bgId });
+    try {
+      await api.setHeroLook({ saveId, heroSpriteId: spriteId, heroBgId: bgId });
+      await onRefresh();
+      onToast("形象已保存");
+    } catch (e) {
+      setError(errText(e));
+    }
+  };
 
   useEffect(() => {
     if (app !== "settings") return;
@@ -481,6 +507,9 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
         {!app && (
           <main className="phone-home">
             <div className="phone-widget">
+              <button className="widget-hero" onClick={() => setApp("hero")} aria-label={`主角形象：${p.heroLabel}`}>
+                <HeroAvatar spriteId={p.heroSpriteId} bgId={p.heroBgId} name={p.name} />
+              </button>
               <div className="widget-clock">{p.timeText}</div>
               <div className="widget-sub">
                 {p.currentSceneName} · 现金 ¥{p.money} · 精力 {p.energy} · 饱食 {p.satiety}
@@ -590,8 +619,15 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               ))}
             </nav>
             <section className="phone-card" id="st-top">
-              <div className="phone-card-title">
-                {p.name} · {p.timeText}
+              <div className="status-hero-row">
+                <HeroFigure spriteId={p.heroSpriteId} bgId={p.heroBgId} name={p.name} className="status-hero" />
+                <div>
+                  <div className="phone-card-title">
+                    {p.name} · {p.timeText}
+                  </div>
+                  <div className="phone-card-sub">形象 · {p.heroLabel}</div>
+                  <button className="btn-ghost small" onClick={() => setApp("hero")}>换形象</button>
+                </div>
               </div>
               {p.wanted && (
                 <div className="wanted-banner">
@@ -1238,6 +1274,9 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                     draggable={false}
                   />
                 )}
+                {heroSpriteUrl && (
+                  <img className="chat-gal-sprite hero" src={heroSpriteUrl} alt="" draggable={false} />
+                )}
                 <span className="chat-gal-nameplate">{chatNpc.name}</span>
               </div>
             )}
@@ -1257,6 +1296,11 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                     <span className="chat-bubble">{m.text}</span>
                     <span className="chat-time">{m.timeText}</span>
                   </span>
+                  {m.role === "player" && (
+                    <span className="chat-avatar small hero">
+                      <HeroAvatar spriteId={p.heroSpriteId} bgId={p.heroBgId} name={p.name} />
+                    </span>
+                  )}
                 </div>
               ))}
               {chatTyping && (
@@ -1283,6 +1327,50 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               <button className="btn-gold small" disabled={!chatInput.trim() || chatTyping} onClick={() => void sendChat()}>
                 发送
               </button>
+            </div>
+          </main>
+        )}
+
+        {app === "hero" && (
+          <main className="phone-sub">
+            <section className="phone-card hero-preview-card">
+              <HeroFigure spriteId={heroSpriteId} bgId={heroBgId} name={p.name} className="hero-preview" />
+              <div className="phone-card-title">{p.name} · {HERO_LOOKS.find((h) => h.id === heroSpriteId)?.label ?? p.heroLabel}</div>
+              <div className="life-btn-row">
+                <button
+                  className="btn-ghost small"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      const r = await api.setHeroLook({ saveId, reset: true });
+                      setHeroDraft({ spriteId: r.heroSpriteId, bgId: r.heroBgId });
+                      return "已恢复默认";
+                    })
+                  }
+                >
+                  默认
+                </button>
+              </div>
+            </section>
+            <div className="phone-card-title hero-sec">形象</div>
+            <div className="hero-grid">
+              {HERO_LOOKS.map((h) => (
+                <button
+                  key={h.id}
+                  className={`hero-cell ${heroSpriteId === h.id ? "on" : ""}`}
+                  onClick={() => void saveHero(h.id, heroBgId)}
+                  aria-label={h.label}
+                >
+                  <HeroFigure spriteId={h.id} bgId={heroBgId} name={h.label} />
+                  <span>{h.label}</span>
+                </button>
+              ))}
+            </div>
+            <div className="phone-card-title hero-sec">背景</div>
+            <div className="hero-bg-grid">
+              {HERO_BG_IDS.map((id) => (
+                <HeroBgCell key={id} id={id} on={heroBgId === id} onPick={() => void saveHero(heroSpriteId, id)} />
+              ))}
             </div>
           </main>
         )}

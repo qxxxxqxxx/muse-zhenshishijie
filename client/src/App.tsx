@@ -18,6 +18,7 @@ import { PhoneShell } from "./phone/PhoneShell";
 import { cacheImageFromUrl, getCachedImageUrl, putCachedImage, useAssetImage } from "./imageCache";
 import { MapNodeView, type MapNodeViewData } from "./map/MapNodeView";
 import { useDialogOpacity } from "./dialogPrefs";
+import { HeroAvatar } from "./hero";
 import { CombatStage, type CombatView } from "./combat/CombatStage";
 import type { MapViewState } from "./map/usePanZoom";
 
@@ -381,7 +382,7 @@ export function App() {
   const [toast, setToast] = useState("");
   const [apiOpen, setApiOpen] = useState(false);
   const [phoneOpen, setPhoneOpen] = useState(false);
-  const [phoneInitialApp, setPhoneInitialApp] = useState<"vehicle" | "chat" | "wallet" | "status" | null>(null);
+  const [phoneInitialApp, setPhoneInitialApp] = useState<"vehicle" | "chat" | "wallet" | "status" | "hero" | null>(null);
   // 通知（Wave 5）
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<ApiResponse<typeof api, "getNotifications"> | null>(null);
@@ -405,6 +406,7 @@ export function App() {
   // Wave 20：对话框透明度（设置 App 调节）+ 说话人立绘/背景图
   const dialogOpacity = useDialogOpacity();
   const spriteUrl = useAssetImage(story?.npc.spriteId ?? "");
+  const heroSpriteUrl = useAssetImage(game?.player.heroSpriteId ?? "");
   const npcBgUrl = useAssetImage(story?.npc.bgId ?? "");
 
   const apiCfgRef = useRef(apiCfg);
@@ -1432,6 +1434,14 @@ export function App() {
                 {p.timeText} · {p.currentDistrictName}
               </p>
             </button>
+            <button
+              className="scene-hero"
+              onClick={() => { setPhoneInitialApp("hero"); setPhoneOpen(true); }}
+              aria-label={`主角形象：${p.heroLabel}`}
+              title={p.heroLabel}
+            >
+              <HeroAvatar spriteId={p.heroSpriteId} bgId={p.heroBgId} name={p.name} />
+            </button>
             <button className="scene-bell" onClick={() => void openNotifications()} aria-label={`通知${game.unreadNotifications > 0 ? `，${game.unreadNotifications} 条未读` : ""}`}>
               <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15L6 16Zm4.5 5a1.8 1.8 0 0 0 3 0" />
@@ -1819,6 +1829,11 @@ export function App() {
 
         <main className="stage-main" onClick={advancePlay}>
           <div className="stage-center">
+            {heroSpriteUrl && game && (
+              <div className={`gal-sprite-wrap hero-stage ${speaker === "player" ? "speaking" : "dim"}`} aria-hidden="true">
+                <img className="gal-sprite" src={heroSpriteUrl} alt="" draggable={false} />
+              </div>
+            )}
             {spriteUrl ? (
               <div className={`gal-sprite-wrap ${glowClass(story.npc.glow)} ${npcSpeaking ? "speaking" : ""} ${portraitDim ? "dim" : ""}`}>
                 <img className="gal-sprite" src={spriteUrl} alt="" draggable={false} />
