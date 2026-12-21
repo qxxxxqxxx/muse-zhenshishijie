@@ -146,12 +146,18 @@ function LayoutSvg({ data }: { data: MapNodeViewData }) {
  * 资产缺失时不渲染，露出下层程序化布局底图。图片经 getAssetUrl + IndexedDB 缓存。
  */
 function MapAssetLayer({ keys }: { keys: string[] }) {
-  if (keys.length > 1) return <MapTileLayer keys={keys} />;
-  if (keys.length === 1) return <MapSingleImage assetKey={keys[0]!} />;
-  return null;
+  // 九瓦片拼合（大世界旧图回退）；其余多键为回退链，逆序堆叠（首键在最上层）
+  if (keys.length > 1 && keys[0]!.startsWith("map_tile_")) return <MapTileLayer keys={keys} />;
+  return (
+    <>
+      {[...keys].reverse().map((k) => (
+        <MapSingleImage key={k} assetKey={k} />
+      ))}
+    </>
+  );
 }
 
-/** Wave 21：旧图垫底、新图覆盖（新图未导入时自动露出旧图，无需判 missing） */
+/** Wave 21/24：回退链垫底、新图覆盖（新图未导入时自动露出旧图，无需判 missing） */
 function MapAssetStack({ primary, fallback }: { primary: string[]; fallback: string[] }) {
   return (
     <>

@@ -70,11 +70,14 @@ test("avatarIdOf 映射覆盖全性别全年龄档且命中清单", () => {
   );
 });
 
-test("容貌 70–100 不配图，69 以下才抽 36 槽位池", () => {
-  for (const score of [70, 80, 90, 100]) {
-    assert.equal(avatarIdOf("s1", "npc_x", "f", 26, score), "");
-    assert.equal(avatarIdOf("s1", "npc_y", "m", 26, score), "");
-  }
+test("容貌 70–100 高容貌填充（Wave 23），69 以下抽 36 槽位池", () => {
+  // 26 岁 <30：空白卡
+  assert.equal(avatarIdOf("s1", "npc_x", "f", 26, 70), "blankcard_70");
+  assert.equal(avatarIdOf("s1", "npc_x", "f", 26, 80), "blankcard_80");
+  assert.equal(avatarIdOf("s1", "npc_y", "m", 26, 90), "blankcard_90");
+  assert.equal(avatarIdOf("s1", "npc_y", "m", 26, 100), "blankcard_90");
+  // 36 岁 ≥30：高容貌立绘
+  assert.match(avatarIdOf("s1", "npc_x", "f", 36, 85), /^sprite30_f_80_0[1-9]$/);
   assert.match(avatarIdOf("s1", "npc_x", "f", 26, 69), /^av_f_23_29_(0[1-9]|[12][0-9]|3[0-6])$/);
   assert.match(avatarIdOf("s1", "npc_y", "m", 26, 0), /^av_m_23_29_(0[1-9]|[12][0-9]|3[0-6])$/);
 });

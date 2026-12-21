@@ -70,10 +70,10 @@ test("容貌分档槽位边界 69/60/59/40/39/70", () => {
   assert.ok(slot(40) >= 13 && slot(40) <= 24, `40→${slot(40)}`);
   assert.ok(slot(39) >= 25 && slot(39) <= 36, `39→${slot(39)}`);
   assert.ok(slot(1) >= 25 && slot(1) <= 36);
-  // 70+ 无图无立绘
-  assert.equal(avatarIdOf("seed-d", "npc_tier", "f", 25, 70), "");
-  assert.equal(spriteIdOf("seed-d", "npc_tier", "f", 25, 70), "");
-  assert.equal(spriteIdOf("seed-d", "npc_tier", "f", 25, 95), "");
+  // 70+ 高容貌填充（Wave 23）：25 岁 <30 用空白卡
+  assert.equal(avatarIdOf("seed-d", "npc_tier", "f", 25, 70), "blankcard_70");
+  assert.equal(spriteIdOf("seed-d", "npc_tier", "f", 25, 70), "blankcard_70");
+  assert.equal(spriteIdOf("seed-d", "npc_tier", "f", 25, 95), "blankcard_90");
   // 头像与立绘同槽位
   const av = avatarIdOf("seed-d", "npc_tier", "f", 25, 55);
   const sp = spriteIdOf("seed-d", "npc_tier", "f", 25, 55);
@@ -121,7 +121,8 @@ test("同场景在场无重名（年代名去重）", () => {
     assert.equal(new Set(names).size, names.length, `${sceneId}: ${names.join(",")}`);
     for (const p of res.people) {
       assert.match(p.bgId, /^bg_\d{2}$/);
-      if (p.appearanceScore >= 70) assert.equal(p.spriteId, "");
+      if (p.appearanceScore >= 70 && p.age < 30) assert.match(p.spriteId, /^blankcard_(70|80|90)$/);
+      else if (p.appearanceScore >= 70) assert.match(p.spriteId, /^sprite30_[fm]_(70|80|90)_0[1-9]$/);
       else assert.match(p.spriteId, /^sprite_[fm]_/);
     }
   }

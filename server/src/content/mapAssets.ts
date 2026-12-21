@@ -6,12 +6,14 @@
  *   小区按片区档次分图（高档高层/普通高层/老小区/县城/乡镇/村屋）。
  * 资产缺失时客户端回退程序化布局底图；清单见 mapAssetManifest.ts。
  */
-import type { PlaceNode } from "./places.ts";
+import { PLACE_NODE_BY_ID, type PlaceNode } from "./places.ts";
 import { MAP_ASSET_MANIFEST as MANIFEST_V1 } from "./mapAssetManifest.ts";
 import { MAP_ASSET_MANIFEST2 } from "./mapAssetManifest2.ts";
+import { COMPOUND_MANIFEST } from "./compoundManifest.ts";
+import { compoundTierOf } from "../engine/rent.ts";
 
-/** Wave 21：新清单合并进总清单，importMapAsset 通道复用（新键校验同口径） */
-export const MAP_ASSET_MANIFEST = { ...MANIFEST_V1, ...MAP_ASSET_MANIFEST2 };
+/** Wave 21/24：新清单合并进总清单，importMapAsset 通道复用（新键校验同口径） */
+export const MAP_ASSET_MANIFEST = { ...MANIFEST_V1, ...MAP_ASSET_MANIFEST2, ...COMPOUND_MANIFEST };
 export type { MapAssetManifestEntry } from "./mapAssetManifest.ts";
 
 /** 小区档次模板（按片区） */
@@ -25,6 +27,66 @@ export function compoundTemplateOf(districtId: string): string {
     case "liuxi": return "compound_village";
     default: return "compound_modern";
   }
+}
+
+/** Wave 24 小区内部节点类型（地图底图按所属小区片区×档次） */
+const COMPOUND_NODE_TYPES = new Set([
+  "compound", "residential_gate", "property_center",
+  "express_locker", "parking_lot", "residential_corner",
+]);
+
+export type CompoundMapSlot = "luxury" | "modern" | "old" | "county" | "township" | "village";
+
+/** 各片区三档图槽位（高/中/低，与 compound-assets 实际键名一致） */
+const DISTRICT_SLOTS: Record<string, [CompoundMapSlot, CompoundMapSlot, CompoundMapSlot]> = {
+  downtown: ["luxury", "modern", "old"],
+  binjiang: ["luxury", "modern", "old"],
+  oldtown: ["luxury", "modern", "old"],
+  university: ["luxury", "modern", "old"],
+  anping: ["modern", "county", "old"],
+  linjiangtown: ["modern", "township", "old"],
+  liuxi: ["modern", "village", "old"],
+};
+
+/**
+ * Wave 24 档次槽位：compoundTierOf 六档为基，映射到片区三档图；
+ * 名字豪华词→高档、老旧词→低档，其余按小区 id 种子在三档间分布
+ * （高档片区高档占比高），保证每片区三张图都被用到、豪华程度有别。
+ */
+export function compoundMapSlotOf(compound: PlaceNode): CompoundMapSlot {
+  const slots = DISTRICT_SLOTS[compound.districtId] ?? DISTRICT_SLOTS.downtown!;
+  const tier = compoundTierOf(compound);
+  if (tier === "luxury") return slots[0];
+  if (/府|湾|国际|壹号|御|澜|璟|天玺|云境|江景|花园|别墅|洋房/.test(compound.name)) return slots[0];
+  if (/新村|宿舍|家属|老|里$|弄|安置|自建/.test(compound.name)) return slots[2];
+  let h = 2166136261;
+  for (const ch of compound.id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  const r = ((h >>> 0) % 100) / 100;
+  const rich = compound.districtId === "downtown" || compound.districtId === "binjiang";
+  const topCut = rich ? 0.3 : 0.15;
+  const midCut = rich ? 0.8 : 0.6;
+  return r < topCut ? slots[0] : r < midCut ? slots[1] : slots[2];
+}
+
+/** 所属小区节点（自身或祖先链上的 compound；无则 null） */
+function compoundAncestorOf(node: Pick<PlaceNode, "id" | "type" | "parentId">): PlaceNode | null {
+  let cur: PlaceNode | undefined = PLACE_NODE_BY_ID[node.id];
+  if (!cur) return node.type === "compound" ? (node as PlaceNode) : null;
+  while (cur) {
+    if (cur.type === "compound") return cur;
+    cur = cur.parentId ? PLACE_NODE_BY_ID[cur.parentId] : undefined;
+  }
+  return null;
+}
+
+/** Wave 24 小区地图键 compound2_<片区>_<档次>；非小区节点 null */
+export function compoundMapKeyForNode(node: Pick<PlaceNode, "id" | "type" | "parentId" | "districtId" | "name" | "level">): string | null {
+  if (!COMPOUND_NODE_TYPES.has(node.type)) return null;
+  const compound = compoundAncestorOf(node);
+  const districtId = compound?.districtId ?? node.districtId;
+  if (!districtId) return null;
+  const slot = compound ? compoundMapSlotOf(compound) : "modern";
+  return `compound2_${districtId}_${slot}`;
 }
 
 const TYPE_TEMPLATE: Record<string, string> = {
@@ -61,10 +123,10 @@ export function mapAssetFallbackKeysForNode(node: Pick<PlaceNode, "level" | "typ
   if (node.level === 1) {
     return node.districtId ? [`district_map:${node.districtId}`] : [];
   }
-  if (node.type === "compound" || node.type === "residential_gate" ||
-      node.type === "property_center" || node.type === "express_locker" ||
-      node.type === "parking_lot" || node.type === "residential_corner") {
-    return [`place_map:${compoundTemplateOf(node.districtId)}`];
+  if (COMPOUND_NODE_TYPES.has(node.type)) {
+    // Wave 24 回退链：place2 等距旧图 → place_map 正俯视旧图 → 程序底图
+    const template = compoundTemplateOf(node.districtId);
+    return [`place2_map_${template}`, `place_map:${template}`];
   }
   const template = TYPE_TEMPLATE[node.type];
   if (template) return [`place_map:${template}`];
@@ -78,17 +140,19 @@ export function mapAssetFallbackKeysForNode(node: Pick<PlaceNode, "level" | "typ
  * L1 近景 map_district2_<区>；L2 以下等距 place2_map_<模板>（模板同旧映射）。
  * 无映射返回空数组（走程序化底图）。
  */
-export function mapAssetKeysForNode(node: Pick<PlaceNode, "level" | "type" | "districtId">): string[] {
+export function mapAssetKeysForNode(node: PlaceNode): string[] {
   if (node.level === 0) return ["map_world_satellite"];
   if (node.level === 1) return node.districtId ? [`map_district2_${node.districtId}`] : [];
+  const compoundKey = compoundMapKeyForNode(node);
+  if (compoundKey) return [compoundKey];
   const old = mapAssetFallbackKeysForNode(node)[0];
   if (!old) return [];
-  const template = old.replace(/^place_map:/, "");
+  const template = old.replace(/^place_map:/, "").replace(/^place2_map_/, "");
   return [`place2_map_${template}`];
 }
 
 /** 主资产 key（Wave 21 新图 key；无映射 null） */
-export function mapAssetKeyForNode(node: Pick<PlaceNode, "level" | "type" | "districtId">): string | null {
+export function mapAssetKeyForNode(node: PlaceNode): string | null {
   return mapAssetKeysForNode(node)[0] ?? null;
 }
 

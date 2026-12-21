@@ -107,9 +107,37 @@ export function appearanceSlotOf(seed: string, npcId: string, age: number, appea
   return tierBase + (mix32(seed, npcId, "avatar") % 12) + 1;
 }
 
+/** 高容貌档：70–79→70、80–89→80、90+→90；<70 返回 null。 */
+export function highscoreTierOf(appearanceScore: number): 70 | 80 | 90 | null {
+  if (appearanceScore >= 90) return 90;
+  if (appearanceScore >= 80) return 80;
+  if (appearanceScore >= 70) return 70;
+  return null;
+}
+
+/**
+ * 高容貌填充图 id（Wave 23 用户定，覆盖此前 70+ 无图口径）：
+ * - 容貌 ≥70 且年龄 ≥30：sprite30_<f|m>_<70|80|90>_<01..09> 透明立绘，档内种子选一张；
+ * - 容貌 ≥70 且年龄 <30：blankcard_<70|80|90> 空白卡（绿/蓝/金、无人物），彩光徽标照常；
+ * - 容貌 <70：返回空串，走现有分档头像/立绘池。
+ */
+export function highscoreImageIdOf(
+  seed: string,
+  npcId: string,
+  gender: string,
+  age: number,
+  appearanceScore = 0,
+): string {
+  const tier = highscoreTierOf(appearanceScore);
+  if (!tier) return "";
+  if (age < 30) return `blankcard_${tier}`;
+  const slot = (mix32(seed, npcId, "highscore-sprite") % 9) + 1;
+  return `sprite30_${gender}_${tier}_${String(slot).padStart(2, "0")}`;
+}
+
 /**
  * 头像模板 id（648 张：2 性别 × 9 年龄档 × 36 槽位，按容貌分档选槽位区间）。
- * 用户口径：容貌 70–100 不配图，返回空字符串走默认字母占位（彩光/徽标照常）。
+ * 容貌 ≥70 走高容貌填充图（30+ 立绘 / <30 空白卡，见 highscoreImageIdOf）。
  */
 export function avatarIdOf(
   seed: string,
@@ -118,7 +146,8 @@ export function avatarIdOf(
   age: number,
   appearanceScore = 0,
 ): string {
-  if (appearanceScore >= 70) return "";
+  const high = highscoreImageIdOf(seed, npcId, gender, age, appearanceScore);
+  if (high) return high;
   const band = AGE_BAND_IDS[ageBandIndex(age)] ?? "18_22";
   const slot = appearanceSlotOf(seed, npcId, age, appearanceScore);
   return `av_${gender}_${band}_${String(slot).padStart(2, "0")}`;
@@ -126,7 +155,7 @@ export function avatarIdOf(
 
 /**
  * galgame 立绘 id（Wave 20）：透明 PNG 半身立绘，与头像同性别/年龄档/分档槽位种子，
- * 故同一 NPC 的头像与立绘是同一个人。70+ 无立绘（返回空串，前端回退占位/彩光）；
+ * 故同一 NPC 的头像与立绘是同一个人。容貌 ≥70 走高容貌填充图（Wave 23）；
  * 缺图时前端回退头像/占位。
  */
 export function spriteIdOf(
@@ -136,7 +165,8 @@ export function spriteIdOf(
   age: number,
   appearanceScore = 0,
 ): string {
-  if (appearanceScore >= 70) return "";
+  const high = highscoreImageIdOf(seed, npcId, gender, age, appearanceScore);
+  if (high) return high;
   const band = AGE_BAND_IDS[ageBandIndex(age)] ?? "18_22";
   const slot = appearanceSlotOf(seed, npcId, age, appearanceScore);
   return `sprite_${gender}_${band}_${String(slot).padStart(2, "0")}`;

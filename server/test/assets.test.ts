@@ -13,7 +13,7 @@ import {
 import { SEED_ASSETS } from "../src/content/seedAssets.ts";
 import { SCENES } from "../src/content/world.ts";
 
-test("avatarIdOf：70+ 无图、<70 确定性抽 av_<f|m>_<band>_<01..36>、648 模板空间", () => {
+test("avatarIdOf：70+ 高容貌填充、<70 确定性抽 av_<f|m>_<band>_<01..36>、648 模板空间", () => {
   const a = avatarIdOf("seed-1", "npc_x", "f", 21, 69);
   assert.equal(a, avatarIdOf("seed-1", "npc_x", "f", 21, 69));
   assert.match(a, /^av_f_18_22_(0[1-9]|[12][0-9]|3[0-6])$/);
@@ -23,14 +23,14 @@ test("avatarIdOf：70+ 无图、<70 确定性抽 av_<f|m>_<band>_<01..36>、648 
   ages.forEach((age, i) => {
     assert.ok(avatarIdOf("s", "n", "f", age, 69).startsWith(`av_f_${AGE_BAND_IDS[i]}_`), `age ${age}`);
   });
-  // 槽位只在 01..36；70–100 一律空字符串走默认占位
+  // 槽位只在 01..36；70–100 走高容貌填充（24 岁空白卡）
   for (let i = 0; i < 200; i++) {
     const slot = Number(avatarIdOf("seed", `npc_${i}`, i % 2 ? "f" : "m", 18 + (i % 50), 69).slice(-2));
     assert.ok(slot >= 1 && slot <= 36);
   }
-  for (const score of [70, 100]) {
-    assert.equal(avatarIdOf("seed", "npc_high", "f", 24, score), "");
-  }
+  assert.equal(avatarIdOf("seed", "npc_high", "f", 24, 70), "blankcard_70");
+  assert.equal(avatarIdOf("seed", "npc_high", "f", 24, 100), "blankcard_90");
+  assert.match(avatarIdOf("seed", "npc_high", "f", 34, 85), /^sprite30_f_80_0[1-9]$/);
 });
 
 test("buildSceneImagePrompt：含场景名与时段光线、无正脸/文字/UI/水印要求", () => {

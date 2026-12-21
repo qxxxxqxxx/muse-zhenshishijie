@@ -179,6 +179,7 @@ import { AVATAR_ASSET_MANIFEST } from "./content/avatarManifest.ts";
 import { SPRITE_ASSET_MANIFEST } from "./content/spriteManifest.ts";
 import { BG_ASSET_MANIFEST } from "./content/bgManifest.ts";
 import { HERO_ASSET_MANIFEST, HERO_LOOKS } from "./content/heroManifest.ts";
+import { HIGHSCORE_ASSET_MANIFEST } from "./content/highscoreManifest.ts";
 import { defaultHeroFlags, heroLookOf, isHeroBgId, isHeroSpriteId } from "./engine/hero.ts";
 import { AVATAR_ASSET_PROMPTS } from "./content/avatarPrompts.ts";
 import { buildSceneImagePrompt } from "./content/imagePrompts.ts";
@@ -2014,13 +2015,21 @@ function combatView(state: CombatState, flags: Record<string, unknown> = {}, see
   const hero = heroLookOf(flags, seed || state.seed);
   return {
     ...state,
-    // 兼容旧战斗存档：有彩光即容貌 70+，按新口径清掉已落库头像走默认占位。
+    // Wave 23：高容貌填充——敌方 avatarId 已是 sprite30_/blankcard_ 键时立绘同键；
+    // 旧战斗存档有彩光但头像为空（70+ 旧口径）按彩光档补空白卡。
     // Wave 22：主角卡用所选形象立绘+背景（未设置默认普通人），敌方立绘由头像键推导。
     combatants: state.combatants.map((c) => {
-      const base = c.glow ? { ...c, avatarId: "" } : c;
-      if (c.isPlayer) return { ...base, spriteId: hero.heroSpriteId, bgId: hero.heroBgId };
-      const spriteId = !c.glow && c.avatarId.startsWith("av_") ? `sprite_${c.avatarId.slice(3)}` : "";
-      return { ...base, spriteId, bgId: bgIdOf(seed || state.seed, c.id) };
+      if (c.isPlayer) return { ...c, spriteId: hero.heroSpriteId, bgId: hero.heroBgId };
+      const high = c.avatarId.startsWith("sprite30_") || c.avatarId.startsWith("blankcard_");
+      const spriteId = high
+        ? c.avatarId
+        : c.avatarId.startsWith("av_")
+          ? `sprite_${c.avatarId.slice(3)}`
+          : c.glow
+            ? `blankcard_${c.glow === "gold" ? 90 : c.glow === "blue" ? 80 : 70}`
+            : "";
+      const avatarId = c.avatarId || spriteId;
+      return { ...c, avatarId, spriteId, bgId: bgIdOf(seed || state.seed, c.id) };
     }),
     skills: COMBAT_SKILLS.map((x) => ({ ...x })),
   };
@@ -7370,7 +7379,7 @@ export const Actions = {
 
   importAvatarAsset: defineAction({
     description:
-      "导入一张头像资产（648 张：2 性别×9 年龄档×36 槽位；容貌 70–100 不配图、<70 使用该池，Muse 内置生图，720×1280 WebP）：assetId 必须在 avatarManifest 清单内，dataBase64 解码后字节数与 sha256 必须与清单一致才落 ctx.blobs 并登记 assets（source=muse）；重复导入同图幂等覆盖、不涨 version。清单外 key 或校验不符直接报错，绝不落库。头像缺失时前端回退字母占位。",
+      "导入一张头像资产（648 张：2 性别×9 年龄档×36 槽位；容貌 <70 使用该池、70+ 走高容貌填充，Muse 内置生图，720×1280 WebP）：assetId 必须在 avatarManifest 清单内，dataBase64 解码后字节数与 sha256 必须与清单一致才落 ctx.blobs 并登记 assets（source=muse）；重复导入同图幂等覆盖、不涨 version。清单外 key 或校验不符直接报错，绝不落库。头像缺失时前端回退字母占位。",
     request: z.object({
       assetId: z.string().trim().min(1).max(120),
       dataBase64: z.string().min(1).max(400_000),
@@ -7593,6 +7602,51 @@ export const Actions = {
         width: entry.width,
         height: entry.height,
         prompt: entry.label ?? HERO_LOOKS.find((h) => h.id === entry.key)?.label ?? null,
+        bumpVersion: false,
+      });
+      ctx.invalidateQueries();
+      return { assetId: entry.key, status: "ready" as const, source: entry.source, version: row.version, bytes: bytes.length };
+    },
+  }),
+
+  importHighscoreAsset: defineAction({
+    description:
+      "导入一张高容貌填充资产（Wave 23，54 张 sprite30_<f|m>_<70|80|90>_<01..09> 透明立绘 + 3 张 blankcard_<70|80|90> 空白卡）：assetId 必须在 highscoreManifest 清单内，字节数与 sha256 校验一致才落库；重复导入幂等、不涨 version。缺图时前端回退字母占位/彩光。",
+    request: z.object({
+      assetId: z.string().trim().min(1).max(120),
+      dataBase64: z.string().min(1).max(2_000_000),
+    }),
+    response: z.object({
+      assetId: z.string(),
+      status: z.literal("ready"),
+      source: z.literal("muse"),
+      version: z.number(),
+      bytes: z.number(),
+    }),
+    async handler(ctx, args): Promise<{
+      assetId: string;
+      status: "ready";
+      source: "muse";
+      version: number;
+      bytes: number;
+    }> {
+      const entry = HIGHSCORE_ASSET_MANIFEST[args.assetId];
+      if (!entry) throw new Error(`高容貌资产不在清单内：${args.assetId}`);
+      const bytes = Buffer.from(args.dataBase64, "base64");
+      if (bytes.length !== entry.bytes) {
+        throw new Error(`高容貌资产字节数不符：${args.assetId} 收到 ${bytes.length}，清单 ${entry.bytes}`);
+      }
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const sha = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      if (sha !== entry.sha256) throw new Error(`高容貌资产 sha256 不符：${args.assetId}`);
+      const row = await storeImageAsset(ctx, {
+        assetId: entry.key,
+        source: entry.source,
+        mime: entry.mime,
+        previewBase64: args.dataBase64,
+        width: entry.width,
+        height: entry.height,
+        prompt: entry.label ?? null,
         bumpVersion: false,
       });
       ctx.invalidateQueries();
