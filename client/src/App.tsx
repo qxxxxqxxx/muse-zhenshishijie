@@ -20,6 +20,7 @@ import { cacheImageFromUrl, getCachedImageUrl, putCachedImage, useAssetImage } f
 import { MapNodeView, type MapNodeViewData } from "./map/MapNodeView";
 import { useDialogOpacity } from "./dialogPrefs";
 import { HeroAvatar } from "./hero";
+import { spriteFitStyle } from "./spriteFit";
 import { CombatStage, type CombatView } from "./combat/CombatStage";
 import type { MapViewState } from "./map/usePanZoom";
 
@@ -149,9 +150,12 @@ function Backdrop({
 function AvatarImg({ avatarId, className }: { avatarId: string; className: string }) {
   const url = useAssetImage(avatarId);
   if (!avatarId || !url) return null;
-  // Wave 40：空白填充卡是整卡图，cover 填满；人物立绘 contain 不拉伸
-  const cls = avatarId.startsWith("blankcard_") ? `${className} blankcard-img` : className;
-  return <img className={cls} src={url} alt="" draggable={false} />;
+  // Wave 40：空白填充卡是整卡图，cover 填满
+  // Wave 42：人物卡立绘按 alpha 包围盒 trim 后等比例放大贴满 3:4 卡框（普通人/sprite30 统一）
+  const blank = avatarId.startsWith("blankcard_");
+  const cls = blank ? `${className} blankcard-img` : className;
+  const style = !blank && className.includes("sprite-img") ? spriteFitStyle(avatarId) : undefined;
+  return <img className={cls} style={style} src={url} alt="" draggable={false} />;
 }
 
 /** Wave 40 交互选项图标（内联 SVG，低饱和描边） */

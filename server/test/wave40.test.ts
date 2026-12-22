@@ -41,8 +41,7 @@ test("Wave41 标签刚性锚定：无 edge/shift 偏移、布局只随缩放档�
   assert.match(css, /\.map-bubble, \.map-pointer \{ transform: none; \}/);
 });
 
-test("Wave41 圆点图标放大高对比 + 所在地高亮", () => {
+test("Wave41 圆点图标放大高对比 + 所在地高亮（Wave42 改同尺寸）", () => {
   assert.match(css, /width: 34px; height: 34px; border-radius: 50%/);
   assert.match(css, /\.map-hotspot\.here \.map-bubble \{[^}]*linear-gradient\(180deg, #d9f2de, #bfe8c9\)/);
-  assert.match(css, /\.map-hotspot\.here \.map-bubble \{[^}]*font-size: 14\.5px/);
 });

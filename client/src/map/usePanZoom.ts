@@ -117,7 +117,11 @@ export function usePanZoom(opts: PanZoomOptions) {
       for (const el of els) {
         const mx = Number(el.dataset.mx ?? 0.5);
         const my = Number(el.dataset.my ?? 0.5);
-        const bubbleAnchored = !!el.querySelector(".map-bubble") && el.dataset.degraded !== "1" && !el.classList.contains("dot-only");
+        // Wave 42：降级圆点被选中时展开白框名牌，按气泡锚定（圆点压地点）；取消选中恢复圆点中心锚定
+        const bubbleAnchored =
+          !!el.querySelector(".map-bubble") &&
+          (el.dataset.degraded !== "1" || el.classList.contains("sel")) &&
+          !el.classList.contains("dot-only");
         const anchor = bubbleAnchored ? "translate(-50%, -100%)" : "translate(-50%, -50%)";
         el.style.transform = `translate3d(${Math.round(tx + mx * ws)}px, ${Math.round(ty + my * ws)}px, 0) ${anchor}`;
       }
@@ -299,10 +303,16 @@ export function usePanZoom(opts: PanZoomOptions) {
   /** 本次手势是否拖动过（点击标签前检查，防拖完误触） */
   const wasDragged = useCallback(() => movedRef.current > 8, []);
 
+  /** Wave 42：选中态变化（圆点展开/收起名牌）后按新锚点重排标签位置 */
+  const refresh = useCallback(() => {
+    apply();
+  }, [apply]);
+
   return {
     viewportRef,
     worldRef,
     labelsRef,
+    refresh,
     handlers: {
       onPointerDown,
       onPointerMove,

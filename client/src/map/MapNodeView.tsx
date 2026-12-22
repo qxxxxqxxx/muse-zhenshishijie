@@ -243,6 +243,11 @@ export function MapNodeView({
     focus: current ? { x: current.x, y: current.y } : null,
     onViewChange,
   });
+  // Wave 42：圆点点击展开白框名牌 / 取消选中恢复圆点，锚点随选中态重排
+  const { refresh } = pz;
+  useEffect(() => {
+    refresh();
+  }, [selected, refresh]);
 
   return (
     <div className="map-screen" ref={pz.viewportRef} {...pz.handlers}>

@@ -1,6 +1,7 @@
 /** 主角形象（Wave 22）：10 立绘 + 90 背景，统一形象卡/头像组件，缺图回退字母占位。 */
 import { useAssetImage } from "./imageCache";
 import { initialOf } from "./life";
+import { spriteFitStyle } from "./spriteFit";
 
 export const HERO_LOOKS: Array<{ id: string; label: string }> = [
   { id: "hero_01", label: "抽象搞怪" },
@@ -35,7 +36,13 @@ export function HeroFigure({
     <span className={`hero-figure ${className}`}>
       {bgUrl && <img className="hero-figure-bg" src={bgUrl} alt="" draggable={false} />}
       {spriteUrl ? (
-        <img className="hero-figure-sprite" src={spriteUrl} alt="" draggable={false} />
+        <img
+          className="hero-figure-sprite"
+          style={spriteFitStyle(spriteId, className.includes("hero-avatar") ? 3 / 4 : 9 / 13)}
+          src={spriteUrl}
+          alt=""
+          draggable={false}
+        />
       ) : (
         <span className="hero-figure-letter">{initialOf(name)}</span>
       )}

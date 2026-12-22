@@ -17,6 +17,7 @@ import {
 import { BossApp, BusinessApp, FeedApp, WorkApp } from "./WorkApps";
 import { HudBar } from "../HudBar";
 import { HERO_BG_IDS, HERO_LOOKS, HeroAvatar, HeroFigure } from "../hero";
+import { spriteFitStyle } from "../spriteFit";
 import { HousingCard, RentApp } from "./RentApp";
 import { GoalsCard, RelationshipsCard } from "./LifeApp";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -28,8 +29,11 @@ const FIELDS = actionFields<typeof Actions>();
 function RosterAvatarImg({ avatarId, className = "portrait-img" }: { avatarId: string; className?: string }) {
   const url = useAssetImage(avatarId);
   if (!avatarId || !url) return null;
-  const cls = avatarId.startsWith("blankcard_") ? `${className} blankcard-img` : className;
-  return <img className={cls} src={url} alt="" draggable={false} />;
+  // Wave 42：名册/详情卡立绘按 alpha 包围盒等比例放大贴满 3:4 卡框（同 App.tsx）
+  const blank = avatarId.startsWith("blankcard_");
+  const cls = blank ? `${className} blankcard-img` : className;
+  const style = !blank && className.includes("sprite-img") ? spriteFitStyle(avatarId) : undefined;
+  return <img className={cls} style={style} src={url} alt="" draggable={false} />;
 }
 
 function RosterBgImg({ bgId }: { bgId: string }) {

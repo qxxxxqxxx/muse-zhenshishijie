@@ -4393,3 +4393,46 @@ body { background: radial-gradient(90% 60% at 50% 0%, #f6f1ea, transparent 70%),
   box-shadow: 0 8px 26px rgba(31, 138, 67, 0.5);
 }
 .map-badge.here b { font-size: 17px; }
+
+/* ===== Wave 42：所在地名牌同尺寸 / 圆点点击展开名牌 / 角色卡立绘放大 ===== */
+/* 1) 所在地名牌与普通名牌同尺寸，只保留绿色背景高亮区分（覆盖 Wave 41 放大） */
+.map-hotspot.here .map-bubble {
+  padding: 5px 11px; font-size: 12.5px; font-weight: 720; color: var(--ink);
+  background: linear-gradient(180deg, #d9f2de, #bfe8c9);
+  border: 1.5px solid #1f8a43;
+  box-shadow: 0 4px 14px rgba(31, 138, 67, 0.35), inset 0 1px 0 rgba(255,255,255,0.85);
+}
+.map-hotspot.here .map-bubble .map-cat-icon { color: #14662f; width: 16px; height: 16px; }
+.map-hotspot.here .map-pointer { border-left-width: 6px; border-right-width: 6px; border-top: 8px solid #1f8a43; }
+.map-hotspot.here .map-dot {
+  width: 10px; height: 10px; margin-bottom: -8px;
+  background: #1f8a43; border: 3px solid #fff;
+  box-shadow: 0 2px 8px rgba(31, 138, 67, 0.45);
+}
+.map-badge.here {
+  padding: 8px 16px 7px;
+  background: linear-gradient(180deg, #d9f2de, #bfe8c9);
+  border: 1.5px solid #1f8a43; color: var(--ink);
+  box-shadow: 0 6px 22px rgba(31, 138, 67, 0.35);
+}
+.map-badge.here b { font-size: 14.5px; }
+
+/* 2) 小圆点图标点击选中：展开为白框名牌显示地名，取消选中恢复圆点（底部地点卡照常） */
+.map-hotspot.sel[data-degraded="1"] { justify-content: flex-end; z-index: 6; }
+.map-hotspot.sel[data-degraded="1"] .map-bubble {
+  display: inline-flex;
+  background: rgba(255, 252, 247, 0.97);
+  border: 1.5px solid rgba(120, 100, 80, 0.45);
+}
+.map-hotspot.sel[data-degraded="1"] .map-pointer { display: block; }
+.map-hotspot.sel[data-degraded="1"] .map-dot { display: block; }
+.map-hotspot.sel[data-degraded="1"] .map-dot-icon { display: none; }
+.map-hotspot.sel .map-bubble { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 3) 角色卡立绘放大填满：按 alpha 包围盒 trim 透明边距后等比例缩放贴满 3:4 卡框
+      （spriteFit.ts 内联样式：高贴满 94% 优先、宽 ≤96%、贴底居中，普通人/sprite30/主角统一；
+      空白卡 cover 整卡填满）。场景卡/独立页卡/名册卡/详情卡同为 .person-card，一并生效。 */
+.person-card .portrait-img.blankcard-img { transform: none; }
+/* 姓氏水印大字缩小降淡，不遮挡放大后的人物 */
+.person-card .portrait { font-size: 32px; opacity: 0.55; }
+.map-hotspot.here { box-shadow: none; }
