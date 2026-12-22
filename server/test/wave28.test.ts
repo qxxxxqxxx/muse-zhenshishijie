@@ -17,8 +17,8 @@ test("世界层与名牌层同组整数像素 translate3d", () => {
   assert.ok(pz.includes("Math.round(tx + mx * ws)"), "名牌未同组整数锚定");
 });
 
-test("名牌避开标题/面包屑顶部保留区", () => {
-  assert.ok(pz.includes("TOP_RESERVE = 138"), "无顶部保留区");
+test("名牌避开标题顶部保留区（Wave 29 面包屑取消后收窄）", () => {
+  assert.ok(pz.includes("TOP_RESERVE = 76"), "无顶部保留区");
   assert.ok(pz.includes("clearTop"), "无下移避让");
 });
 

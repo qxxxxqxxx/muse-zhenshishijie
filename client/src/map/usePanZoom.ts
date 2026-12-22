@@ -108,8 +108,8 @@ export function usePanZoom(opts: PanZoomOptions) {
         // 边缘收边：气泡不出屏
         const edge = Math.max(6 + w / 2 - cx, Math.min(0, vw - 6 - w / 2 - cx));
         el.style.setProperty("--edge", `${edge}px`);
-        // 顶部保留区：标题条+面包屑浮层之下，名牌不钻进去被遮挡
-        const TOP_RESERVE = 138;
+        // 顶部保留区：标题条浮层之下，名牌不钻进去被遮挡（Wave 29 面包屑取消，保留区收窄）
+        const TOP_RESERVE = 76;
         const clearTop = Math.max(0, TOP_RESERVE + h / 2 - cy);
         let placed = false;
         for (const shift of [clearTop, -h - 6, h + 6, -2 * (h + 6), clearTop + h + 6]) {

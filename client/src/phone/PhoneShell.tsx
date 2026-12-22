@@ -954,11 +954,6 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                         {person.gender === "f" ? "女" : "男"} · {person.age}岁
                       </span>
                       <span className="person-role">{person.title}</span>
-                      <span className="card-tags">
-                        <span className={`tag tier ${person.glow ? `t-${person.glow}` : ""}`}>
-                          {person.appearanceScore >= 90 ? "金档" : person.appearanceScore >= 80 ? "蓝档" : person.appearanceScore >= 70 ? "绿档" : "普通"}
-                        </span>
-                      </span>
                     </span>
                   </div>
                   <div className="roster-meta">

@@ -1,7 +1,7 @@
 /**
  * Wave 9 通用嵌套地图视图：任意层级递归（大世界→区→大地点→内部→楼层→房门）。
  * 底图按布局 JSON 程序化渲染（地形/道路/建筑块按类型着色），
- * 即 Wave 10 生图草稿；面包屑可逐层跳回，每层固定「返回上一层」。
+ * 即 Wave 10 生图草稿；左上返回箭头逐级返回上一层（Wave 29 取消面包屑快捷方式）。
  * 热点点击开卡片：可继续进入的节点显示「进入」，场景显示「前往」走交通面板。
  */
 import { useEffect, useState } from "react";
@@ -297,19 +297,7 @@ export function MapNodeView({
           <p>{data.children.length} 地点</p>
         </div>
       </header>
-      <nav className="map-breadcrumb" aria-label="地图路径">
-        {data.breadcrumb.slice(0, -1).map((crumb, i) => (
-          <span key={crumb.id} className="map-crumb-wrap">
-            {i > 0 && <i>›</i>}
-            <button
-              className={crumb.id === data.node.id ? "on" : ""}
-              onClick={() => crumb.id !== data.node.id && onOpenNode(crumb.id)}
-            >
-              {crumb.name}
-            </button>
-          </span>
-        ))}
-      </nav>
+      {/* Wave 29：面包屑快捷方式取消，左上返回箭头逐级返回上一层 */}
       <MapControls onLocate={pz.locate} />
       {selected && (
         <div className="map-card map-card-slim">

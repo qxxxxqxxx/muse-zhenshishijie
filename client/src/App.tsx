@@ -68,14 +68,6 @@ function fmtMoney(money: number): string {
   return `¥${money.toLocaleString()}`;
 }
 
-/** 容貌标签（Wave 26 用户定）：不显数字，<70 统一「普通」，70+ 显档位名 */
-function appearanceLabel(score: number): string {
-  if (score >= 90) return "金档";
-  if (score >= 80) return "蓝档";
-  if (score >= 70) return "绿档";
-  return "普通";
-}
-
 // ---------------------------------------------------------------------------
 // 图标（内联 SVG，细线风格）
 // ---------------------------------------------------------------------------
@@ -1532,13 +1524,12 @@ export function App() {
                       {person.gender === "f" ? "女" : "男"} · {person.age}岁
                     </span>
                     <span className="person-role">{person.title}</span>
-                    <span className="card-tags">
-                      <span className={`tag tier ${person.glow ? `t-${person.glow}` : ""}`}>
-                        {appearanceLabel(person.appearanceScore)}
+                    {(person.pinned || person.met) && (
+                      <span className="card-tags">
+                        {person.pinned && <span className="tag">{person.role}</span>}
+                        {person.met && <span className="tag known">已认识</span>}
                       </span>
-                      {person.pinned && <span className="tag">{person.role}</span>}
-                      {person.met && <span className="tag known">已认识</span>}
-                    </span>
+                    )}
                   </span>
                 </button>
                 {person.age >= 18 &&
@@ -1593,7 +1584,7 @@ export function App() {
         <Dock
           phoneBadge={game.unreadNotifications}
           active={phoneOpen ? "phone" : mapLevel ? "map" : "scene"}
-          onMap={() => void openMapNode("place_world")}
+          onMap={() => { setPhoneOpen(false); void openMapNode(p.currentNodeId); }}
           onScene={() => {
             setPhoneOpen(false);
             setMapLevel(null);
@@ -1859,7 +1850,6 @@ export function App() {
                   <b>{story.npc.name}</b>
                   <span>
                     {story.npc.title} · {story.npc.age}岁
-                    {` · ${appearanceLabel(story.npc.appearanceScore)}`}
                   </span>
                   {story.npc.tags.length > 0 && <em>{story.npc.tags.slice(0, 3).join(" / ")}</em>}
                 </div>
