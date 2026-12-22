@@ -277,7 +277,7 @@ export function BossApp({ saveId, busy, act }: WorkAppProps) {
   return (
     <section className="phone-card">
       <div className="phone-card-title">Boss直聘 · 今日岗位{boss ? `（${fmtDateOfDay(boss.day, true)}刷新）` : ""}</div>
-      <HowTo>技能达标才能投递；面试看魅力与五维，没过可能收到面试邀约，次日再投成功率更高。</HowTo>
+      <HowTo>技能达标才能投递；面试看魅力与属性，没过可能收到面试邀约，次日再投成功率更高。</HowTo>
       {!boss && <div className="empty-state">刷新中…</div>}
       {boss?.jobs.map((job) => (
         <JobRow

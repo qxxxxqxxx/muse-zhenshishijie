@@ -149,7 +149,6 @@ export function DistrictMap({
           >
             <i className="map-dot" />
             <span>{h.name}</span>
-            {h.current && <em>你在这里</em>}
           </button>
         ))}
       </div>
@@ -161,7 +160,6 @@ export function DistrictMap({
         </button>
         <div className="map-title map-title-slim">
           <h1>{data.district.name}</h1>
-          <p>{visibleHotspots.length}/{data.hotspots.length} 地点</p>
         </div>
       </header>
       <div className="map-filter" role="tablist" aria-label="热点筛选">

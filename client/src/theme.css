@@ -4110,3 +4110,168 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
   background: rgba(255,255,255,.28); color: #fffaf5;
 }
 .map-bubble-name { min-width: 0; }
+
+/* ===== Wave 31：所在地名牌黑字+绿描边，去「你在这里」徽标与标题地点数 ===== */
+.map-hotspot.here .map-bubble {
+  background: rgba(255, 252, 247, 0.96);
+  border: 2px solid #2e9e4f;
+  color: var(--ink);
+  box-shadow: 0 6px 20px rgba(46, 158, 79, 0.4);
+}
+.map-hotspot.here .map-cat-icon { color: #2e9e4f; }
+.map-hotspot.here .map-pointer { border-top-color: #2e9e4f; }
+.map-hotspot.here .map-dot { background: #2e9e4f; border-color: #fff; }
+.map-player-halo { border-color: rgba(46, 158, 79, 0.8); }
+.map-badge.here {
+  border: 2px solid #2e9e4f;
+  box-shadow: 0 6px 22px rgba(46, 158, 79, 0.35);
+  color: var(--ink);
+}
+
+/* ===== Wave 32：头像竖长方形完整显示（去圆形裁切），小圆角保留 ===== */
+.stage-head img, .stage-head i {
+  width: 40px; height: 58px; border-radius: 9px;
+  object-fit: contain; object-position: bottom center;
+}
+.scene-hero { width: 38px; height: 54px; border-radius: 10px; }
+.widget-hero { width: 44px; height: 62px; border-radius: 11px; }
+.hero-avatar { border-radius: 10px; }
+.hero-avatar .hero-figure-sprite { object-fit: contain; object-position: bottom center; }
+.chat-avatar .portrait-img { object-fit: contain; object-position: bottom center; }
+
+/* ===== Wave 33：HUD 黑字鲜艳色、金额让宽、四状态气泡 ===== */
+.hud-bar { color: #111; }
+.hud-money { flex: 1.9 1 0; color: #f59e0b; }
+.hud-item:not(.hud-money) { flex: .72 1 0; }
+.hud-money b { font-size: 12px; color: #111; }
+.hud-meta b { color: #111; }
+.hud-health { color: #f43f5e; } .hud-energy { color: #f59e0b; }
+.hud-satiety { color: #f97316; } .hud-mood { color: #22c55e; }
+.hud-mid .hud-fill { background: #facc15; }
+.hud-low, .hud-low .hud-meta b { color: #dc2626; }
+.hud-low .hud-fill { background: #dc2626; }
+button.hud-stat {
+  background: none; border: 0; padding: 2px 1px; margin: -2px -1px;
+  font: inherit; cursor: pointer; border-radius: 10px; text-align: left;
+}
+button.hud-stat.on { background: rgba(17, 17, 17, 0.07); }
+.hud-tip {
+  margin: 6px 12px 0; padding: 9px 12px; border-radius: 14px;
+  background: rgba(255, 252, 247, 0.96); border: 1.5px solid #111;
+  box-shadow: var(--shadow-sm); color: #111;
+  display: flex; flex-direction: column; gap: 2px;
+  font-size: 12.5px; line-height: 1.45;
+}
+.hud-tip b { font-size: 13px; }
+.hud-tip-health { border-color: #f43f5e; } .hud-tip-energy { border-color: #f59e0b; }
+.hud-tip-satiety { border-color: #f97316; } .hud-tip-mood { border-color: #22c55e; }
+
+/* ===== Wave 34：手机全屏桌面（去小部件/Dock/底部行，4×4 图标，小 X） ===== */
+.phone-mask { align-items: stretch; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.phone-panel {
+  width: 100%; max-width: none;
+  height: 100dvh; max-height: 100dvh; min-height: 100dvh;
+  border-radius: 0; border: 0;
+  padding: calc(10px + env(safe-area-inset-top)) 18px calc(14px + env(safe-area-inset-bottom));
+}
+.phone-top { padding-bottom: 4px; }
+.phone-title { flex: 1; }
+.phone-close {
+  width: 28px; height: 28px; font-size: 13px; opacity: 0.9;
+  margin-left: auto; flex: none;
+}
+.phone-back { width: 34px; height: 34px; }
+.phone-home { justify-content: flex-start; padding-top: 18px; }
+.phone-pages { flex: 1; }
+.phone-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 26px 8px; padding: 8px 2px;
+}
+.phone-app-icon { width: 62px; height: 62px; border-radius: 15px; }
+.phone-app-name { font-size: 12.5px; }
+.wallpaper-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; padding: 8px 2px; }
+.wallpaper-cell {
+  position: relative; aspect-ratio: 9 / 16; border-radius: 16px; overflow: hidden;
+  border: 2.5px solid transparent; padding: 0; background: #ead9c4; color: #8a7a66; font-size: 12px;
+}
+.wallpaper-cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wallpaper-cell.on { border-color: var(--accent); }
+.wallpaper-cell em {
+  position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%);
+  font-style: normal; font-size: 11px; font-weight: 700; color: #fff;
+  background: rgba(20,16,12,.55); padding: 2px 9px; border-radius: 999px; white-space: nowrap;
+}
+
+/* ===== Wave 35：全局低饱和质感（高级灰调，黑字可读；覆盖 Wave33 鲜艳色） ===== */
+:root {
+  --ink: #23201d;
+  --ink-2: #5c564f;
+  --ink-3: #8a8378;
+  --paper: #f2ede6;
+  --accent: #b07a5e;
+  --accent-2: #c49a7c;
+  --accent-soft: rgba(176, 122, 94, 0.13);
+  --good: #6f8f7a;
+  --bad: #b06a5e;
+  --shadow-sm: 0 4px 14px rgba(60, 52, 44, 0.1);
+  --shadow: 0 14px 40px rgba(60, 52, 44, 0.15);
+}
+body { background: radial-gradient(90% 60% at 50% 0%, #f6f1ea, transparent 70%), #e6dfd4; }
+/* HUD：黑字保留，图标/进度条柔和低饱和 */
+.hud-money { color: #a98a5a; }
+.hud-health { color: #b57a84; } .hud-energy { color: #b3945e; }
+.hud-satiety { color: #b07f5e; } .hud-mood { color: #7d9b84; }
+.hud-mid .hud-fill { background: #c2a86b; }
+.hud-low, .hud-low .hud-meta b { color: #a85a4e; }
+.hud-low .hud-fill { background: #a85a4e; }
+.hud-tip { border-color: #8a8378; color: #111; }
+.hud-tip-health { border-color: #b57a84; } .hud-tip-energy { border-color: #b3945e; }
+.hud-tip-satiety { border-color: #b07f5e; } .hud-tip-mood { border-color: #7d9b84; }
+/* 地图名牌：所在地绿描边降饱和，分类图标柔和 */
+.map-hotspot.here .map-bubble { border-color: #6f9a76; box-shadow: 0 6px 20px rgba(111, 154, 118, 0.35); }
+.map-hotspot.here .map-cat-icon { color: #6f9a76; }
+.map-hotspot.here .map-pointer { border-top-color: #6f9a76; }
+.map-hotspot.here .map-dot { background: #6f9a76; }
+.map-player-halo { border-color: rgba(111, 154, 118, 0.8); }
+.map-badge.here { border-color: #6f9a76; box-shadow: 0 6px 22px rgba(111, 154, 118, 0.3); }
+.map-hotspot.cat-commercial .map-cat-icon { color: #a97c5f; }
+.map-hotspot.cat-residential .map-cat-icon { color: #7d8f6e; }
+.map-hotspot.cat-public .map-cat-icon { color: #71869a; }
+.map-hotspot.cat-transport .map-cat-icon { color: #8a7d9e; }
+/* 手机/卡片/按钮柔和化 */
+.phone-app-icon { box-shadow: 0 6px 16px rgba(60, 52, 44, 0.16), inset 0 1px 0 rgba(255,255,255,0.4); }
+
+/* ===== Wave 36：App 内页签整页切换 + 人物详情 ===== */
+.app-tabs {
+  display: flex; gap: 6px; padding: 4px; border-radius: 14px;
+  background: rgba(255, 252, 247, 0.55); border: 1px solid var(--line-ink);
+}
+.app-tab {
+  flex: 1; padding: 8px 2px; border-radius: 10px; font-size: 13px; font-weight: 650;
+  color: var(--ink-2); white-space: nowrap;
+}
+.app-tab.on { background: var(--glass-strong); color: #111; box-shadow: var(--shadow-sm); }
+.stat-row-btn { display: block; width: 100%; text-align: left; padding: 0; }
+.roster-card-btn { text-align: left; width: 100%; }
+.npc-detail-head { flex-direction: row; gap: 14px; align-items: stretch; }
+.npc-detail-head .roster-portrait { width: 118px; flex: none; }
+.npc-detail-meta { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--ink-2); justify-content: center; }
+.npc-detail-meta b { font-size: 16px; color: #111; }
+
+/* Wave 38：状态 App 内 HUD 与场景页同组件同样式 */
+.phone-card .hud-bar { margin: 2px 0 0; }
+.phone-card .hud-tip { margin: 6px 0 0; }
+
+/* Wave 39：人物交互面板 + 格子购买界面（低饱和） */
+.interact-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 8px 0; }
+.interact-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); text-align: left; }
+.interact-btn b { font-size: 14px; }
+.interact-btn span { font-size: 11px; color: var(--muted); }
+.shop-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0; }
+.shop-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); min-height: 96px; }
+.shop-cell.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.shop-icon { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; background: #e8e2d9; color: #6d5f52; font-weight: 700; }
+.shop-cell b { font-size: 12px; line-height: 1.25; text-align: center; }
+.shop-price { font-size: 12px; font-weight: 700; color: var(--accent); }
+.shop-attr { font-size: 10px; color: var(--muted); text-align: center; line-height: 1.3; }
+.shop-confirm { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; font-size: 13px; }

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { avatarIdOf, spriteIdOf } from "../src/engine/npc/profile.ts";
-import { SPRITE_ASSET_MANIFEST } from "../src/content/spriteManifest.ts";
+import { ORDINARY_ASSET_MANIFEST } from "../src/content/ordinaryManifest.ts";
 
 test("avatarIdOf 与 spriteIdOf 全档位同一张图", () => {
   for (const gender of ["f", "m"]) {
@@ -11,7 +11,7 @@ test("avatarIdOf 与 spriteIdOf 全档位同一张图", () => {
         const av = avatarIdOf("seed-w26", `npc_${gender}_${age}_${score}`, gender, age, score);
         const sp = spriteIdOf("seed-w26", `npc_${gender}_${age}_${score}`, gender, age, score);
         assert.equal(av, sp, `${gender}/${age}/${score}`);
-        if (score < 70) assert.ok(SPRITE_ASSET_MANIFEST[av], `${av} 不在立绘清单`);
+        if (score < 70) assert.ok(ORDINARY_ASSET_MANIFEST[av], `${av} 不在普通人清单`);
       }
     }
   }

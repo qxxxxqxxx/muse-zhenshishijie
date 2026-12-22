@@ -78,7 +78,7 @@ test("容貌分档槽位边界 69/60/59/40/39/70", () => {
   const av = avatarIdOf("seed-d", "npc_tier", "f", 25, 55);
   const sp = spriteIdOf("seed-d", "npc_tier", "f", 25, 55);
   assert.equal(av, sp);
-  assert.match(sp, /^sprite_f_23_29_(1[3-9]|2[0-4])$/);
+  assert.match(sp, /^ordinary_f_23_29_(0[1-9]|[1-6][0-9]|7[0-2])$/);
 });
 
 test("未成年固定普通档；未评分成年伪分不落特别丑全员", () => {
@@ -123,7 +123,7 @@ test("同场景在场无重名（年代名去重）", () => {
       assert.match(p.bgId, /^bg_\d{2}$/);
       if (p.appearanceScore >= 70 && p.age < 30) assert.match(p.spriteId, /^blankcard_(70|80|90)$/);
       else if (p.appearanceScore >= 70) assert.match(p.spriteId, /^sprite30_[fm]_(70|80|90)_0[1-9]$/);
-      else assert.match(p.spriteId, /^sprite_[fm]_/);
+      else assert.match(p.spriteId, /^ordinary_[fm]_/);
     }
   }
 });

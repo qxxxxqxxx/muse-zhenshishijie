@@ -15,6 +15,7 @@ import {
   useDialogOpacity,
 } from "../dialogPrefs";
 import { BossApp, BusinessApp, FeedApp, WorkApp } from "./WorkApps";
+import { HudBar } from "../HudBar";
 import { HERO_BG_IDS, HERO_LOOKS, HeroAvatar, HeroFigure } from "../hero";
 import { HousingCard, RentApp } from "./RentApp";
 import { GoalsCard, RelationshipsCard } from "./LifeApp";
@@ -51,31 +52,44 @@ type ChatMsg = ApiResponse<typeof api, "getChatMessages">["messages"][number];
 type VehicleShopView = ApiResponse<typeof api, "getVehicleShop">;
 type SaveListRow = ApiResponse<typeof api, "listSaves">["saves"][number];
 
-type AppKey = "status" | "bag" | "roster" | "album" | "chat" | "schedule" | "wallet" | "vehicle" | "settings" | "work" | "boss" | "feed" | "business" | "rent" | "hero";
+type AppKey = "status" | "bag" | "roster" | "album" | "chat" | "schedule" | "wallet" | "vehicle" | "settings" | "work" | "boss" | "feed" | "business" | "rent" | "hero" | "wallpaper";
 
 const APPS: Array<{ key: AppKey; name: string; glyph: string; color: string }> = [
-  { key: "status", name: "状态", glyph: "状", color: "#e0683a" },
-  { key: "bag", name: "背包", glyph: "包", color: "#c98a3d" },
-  { key: "roster", name: "名册", glyph: "册", color: "#7a9e7e" },
-  { key: "album", name: "相册", glyph: "相", color: "#6d8ea0" },
-  { key: "chat", name: "微聊", glyph: "聊", color: "#5aa469" },
-  { key: "schedule", name: "日程", glyph: "程", color: "#b56576" },
-  { key: "wallet", name: "钱包", glyph: "钱", color: "#d9a441" },
-  { key: "vehicle", name: "车辆", glyph: "车", color: "#778da9" },
-  { key: "settings", name: "设置", glyph: "设", color: "#8f8273" },
-  { key: "work", name: "工作技能", glyph: "工", color: "#2a9d8f" },
-  { key: "boss", name: "Boss直聘", glyph: "聘", color: "#00a8cc" },
-  { key: "feed", name: "小红书", glyph: "红", color: "#e63946" },
-  { key: "business", name: "创业", glyph: "创", color: "#6d28a8" },
-  { key: "rent", name: "租房", glyph: "房", color: "#0f766e" },
-  { key: "hero", name: "形象", glyph: "形", color: "#c2517d" },
+  { key: "status", name: "状态", glyph: "状", color: "#b07a5e" },
+  { key: "bag", name: "背包", glyph: "包", color: "#a98a5f" },
+  { key: "roster", name: "名册", glyph: "册", color: "#7d9480" },
+  { key: "album", name: "相册", glyph: "相", color: "#75899a" },
+  { key: "chat", name: "微聊", glyph: "聊", color: "#74997c" },
+  { key: "schedule", name: "日程", glyph: "程", color: "#a37a84" },
+  { key: "wallet", name: "钱包", glyph: "钱", color: "#b3945e" },
+  { key: "vehicle", name: "车辆", glyph: "车", color: "#7d8a9c" },
+  { key: "settings", name: "设置", glyph: "设", color: "#8a8378" },
+  { key: "work", name: "工作技能", glyph: "工", color: "#6b948c" },
+  { key: "boss", name: "Boss直聘", glyph: "聘", color: "#5f93a8" },
+  { key: "feed", name: "小红书", glyph: "红", color: "#b06a6e" },
+  { key: "business", name: "创业", glyph: "创", color: "#7d6a9e" },
+  { key: "rent", name: "租房", glyph: "房", color: "#5f8a82" },
+  { key: "hero", name: "形象", glyph: "形", color: "#a8738a" },
+  { key: "wallpaper", name: "壁纸", glyph: "壁", color: "#6d8aa8" },
 ];
 
-/** App 图标图案（Wave 14 Muse 生图资产，缺失回退字形） */
+/** App 图标（Wave 34 生图新图标 icon_<key> 优先，缺图回退旧 phone_icon_，再缺回退字形） */
 function AppIconImg({ appKey }: { appKey: AppKey }) {
-  const url = useAssetImage(`phone_icon_${appKey}`);
-  if (!url) return null;
-  return <img className="phone-app-icon-img" src={url} alt="" draggable={false} />;
+  const url = useAssetImage(`icon_${appKey}`);
+  const legacyUrl = useAssetImage(`phone_icon_${appKey}`);
+  const src = url ?? legacyUrl;
+  if (!src) return null;
+  return <img className="phone-app-icon-img" src={src} alt="" draggable={false} />;
+}
+
+function WallpaperCell({ idx, on, onPick }: { idx: number; on: boolean; onPick: () => void }) {
+  const url = useAssetImage(`phone_wallpaper_${idx + 1}`);
+  return (
+    <button className={`wallpaper-cell ${on ? "on" : ""}`} onClick={onPick} aria-label={`壁纸 ${idx + 1}`}>
+      {url ? <img src={url} alt="" draggable={false} /> : <span>壁纸 {idx + 1}</span>}
+      {on && <em>使用中</em>}
+    </button>
+  );
 }
 
 const BILL_LABELS: Record<string, string> = {
@@ -121,10 +135,12 @@ export interface PhoneShellProps {
   onToast: (text: string) => void;
   onBackToSaves: () => void;
   onOpenApiSettings: () => void;
+  /** 回家：关手机弹交通选择（步行/公交/打车/自有车辆） */
+  onGoHome?: () => void;
   apiEnabled: boolean;
 }
 
-export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToast, onBackToSaves, onOpenApiSettings, apiEnabled, notificationsUnread = 0, onOpenNotifications }: PhoneShellProps) {
+export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToast, onBackToSaves, onOpenApiSettings, apiEnabled, notificationsUnread = 0, onGoHome }: PhoneShellProps) {
   const [app, setApp] = useState<AppKey | null>(initialApp ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -142,6 +158,11 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
   const [openSlot, setOpenSlot] = useState<string>("");
   const [confirmKey, setConfirmKey] = useState("");
   const [homePage, setHomePage] = useState(0);
+  const [statusTab, setStatusTab] = useState<"top" | "home" | "stats" | "equip" | "life">("top");
+  const [statTip, setStatTip] = useState<string | null>(null);
+  const [walletTab, setWalletTab] = useState<"bills" | "loans" | "tx">("bills");
+  const [detailNpcId, setDetailNpcId] = useState<string | null>(null);
+  const [npcDetail, setNpcDetail] = useState<ApiResponse<typeof api, "getNpcDetail"> | null>(null);
   const [wallpaperIdx, setWallpaperIdx] = useState(() => {
     try {
       return Math.min(2, Math.max(0, Number(localStorage.getItem("lzj-wallpaper") ?? 0) || 0));
@@ -191,7 +212,6 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
   const [chats, setChats] = useState<ChatListView | null>(null);
   const [chatNpc, setChatNpc] = useState<ChatRow | null>(null);
   const chatSpriteUrl = useAssetImage(chatNpc?.spriteId ?? "");
-  const chatBgUrl = useAssetImage(chatNpc?.bgId ?? "");
   const [chatMsgs, setChatMsgs] = useState<ChatMsg[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatTyping, setChatTyping] = useState(false);
@@ -251,6 +271,15 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
     if (app) void loadApp(app);
   }, [app, loadApp]);
 
+  useEffect(() => {
+    if (app !== "roster" || !detailNpcId) return;
+    let alive = true;
+    void api.getNpcDetail({ saveId, npcId: detailNpcId })
+      .then((res) => { if (alive) setNpcDetail(res); })
+      .catch((e) => { if (alive) setError(errText(e)); });
+    return () => { alive = false; };
+  }, [app, detailNpcId, saveId]);
+
   async function act(fn: () => Promise<string>) {
     if (busy) return;
     setBusy(true);
@@ -286,21 +315,14 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
       return [`睡醒了，${res.timeText}`, ...bills, ...res.notifications].join("；");
     });
 
-  const goHome = () =>
-    act(async () => {
-      const res = await api.travelTo({ saveId, sceneId: game.home.homeSceneId });
-      return [`步行 ${res.minutes} 分钟，回到 ${res.sceneName}`, ...res.notifications].join("；");
-    });
 
-  // Wave 12 五维与装备
+  // Wave 12 属性与装备
   const equipItem = (inventoryId: number) =>
     act(async () => (await api.equipItem({ saveId, inventoryId })).message);
   const unequipItem = (slot: string) =>
     act(async () =>
       (await api.unequipItem({ saveId, slot: slot as "head" | "torso" | "legs" | "feet" | "weapon" | "accessory" })).message,
     );
-  const buyEquipment = (itemId: string) =>
-    act(async () => (await api.buyEquipment({ saveId, itemId })).message);
   const repairEquipment = (inventoryId: number) =>
     act(async () => (await api.repairEquipment({ saveId, inventoryId })).message);
   const pickupItem = () =>
@@ -501,7 +523,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
           ) : (
             <span className="phone-back-spacer" />
           )}
-          <div className="phone-title">{app === "chat" && chatNpc ? chatNpc.name : app ? appName : "手机"}</div>
+          <div className="phone-title">{app === "chat" && chatNpc ? chatNpc.name : app ? appName : ""}</div>
           {app && <div className="phone-status">{p.timeText}</div>}
           <button className="phone-close" onClick={onClose} aria-label="关闭手机">
             ✕
@@ -512,16 +534,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
         {!app && (
           <main className="phone-home">
-            <div className="phone-widget">
-              <button className="widget-hero" onClick={() => setApp("hero")} aria-label={`主角形象：${p.heroLabel}`}>
-                <HeroAvatar spriteId={p.heroSpriteId} bgId={p.heroBgId} name={p.name} />
-              </button>
-              <div className="widget-clock">{p.timeText}</div>
-              <div className="widget-sub">
-                {p.currentSceneName} · 现金 ¥{p.money} · 精力 {p.energy} · 饱食 {p.satiety}
-              </div>
-            </div>
-            {(p.hungry || p.exhausted || game.billsSummary.unpaidCount > 0 || notificationsUnread > 0 || p.wanted) && (
+            {(p.hungry || p.exhausted || game.billsSummary.unpaidCount > 0 || p.wanted) && (
               <div className="phone-alerts">
                 {p.hungry && <span className="res-chip warn">饿了 · 饱食 {p.satiety}</span>}
                 {p.exhausted && <span className="res-chip warn">很困 · 精力 {p.energy}</span>}
@@ -529,11 +542,6 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                   <span className="res-chip warn">有 {game.billsSummary.unpaidCount} 张账单未缴</span>
                 )}
                 {p.wanted && <span className="res-chip warn">被通缉</span>}
-                {notificationsUnread > 0 && (
-                  <button className="res-chip warn chip-btn" onClick={onOpenNotifications}>
-                    {notificationsUnread} 条未读通知
-                  </button>
-                )}
               </div>
             )}
             <div
@@ -543,7 +551,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 setHomePage(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)));
               }}
             >
-              {[APPS.slice(0, 9), APPS.slice(9)].map((pageApps, pageIdx) => (
+              {Array.from({ length: Math.ceil(APPS.length / 16) }, (_, i) => APPS.slice(i * 16, i * 16 + 16)).map((pageApps, pageIdx) => (
                 <div key={pageIdx} className="phone-page">
                   <div className="phone-grid">
                     {pageApps.map((a) => (
@@ -559,72 +567,62 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                       </button>
                     ))}
                   </div>
-                  {pageIdx === 1 && (
-                    <div className="phone-page-note">工作技能 · Boss直聘 · 小红书 · 创业 · 租房都在这一页，左右滑动翻页</div>
-                  )}
                 </div>
               ))}
             </div>
-            <div className="phone-dots" aria-hidden="true">
-              <i className={homePage === 0 ? "on" : ""} />
-              <i className={homePage === 1 ? "on" : ""} />
-            </div>
-            <div className="phone-dock">
-              {(["chat", "wallet", "work", "business"] as AppKey[]).map((key) => {
-                const a = APPS.find((x) => x.key === key)!;
-                return (
-                  <button key={key} className="phone-app dock-app" onClick={() => setApp(key)} aria-label={a.name}>
-                    <span className="phone-app-icon" style={{ background: a.color }}>
-                      <AppIconImg appKey={key} />
-                      <span className="phone-app-glyph">{a.glyph}</span>
-                      {key === "chat" && notificationsUnread > 0 && (
-                        <span className="app-badge">{notificationsUnread > 99 ? "99+" : notificationsUnread}</span>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="phone-home-foot">
-              {p.currentSceneName} · 住处 {game.home.homeSceneName} ·{" "}
-              <button
-                className="wallpaper-switch"
-                onClick={() => {
-                  const next = (wallpaperIdx + 1) % 3;
-                  setWallpaperIdx(next);
-                  try {
-                    localStorage.setItem("lzj-wallpaper", String(next));
-                  } catch {
-                    /* ignore */
-                  }
-                }}
-              >
-                换壁纸
-              </button>
+            {APPS.length > 16 && (
+              <div className="phone-dots" aria-hidden="true">
+                {Array.from({ length: Math.ceil(APPS.length / 16) }, (_, i) => (
+                  <i key={i} className={homePage === i ? "on" : ""} />
+                ))}
+              </div>
+            )}
+          </main>
+        )}
+
+        {app === "wallpaper" && (
+          <main className="phone-sub">
+            <div className="wallpaper-grid">
+              {[0, 1, 2].map((idx) => (
+                <WallpaperCell
+                  key={idx}
+                  idx={idx}
+                  on={wallpaperIdx === idx}
+                  onPick={() => {
+                    setWallpaperIdx(idx);
+                    try {
+                      localStorage.setItem("lzj-wallpaper", String(idx));
+                    } catch {
+                      /* ignore */
+                    }
+                    onToast("壁纸已更换");
+                  }}
+                />
+              ))}
             </div>
           </main>
         )}
 
         {app === "status" && (
           <main className="phone-sub">
-            <nav className="status-anchors" aria-label="状态页小节">
+            <nav className="app-tabs" aria-label="状态页签">
               {([
-                ["st-top", "状态"],
-                ["st-home", "住房目标"],
-                ["st-stats", "五维"],
-                ["st-equip", "装备"],
-                ["st-life", "吃饭睡觉"],
+                ["top", "状态"],
+                ["home", "住房目标"],
+                ["stats", "属性"],
+                ["equip", "装备"],
+                ["life", "吃饭睡觉"],
               ] as const).map(([id, label]) => (
                 <button
                   key={id}
-                  className="chip"
-                  onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                  className={`app-tab ${statusTab === id ? "on" : ""}`}
+                  onClick={() => setStatusTab(id)}
                 >
                   {label}
                 </button>
               ))}
             </nav>
-            <section className="phone-card" id="st-top">
+            {statusTab === "top" && (<section className="phone-card">
               <div className="status-hero-row">
                 <HeroFigure spriteId={p.heroSpriteId} bgId={p.heroBgId} name={p.name} className="status-hero" />
                 <div>
@@ -663,14 +661,22 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 {p.hungry ? " · 饿了" : ""}
                 {p.exhausted ? " · 很困" : ""}
               </div>
-              <NeedBar label="精力" value={p.energy} warnBelow={15} />
-              <NeedBar label="饱食" value={p.satiety} warnBelow={20} />
-              <NeedBar label="心情" value={p.mood} />
-              <NeedBar label="健康" value={p.health} warnBelow={60} />
+              <HudBar money={p.money} health={p.health} energy={p.energy} satiety={p.satiety} mood={p.mood} />
               <div className="stat-grid">
                 <span>伤势 {p.injuries.length > 0 ? p.injuries.join("、") : "无"}</span>
                 <span>攻击 {p.attack}</span>
                 <span>防御 {p.defense}</span>
+              </div>
+              <div className="life-btn-row">
+                {game.home.hasHome ? (
+                  <button className="btn-gold" disabled={busy} onClick={() => onGoHome?.()}>
+                    回家（{game.home.homeSceneName}）
+                  </button>
+                ) : (
+                  <button className="btn-ghost" disabled={busy} onClick={() => setApp("rent")}>
+                    暂无住所 · 先租房
+                  </button>
+                )}
               </div>
               {equipment?.status.injury && (
                 <>
@@ -694,19 +700,38 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 </>
               )}
             </section>
+            )}
 
-            <div id="st-home"><HousingCard saveId={saveId} busy={busy} act={act} currentSceneId={p.currentSceneId} money={p.money} /></div>
-            <GoalsCard saveId={saveId} busy={busy} act={act} money={p.money} />
+            {statusTab === "home" && (<>
+              <HousingCard saveId={saveId} busy={busy} act={act} currentSceneId={p.currentSceneId} money={p.money} />
+              <GoalsCard saveId={saveId} busy={busy} act={act} money={p.money} />
+            </>)}
 
-            <section className="phone-card" id="st-stats">
-              <div className="phone-card-title">五维</div>
+            {statusTab === "stats" && (<section className="phone-card">
+              <div className="phone-card-title">属性</div>
               {!equipment && <div className="empty-state">载入中…</div>}
               {equipment?.status.stats.map((s) => (
                 <div key={s.key}>
-                  <NeedBar label={`${s.label} ${s.effective}${s.bonus ? `（装备${s.bonus > 0 ? "+" : ""}${s.bonus}）` : ""}`} value={s.effective} />
-                  <div className="phone-card-sub">
-                    基础 {s.base} · 经验 {s.exp}/{s.expNext}
-                  </div>
+                  <button
+                    type="button"
+                    className="stat-row-btn"
+                    aria-label={`${s.label} ${s.effective}`}
+                    onClick={() => setStatTip(statTip === s.key ? null : s.key)}
+                  >
+                    <NeedBar label={`${s.label} ${s.effective}${s.bonus ? `（装备${s.bonus > 0 ? "+" : ""}${s.bonus}）` : ""}`} value={s.effective} />
+                  </button>
+                  {statTip === s.key && (
+                    <div className="hud-tip" role="status">
+                      <b>{s.label} {s.effective}（基础 {s.base}{s.bonus ? ` · 装备 ${s.bonus > 0 ? "+" : ""}${s.bonus}` : ""}）</b>
+                      <span>{({
+                        strength: "影响攻击伤害、负重与体力活效率。打架、搬运、锻炼可提升。",
+                        agility: "影响先手、闪避与步行速度。跑动、战斗可提升。",
+                        physique: "影响生命上限、抗伤与恢复。锻炼、规律作息可提升。",
+                        charm: "影响社交好感、面试与谈判成功率。社交、打扮可提升。",
+                        intelligence: "影响学习速度、工作效率与创业决策。读书、上课可提升。",
+                      } as Record<string, string>)[s.key] ?? ""} 经验 {s.exp}/{s.expNext}。</span>
+                    </div>
+                  )}
                 </div>
               ))}
               {equipment && (
@@ -732,8 +757,9 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 </div>
               )}
             </section>
+            )}
 
-            <section className="phone-card" id="st-equip">
+            {statusTab === "equip" && (<><section className="phone-card">
               <div className="phone-card-title">装备</div>
               {!equipment && <div className="empty-state">载入中…</div>}
               {equipment?.slots.map((slot) => (
@@ -816,35 +842,15 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               )}
             </section>
 
-            {equipment && equipment.shop.length > 0 && (
-              <section className="phone-card">
-                <div className="phone-card-title">装备商店（{p.currentSceneName}）</div>
-                {equipment.shop.map((item) => (
-                  <div key={item.itemId} className="meal-row">
-                    <span className="meal-info">
-                      <b>
-                        {item.name} ¥{item.price}
-                        {item.contraband ? " · 违禁品" : ""}
-                      </b>
-                      <em>
-                        {item.slotLabel} · {item.bonusText}
-                      </em>
-                    </span>
-                    <button className="btn-gold small" disabled={busy} onClick={() => buyEquipment(item.itemId)}>
-                      买
-                    </button>
-                  </div>
-                ))}
-              </section>
-            )}
+            </>)}
 
-            <section className="phone-card" id="st-life">
-              <div className="phone-card-title">吃饭</div>
+            {statusTab === "life" && (<><section className="phone-card">
+              <div className="phone-card-title">吃饭（背包食物；买吃的找店员点餐）</div>
               {!meals && <div className="empty-state">载入中…</div>}
               {meals && meals.meals.length === 0 && (
                 <div className="empty-state">暂无食物</div>
               )}
-              {meals?.meals.map((m, i) => (
+              {meals?.meals.filter((m) => m.source === "bag").map((m, i) => (
                 <div key={`${m.source}-${m.itemId}-${i}`} className="meal-row">
                   <span className="meal-info">
                     <b>{m.name}</b>
@@ -882,11 +888,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                     : "暂无住所 · 网咖/宾馆/长椅过夜"}
               </div>
               <div className="life-btn-row">
-                {!atHome && game.home.hasHome && (
-                  <button className="btn-ghost" disabled={busy} onClick={goHome}>
-                    回家
-                  </button>
-                )}
+
                 {!game.home.hasHome && (
                   <button className="btn-ghost" disabled={busy} onClick={() => setApp("rent")}>
                     去租房
@@ -897,6 +899,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 </button>
               </div>
             </section>
+            </>)}
           </main>
         )}
 
@@ -930,7 +933,62 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
           </main>
         )}
 
-        {app === "roster" && (
+        {app === "roster" && detailNpcId && (
+          <main className="phone-sub">
+            <button className="btn-ghost small" onClick={() => { setDetailNpcId(null); setNpcDetail(null); }}>‹ 名册</button>
+            {!npcDetail && <div className="empty-state">载入中…</div>}
+            {npcDetail && (
+              <>
+                <section className="phone-card npc-detail-head">
+                  <div className={`person-card roster-portrait ${paletteClass(npcDetail.npcId)} ${glowClass(npcDetail.glow)}`}>
+                    <RosterBgImg bgId={npcDetail.bgId} />
+                    <span className="portrait">{initialOf(npcDetail.name)}</span>
+                    <RosterAvatarImg avatarId={npcDetail.spriteId} className="portrait-img sprite-img" />
+                    <span className="person-foot">
+                      <span className="person-name">{npcDetail.name}</span>
+                      <span className="person-sub">{npcDetail.gender === "f" ? "女" : "男"} · {npcDetail.age}岁</span>
+                      <span className="person-role">{npcDetail.title}</span>
+                    </span>
+                  </div>
+                  <div className="npc-detail-meta">
+                    <b>{npcDetail.stageLabel}</b>
+                    <span>好感 {npcDetail.affection} · 信任 {npcDetail.trust}{npcDetail.contactAdded ? " · 已加微信" : ""}</span>
+                    <span>{npcDetail.profession ? `职业 ${npcDetail.profession}` : npcDetail.title}{npcDetail.skillTitle ? ` · ${npcDetail.skillTitle}${npcDetail.skillLevel ? ` Lv${npcDetail.skillLevel}` : ""}` : ""}</span>
+                    <span>生日 {npcDetail.birthdayInDays === 0 ? "就是今天" : `${npcDetail.birthdayInDays} 天后`}</span>
+                    {npcDetail.tags.length > 0 && <span>{npcDetail.tags.join(" · ")}</span>}
+                    {npcDetail.nowSceneName && <span>现在可能在：{npcDetail.nowSceneName}</span>}
+                  </div>
+                </section>
+                <section className="phone-card">
+                  <div className="phone-card-title">作息</div>
+                  {npcDetail.schedule.map((s, i) => (
+                    <div key={i} className="meal-row">
+                      <span className="meal-info"><b>{s.timeLabel}</b></span>
+                      <span>{s.sceneName}</span>
+                    </div>
+                  ))}
+                  {npcDetail.hangouts.length > 0 && (
+                    <div className="phone-card-sub">常去：{npcDetail.hangouts.join("、")}</div>
+                  )}
+                  <div className="phone-card-sub">住处线索：{npcDetail.homeLabel}</div>
+                  {npcDetail.knownClues.map((c, i) => (
+                    <div key={i} className="phone-card-sub">{c}</div>
+                  ))}
+                </section>
+                {npcDetail.memories.length > 0 && (
+                  <section className="phone-card">
+                    <div className="phone-card-title">记忆</div>
+                    {npcDetail.memories.map((m, i) => (
+                      <div key={i} className="phone-card-sub">{fmtMinute(m.minute)} · {m.text}</div>
+                    ))}
+                  </section>
+                )}
+              </>
+            )}
+          </main>
+        )}
+
+        {app === "roster" && !detailNpcId && (
           <main className="phone-sub">
             {!roster && <div className="empty-state">载入中…</div>}
             {roster && roster.people.length === 0 && (
@@ -943,7 +1001,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
             )}
             <div className="roster-grid">
               {roster?.people.map((person) => (
-                <div key={person.npcId} className="roster-card">
+                <button key={person.npcId} type="button" className="roster-card roster-card-btn" onClick={() => { setDetailNpcId(person.npcId); setNpcDetail(null); }}>
                   <div className={`person-card roster-portrait ${paletteClass(person.npcId)} ${glowClass(person.glow)}`}>
                     <RosterBgImg bgId={person.bgId} />
                     <span className="portrait">{initialOf(person.name)}</span>
@@ -967,7 +1025,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                       </span>
                     ))}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
             <RelationshipsCard saveId={saveId} busy={busy} act={act} money={p.money} />
@@ -1014,7 +1072,14 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                     {game.billsSummary.unpaidCount > 0 ? ` · ${game.billsSummary.unpaidCount} 张未缴` : ""}
                   </div>
                 </section>
-                <section className="phone-card">
+                <nav className="app-tabs" aria-label="钱包页签">
+                  {([["bills", "账单"], ["loans", "贷款"], ["tx", "流水"]] as const).map(([id, label]) => (
+                    <button key={id} className={`app-tab ${walletTab === id ? "on" : ""}`} onClick={() => setWalletTab(id)}>
+                      {label}
+                    </button>
+                  ))}
+                </nav>
+                {walletTab === "bills" && (<section className="phone-card">
                   <div className="phone-card-title">账单</div>
                   {wallet.bills.length === 0 && <div className="empty-state">暂无账单 · 30天/期</div>}
                   {wallet.bills.map((bill) => (
@@ -1036,10 +1101,11 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                       )}
                     </div>
                   ))}
-                </section>
-                {wallet.loans.length > 0 && (
+                </section>)}
+                {walletTab === "loans" && (
                   <section className="phone-card">
                     <div className="phone-card-title">贷款</div>
+                    {wallet.loans.length === 0 && <div className="empty-state">暂无贷款</div>}
                     {wallet.loans.map((loan) => (
                       <div key={loan.id} className="meal-row">
                         <span className="meal-info">
@@ -1053,7 +1119,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                     ))}
                   </section>
                 )}
-                <section className="phone-card">
+                {walletTab === "tx" && (<section className="phone-card">
                   <div className="phone-card-title">流水</div>
                   {wallet.transactions.length === 0 && <div className="empty-state">暂无流水</div>}
                   {wallet.transactions.map((tx, i) => (
@@ -1069,7 +1135,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                       )}
                     </div>
                   ))}
-                </section>
+                </section>)}
               </>
             )}
           </main>
@@ -1267,9 +1333,9 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
             className="phone-sub chat-page"
             style={{ "--dialog-opacity": dialogOpacity } as CSSProperties}
           >
-            {(chatBgUrl || chatSpriteUrl) && (
+            {chatSpriteUrl && (
               <div className="chat-gal-stage" aria-hidden="true">
-                {chatBgUrl && <img className="chat-gal-bg" src={chatBgUrl} alt="" draggable={false} />}
+                <img className="chat-gal-bg" src={backdropOf(p.currentSceneId, p.currentSceneType)} alt="" draggable={false} />
                 {chatSpriteUrl && (
                   <img
                     className={`chat-gal-sprite ${chatTyping ? "speaking" : ""}`}

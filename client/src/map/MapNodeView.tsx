@@ -272,7 +272,6 @@ export function MapNodeView({
               <CategoryIcon category={child.category} />
               <span className="map-bubble-name">{child.name}</span>
               {child.visited && !child.current && <i className="map-visited-mark" aria-label="到访过">✓</i>}
-              {child.current && <em>你在这里</em>}
             </span>
             <i className="map-pointer" aria-hidden="true" />
             <i className="map-dot" />
@@ -294,7 +293,6 @@ export function MapNodeView({
         </button>
         <div className="map-title map-title-slim">
           <h1>{data.node.name}</h1>
-          <p>{data.children.length} 地点</p>
         </div>
       </header>
       {/* Wave 29：面包屑快捷方式取消，左上返回箭头逐级返回上一层 */}

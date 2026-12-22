@@ -110,12 +110,7 @@ export function CityMap({
             }}
           >
             <b>{d.name}</b>
-            {d.current ? (
-              <span className="map-here">
-                <i />
-                你在这里
-              </span>
-            ) : d.available ? (
+            {d.available ? (
               <em>{d.sceneCount} 个地点</em>
             ) : (
               <em>未开放</em>

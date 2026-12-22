@@ -12,7 +12,7 @@ import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk"
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import * as schema from "./schema.ts";
 import { Rng, mix32, seededRandom } from "./engine/rng.ts";
-import { dayIndex, formatDate, formatDayTime } from "./engine/time.ts";
+import { dayIndex, formatDate, formatDayTime, isWeekend, minuteOfDay } from "./engine/time.ts";
 import { ANCHORS, SCENES } from "./content/world.ts";
 import { ITEMS, WORK_ITEMS } from "./content/items.ts";
 import {
@@ -27,6 +27,7 @@ import {
   type ProfessionDef,
 } from "./content/professions.ts";
 import { PHONE_ASSET_MANIFEST } from "./content/phoneAssetManifest.ts";
+import { APPICON_ASSET_MANIFEST } from "./content/appiconManifest.ts";
 import {
   AGENCY_FEE,
   SCALE_NAMES,
@@ -90,6 +91,8 @@ import {
   type EquippedInstance,
 } from "./engine/equipment.ts";
 import { foodOf, foodsAtScene } from "./content/food.ts";
+import { ACCESS_RULES, PASS_SCOPE_LABELS, checkAccess, passKey, type PassScope } from "./content/access.ts";
+import { categoryOfSkill, categoryOfTitle } from "./content/interactions.ts";
 import {
   COMBAT_SKILLS,
   combatRound,
@@ -136,7 +139,7 @@ import {
   type LeaseState,
   type RentalListing,
 } from "./engine/rent.ts";
-import { getScenePresence, glowOf } from "./engine/npc/presence.ts";
+import { getDistrictIndex, getScenePresence, glowOf, scheduledSceneOf } from "./engine/npc/presence.ts";
 import {
   FURNITURE_ITEMS,
   GIFTS,
@@ -179,6 +182,7 @@ import { SPRITE_ASSET_MANIFEST } from "./content/spriteManifest.ts";
 import { BG_ASSET_MANIFEST } from "./content/bgManifest.ts";
 import { HERO_ASSET_MANIFEST, HERO_LOOKS } from "./content/heroManifest.ts";
 import { HIGHSCORE_ASSET_MANIFEST } from "./content/highscoreManifest.ts";
+import { ORDINARY_ASSET_MANIFEST } from "./content/ordinaryManifest.ts";
 import { defaultHeroFlags, heroLookOf, isHeroBgId, isHeroSpriteId } from "./engine/hero.ts";
 import { AVATAR_ASSET_PROMPTS } from "./content/avatarPrompts.ts";
 import { buildSceneImagePrompt } from "./content/imagePrompts.ts";
@@ -1340,6 +1344,23 @@ async function loadVehiclesAndLoans(ctx: Ctx, saveId: number) {
   return { vehicleRows, loanRows };
 }
 
+
+/** Wave 39 门禁：出行三入口统一校验（配置表 access.ts），拦截不扣时间不扣钱 */
+function assertAccess(player: PlayerRow, target: { id: string; name: string; type: string; districtId: string }) {
+  const flags = parseJson<Record<string, unknown>>(player.flags, {});
+  const passes = parseJson<Record<string, number>>(JSON.stringify(flags.accessPasses ?? {}), {});
+  const denied = checkAccess(target, {
+    age: player.age,
+    minuteOfDay: minuteOfDay(player.gameMinute),
+    isWeekend: isWeekend(player.gameMinute),
+    day: dayIndex(player.gameMinute),
+    passes,
+    homeSceneId: player.homeSceneId,
+    currentSceneId: player.currentSceneId,
+  });
+  if (denied) throw new Error(denied);
+}
+
 /**
  * 出行落库统一口（travelTo 步行版与 travelWith 共用）：
  * 扣现金/电量油量 → 推进时间（衰减 + 跨天 rollover）→ 更新位置/到访 → event_log。
@@ -2019,8 +2040,12 @@ function combatView(state: CombatState, flags: Record<string, unknown> = {}, see
     // Wave 22：主角卡用所选形象立绘+背景（未设置默认普通人），敌方立绘由头像键推导。
     combatants: state.combatants.map((c) => {
       if (c.isPlayer) return { ...c, spriteId: hero.heroSpriteId, bgId: hero.heroBgId };
-      const high = c.avatarId.startsWith("sprite30_") || c.avatarId.startsWith("blankcard_");
-      const spriteId = high
+      const sameKey =
+        c.avatarId.startsWith("sprite30_") ||
+        c.avatarId.startsWith("blankcard_") ||
+        c.avatarId.startsWith("ordinary_") ||
+        c.avatarId.startsWith("sprite_");
+      const spriteId = sameKey
         ? c.avatarId
         : c.avatarId.startsWith("av_")
           ? `sprite_${c.avatarId.slice(3)}`
@@ -3514,6 +3539,7 @@ export const Actions = {
       const target = SCENES[args.sceneId];
       if (!target) throw new Error("没有这个地方。");
       if (target.id === player.currentSceneId) throw new Error("你已经在这里了。");
+      assertAccess(player, target);
       const minutes = Math.ceil(walkMinutes(player.currentSceneId, target.id) * (injuryOfPlayer(player)?.moveFactor ?? 1));
       const { fresh, rollover } = await performTravel(ctx, args.saveId, player, target.id, {
         mode: "walk",
@@ -3574,6 +3600,7 @@ export const Actions = {
       const target = SCENES[args.sceneId];
       if (!target) throw new Error("没有这个地方。");
       if (target.id === player.currentSceneId) throw new Error("你已经在这里了。");
+      assertAccess(player, target);
       const { vehicleRows } = await loadVehiclesAndLoans(ctx, args.saveId);
       const result = transportPlans(player.currentSceneId, target.id, {
         gameMinute: player.gameMinute,
@@ -3632,6 +3659,7 @@ export const Actions = {
       const target = SCENES[args.sceneId];
       if (!target) throw new Error("没有这个地方。");
       if (target.id === player.currentSceneId) throw new Error("你已经在这里了。");
+      assertAccess(player, target);
       const { vehicleRows, loanRows } = await loadVehiclesAndLoans(ctx, args.saveId);
       const ebike = bestVehicleOfKind(vehicleRows, "ebike");
       const car = bestVehicleOfKind(vehicleRows, "car");
@@ -7658,6 +7686,51 @@ export const Actions = {
     },
   }),
 
+  importOrdinaryAsset: defineAction({
+    description:
+      "导入一张普通人图池资产（Wave 30，792 张 ordinary_<f|m>_<band>_<slot> 透明立绘，每档每性别 36 张、18_22/23_29 档 72 张）：assetId 必须在 ordinaryManifest 清单内，字节数与 sha256 校验一致才落库；重复导入幂等、不涨 version。缺图时前端回退字母占位。",
+    request: z.object({
+      assetId: z.string().trim().min(1).max(120),
+      dataBase64: z.string().min(1).max(2_000_000),
+    }),
+    response: z.object({
+      assetId: z.string(),
+      status: z.literal("ready"),
+      source: z.literal("muse"),
+      version: z.number(),
+      bytes: z.number(),
+    }),
+    async handler(ctx, args): Promise<{
+      assetId: string;
+      status: "ready";
+      source: "muse";
+      version: number;
+      bytes: number;
+    }> {
+      const entry = ORDINARY_ASSET_MANIFEST[args.assetId];
+      if (!entry) throw new Error(`普通人资产不在清单内：${args.assetId}`);
+      const bytes = Buffer.from(args.dataBase64, "base64");
+      if (bytes.length !== entry.bytes) {
+        throw new Error(`普通人资产字节数不符：${args.assetId} 收到 ${bytes.length}，清单 ${entry.bytes}`);
+      }
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const sha = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      if (sha !== entry.sha256) throw new Error(`普通人资产 sha256 不符：${args.assetId}`);
+      const row = await storeImageAsset(ctx, {
+        assetId: entry.key,
+        source: entry.source,
+        mime: entry.mime,
+        previewBase64: args.dataBase64,
+        width: entry.width,
+        height: entry.height,
+        prompt: entry.label ?? null,
+        bumpVersion: false,
+      });
+      ctx.invalidateQueries();
+      return { assetId: entry.key, status: "ready" as const, source: entry.source, version: row.version, bytes: bytes.length };
+    },
+  }),
+
   requestSceneImage: defineAction({
     description:
       "请求生成场景专属图（只有玩家手点才调用）：已生成返回 ready；同场景已有 pending/claimed 请求返回 generating 不重复下单；否则入队 ai_requests（kind=image、purpose=scene_bg、1440×1440）等 Muse 钩子生图。",
@@ -9356,6 +9429,51 @@ export const Actions = {
     },
   }),
 
+  importAppIconAsset: defineAction({
+    description:
+      "导入一张手机 App 新图标（Wave 34，18 个 icon_<appid> 含壁纸 App）：assetId 必须在 appiconManifest 清单内，字节数与 sha256 校验一致才落库；重复导入幂等、不涨 version。缺图时前端回退旧图标。",
+    request: z.object({
+      assetId: z.string().trim().min(1).max(120),
+      dataBase64: z.string().min(1).max(2_000_000),
+    }),
+    response: z.object({
+      assetId: z.string(),
+      status: z.literal("ready"),
+      source: z.literal("muse"),
+      version: z.number(),
+      bytes: z.number(),
+    }),
+    async handler(ctx, args): Promise<{
+      assetId: string;
+      status: "ready";
+      source: "muse";
+      version: number;
+      bytes: number;
+    }> {
+      const entry = APPICON_ASSET_MANIFEST[args.assetId];
+      if (!entry) throw new Error(`App 图标不在清单内：${args.assetId}`);
+      const bytes = Buffer.from(args.dataBase64, "base64");
+      if (bytes.length !== entry.bytes) {
+        throw new Error(`App 图标字节数不符：${args.assetId} 收到 ${bytes.length}，清单 ${entry.bytes}`);
+      }
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const sha = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      if (sha !== entry.sha256) throw new Error(`App 图标 sha256 不符：${args.assetId}`);
+      const row = await storeImageAsset(ctx, {
+        assetId: entry.key,
+        source: entry.source,
+        mime: entry.mime,
+        previewBase64: args.dataBase64,
+        width: entry.width,
+        height: entry.height,
+        prompt: entry.label ?? null,
+        bumpVersion: false,
+      });
+      ctx.invalidateQueries();
+      return { assetId: entry.key, status: "ready" as const, source: entry.source, version: row.version, bytes: bytes.length };
+    },
+  }),
+
   // -----------------------------------------------------------------------
   // 治安日结：每日推进侦办（弱警力规则：小案不查，大案才占名额）
   // -----------------------------------------------------------------------
@@ -10127,6 +10245,248 @@ export const Actions = {
       },
     }),
 
+  getNpcDetail: defineAction({
+    description:
+      "人物详情（Wave 36）：基本信息、关系好感信任、职业、今日作息时段与常去地点（日程推导）、住处线索、记忆事件（送礼当面进行，详情页无送礼入口）。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      npcId: z.string().trim().min(1).max(80),
+    }),
+    response: z.object({
+      npcId: z.string(), name: z.string(), title: z.string(), age: z.number(), gender: z.string(),
+      tags: z.array(z.string()), districtId: z.string(),
+      spriteId: z.string(), bgId: z.string(),
+      glow: z.enum(["green", "blue", "gold"]).nullable(),
+      affection: z.number(), trust: z.number(), stageLabel: z.string(),
+      contactAdded: z.boolean(), birthdayInDays: z.number(),
+      profession: z.string().nullable(), skillTitle: z.string().nullable(), skillLevel: z.number().nullable(),
+      homeLabel: z.string(), knownClues: z.array(z.string()),
+      nowSceneName: z.string().nullable(),
+      schedule: z.array(z.object({ timeLabel: z.string(), sceneName: z.string() })),
+      hangouts: z.array(z.string()),
+      memories: z.array(z.object({ minute: z.number(), text: z.string() })),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const [row] = await db.select().from(schema.npcStates)
+        .where(and(eq(schema.npcStates.saveId, args.saveId), eq(schema.npcStates.npcId, args.npcId))).limit(1);
+      if (!row || row.met !== 1) throw new Error("还没认识这个人。");
+      const flags = parseJson<Record<string, unknown>>(row.flags, {});
+      const districtId = guessDistrictId(args.npcId, flags);
+      const profile = generateNpcProfile(save.seed, args.npcId, districtId);
+      const known = parseJson<unknown[]>(row.knownInfo, []).filter((v): v is string => typeof v === "string");
+      const npcProf = npcProfessionOf(save.seed, args.npcId, districtId, profile.age, profile.title);
+      const day = dayIndex(player.gameMinute);
+      const weekend = isWeekend(player.gameMinute);
+      // 作息推导：片区居民索引命中时按日程模板采样各时段场景；未命中（固定岗位等）用身份兜底
+      const light = getDistrictIndex(save.seed, districtId).residents.get(args.npcId) ?? null;
+      const sceneNameOf = (sceneId: string | null) => (sceneId ? SCENES[sceneId]?.name ?? null : null);
+      const schedule: Array<{ timeLabel: string; sceneName: string }> = [];
+      let nowSceneName: string | null = null;
+      if (light) {
+        nowSceneName = sceneNameOf(scheduledSceneOf(light, day, minuteOfDay(player.gameMinute), weekend, save.seed, districtId));
+        for (const hour of [7, 9, 12, 15, 18, 21]) {
+          const name = sceneNameOf(scheduledSceneOf(light, day, hour * 60, weekend, save.seed, districtId));
+          if (name && schedule[schedule.length - 1]?.sceneName !== name) {
+            schedule.push({ timeLabel: `${String(hour).padStart(2, "0")}:00`, sceneName: name });
+          }
+        }
+      }
+      if (schedule.length === 0) {
+        schedule.push(
+          { timeLabel: "白天", sceneName: profile.title },
+          { timeLabel: "晚上", sceneName: profile.homeLabel },
+        );
+      }
+      const hangouts = light
+        ? [...new Set(light.hangoutSceneIds.map((id) => sceneNameOf(id)).filter((v): v is string => !!v))]
+        : [];
+      const memoryRows = await db.select().from(schema.npcMemories)
+        .where(and(eq(schema.npcMemories.saveId, args.saveId), eq(schema.npcMemories.npcId, args.npcId)))
+        .orderBy(desc(schema.npcMemories.minute), desc(schema.npcMemories.id))
+        .limit(10);
+      return {
+        npcId: args.npcId, name: profile.name, title: profile.title, age: profile.age, gender: profile.gender,
+        tags: profile.tags, districtId,
+        spriteId: spriteIdOf(save.seed, args.npcId, profile.gender, profile.age, profile.appearanceScore),
+        bgId: bgIdOf(save.seed, args.npcId),
+        glow: glowOf(profile.gender, profile.age, profile.appearanceScore),
+        affection: row.affection, trust: row.trust,
+        stageLabel: STAGE_LABELS[relationStageOf(row.affection, profile.age)],
+        contactAdded: flags.contact_added === true,
+        birthdayInDays: daysUntilBirthday(save.seed, args.npcId, day),
+        profession: npcProf?.profession ?? null,
+        skillTitle: npcProf?.skillTitle ?? null,
+        skillLevel: npcProf?.skillLevel ?? null,
+        homeLabel: profile.homeLabel,
+        knownClues: known.length > 0 ? known.slice(0, 4) : [`身份：${profile.title}`, `住处线索：${profile.homeLabel}`],
+        nowSceneName,
+        schedule,
+        hangouts,
+        memories: memoryRows.map((m) => ({ minute: m.minute, text: m.text })),
+      };
+    },
+  }),
+
+  getNpcInteractions: defineAction({
+    description:
+      "人物交互菜单（Wave 39）：按身份分类表（标题/职业技能）返回专属交互 + 通用交互（聊天/打听/送礼/冲突）。NPC 须在当前场景。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      npcId: z.string().trim().min(1).max(80),
+    }),
+    response: z.object({
+      npcId: z.string(), name: z.string(), title: z.string(), age: z.number(),
+      category: z.string(), categoryLabel: z.string(),
+      actions: z.array(z.object({ id: z.string(), label: z.string(), kind: z.string(), desc: z.string() })),
+    }),
+    async handler(ctx, args) {
+      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const scene = SCENES[player.currentSceneId];
+      const presence = getScenePresence(save.seed, player.currentSceneId, player.gameMinute);
+      const person = presence.people.find((x) => x.npcId === args.npcId);
+      if (!person) throw new Error("这个人不在这里。");
+      const npcProf = npcProfessionOf(save.seed, args.npcId, scene?.districtId ?? "oldtown", person.age, person.title);
+      const cat = categoryOfTitle(person.title)
+        ?? (npcProf ? categoryOfSkill((professionOf(npcProf.professionId ?? "")?.skill) ?? "") : null);
+      const actions = [
+        { id: "chat", label: "聊天", kind: "chat", desc: "面对面聊聊" },
+        ...(cat?.actions ?? []),
+        { id: "ask_news", label: "打听消息", kind: "info", desc: "打听附近的新鲜事" },
+        { id: "gift", label: "当面送礼", kind: "gift", desc: "从背包选礼物送出" },
+        ...(person.age >= 18 ? [{ id: "conflict", label: "冲突…", kind: "conflict", desc: "挑衅、动手或抢劫" }] : []),
+      ];
+      return {
+        npcId: args.npcId, name: person.name, title: person.title, age: person.age,
+        category: cat?.id ?? "generic", categoryLabel: cat?.label ?? "路人",
+        actions,
+      };
+    },
+  }),
+
+  npcInteract: defineAction({
+    description:
+      "执行人物专属交互（Wave 39）：register 登记发当日通行证 / heal 看病治疗 / consult 请教咨询 / info 打听消息。购物点餐走 getSceneShop 格子界面，聊天送礼冲突走既有入口。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      npcId: z.string().trim().min(1).max(80),
+      interactionId: z.string().trim().min(1).max(40),
+    }),
+    response: z.object({
+      message: z.string(),
+      money: z.number(),
+      health: z.number(),
+      passLabel: z.string().nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const scene = SCENES[player.currentSceneId];
+      const presence = getScenePresence(save.seed, player.currentSceneId, player.gameMinute);
+      const person = presence.people.find((x) => x.npcId === args.npcId);
+      if (!person) throw new Error("这个人不在这里。");
+      const flags = parseJson<Record<string, unknown>>(player.flags, {});
+      let message = "";
+      let money = player.money;
+      let health = player.health;
+      let passLabel: string | null = null;
+      if (args.interactionId === "register") {
+        const rule = scene ? ACCESS_RULES[scene.type] : undefined;
+        const scope: PassScope | undefined = rule?.gateScope ?? rule?.scope;
+        if (!scope || !scene) throw new Error("这里不用登记。");
+        const passes = parseJson<Record<string, number>>(JSON.stringify(flags.accessPasses ?? {}), {});
+        passes[passKey(scope, scene.districtId)] = dayIndex(player.gameMinute);
+        flags.accessPasses = passes;
+        passLabel = PASS_SCOPE_LABELS[scope];
+        message = `${person.name}登记了你的来意，${passLabel}已生效（今天有效）。`;
+      } else if (args.interactionId === "heal") {
+        const injury = injuryOfPlayer(player);
+        if (injury) {
+          if (player.money < injury.treatCost) throw new Error(`治疗费 ¥${injury.treatCost}，现金不够。`);
+          money = player.money - injury.treatCost;
+          health = Math.min(100, player.health + 30);
+          delete flags.injury;
+          message = `${person.name}处理了你的${injury.label}，花费 ¥${injury.treatCost}，伤势痊愈。`;
+        } else if (player.health < 100) {
+          const cost = Math.min(200, Math.max(30, (100 - player.health) * 2));
+          if (player.money < cost) throw new Error(`诊疗费 ¥${cost}，现金不够。`);
+          money = player.money - cost;
+          health = 100;
+          message = `${person.name}给你开了药调理，花费 ¥${cost}，健康恢复。`;
+        } else {
+          message = `${person.name}看了看：你身体没什么问题，不用花钱。`;
+        }
+      } else if (args.interactionId === "consult" || args.interactionId === "ask_study" || args.interactionId === "borrow"
+        || args.interactionId === "gov_consult" || args.interactionId === "bank_consult" || args.interactionId === "property_consult"
+        || args.interactionId === "health_consult" || args.interactionId === "train_consult") {
+        const gain = 1 + (mix32(save.seed, "consult", args.npcId, dayIndex(player.gameMinute)) % 2);
+        const knowledge = Math.min(100, player.knowledge + gain);
+        await db.update(schema.players).set({ knowledge }).where(eq(schema.players.id, player.id));
+        message = `向${person.name}请教了一番，收获不少（知识 +${gain}）。`;
+        ctx.invalidateQueries();
+        return { message, money, health, passLabel };
+      } else {
+        const tips = [
+          "最近附近新开了几家店，生意不错。",
+          "听说这片房租又涨了，租房得趁早。",
+          "周末广场有活动，人会很多。",
+          "这条街晚上巡逻的保安多了，安全些。",
+          "有人在招兼职，留意店门口的告示。",
+        ];
+        const tip = tips[mix32(save.seed, "tip", args.npcId, dayIndex(player.gameMinute)) % tips.length];
+        message = `${person.name}说：${tip}`;
+      }
+      await db.update(schema.players)
+        .set({ money, health, flags: JSON.stringify(flags) })
+        .where(eq(schema.players.id, player.id));
+      await db.insert(schema.eventLog).values({
+        saveId: args.saveId, gameMinute: player.gameMinute, type: "npc_interact",
+        text: message, dataJson: JSON.stringify({ npcId: args.npcId, interactionId: args.interactionId }),
+      });
+      ctx.invalidateQueries();
+      return { message, money, health, passLabel };
+    },
+  }),
+
+  getSceneShop: defineAction({
+    description:
+      "场景格子商店（Wave 39）：当前场景可买物品全集——装备/食物/礼物物资，含价格与属性，客户端格子 UI 展示，购买走 buyEquipment/eatMeal/buyItem。",
+    request: z.object({ saveId: z.number().int().positive() }),
+    response: z.object({
+      sceneName: z.string(),
+      money: z.number(),
+      items: z.array(z.object({
+        itemId: z.string(), name: z.string(), price: z.number(),
+        kind: z.enum(["equipment", "food", "item"]),
+        attrText: z.string(), icon: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const scene = SCENES[player.currentSceneId];
+      const items: Array<{ itemId: string; name: string; price: number; kind: "equipment" | "food" | "item"; attrText: string; icon: string }> = [];
+      for (const d of equipmentStockAt(scene?.type ?? "", scene?.districtId ?? "oldtown")) {
+        items.push({ itemId: d.id, name: d.name, price: d.price, kind: "equipment", attrText: [d.attack ? `攻+${d.attack}` : "", d.defense ? `防+${d.defense}` : "", ...Object.entries(d.bonus).map(([k, v]) => `${k}+${v}`)].filter(Boolean).join(" ") || d.desc, icon: "装" });
+      }
+      for (const f of foodsAtScene(player.currentSceneId, scene?.type)) {
+        items.push({
+          itemId: f.itemId, name: f.name, price: f.price, kind: "food",
+          attrText: `饱食+${f.satiety}${f.mood ? ` 心情+${f.mood}` : ""}`, icon: "食",
+        });
+      }
+      for (const def of Object.values(WORK_ITEMS)) {
+        if (scene && def.shopSceneTypes.includes(scene.type)) {
+          items.push({
+            itemId: def.itemId, name: def.name, price: def.price, kind: "item",
+            attrText: def.itemId.startsWith("item_gift_") ? "礼物·当面送" : "物资", icon: def.itemId.startsWith("item_gift_") ? "礼" : "物",
+          });
+        }
+      }
+      return { sceneName: scene?.name ?? "", money: player.money, items };
+    },
+  }),
+
   getRelationships: defineAction({
       description:
       "关系总览：已认识 NPC 的好感阶段（初识/认识/朋友/好友/暧昧/恋人，未成年封顶朋友）、生日倒计时、纪念日与礼物目录。送礼走 giveGift。",
@@ -10171,7 +10531,7 @@ export const Actions = {
 
   giveGift: defineAction({
       description:
-      "送礼：给已认识 NPC 送礼物涨好感（送对偏好翻倍，生日当天额外+5），每天每人限一次；阶段晋升触发里程碑事件。未成年只收普通礼物且关系封顶朋友。",
+      "当面送礼：礼物须先买入背包（item_gift_<giftId>），且 NPC 须在玩家当前场景当面送出，消耗背包礼物不扣款；送对偏好翻倍，生日当天额外+5，每天每人限一次。未成年只收普通礼物且关系封顶朋友。App 内无送礼入口。",
       request: z.object({
           saveId: z.number().int().positive(),
           npcId: z.string().trim().min(1).max(80),
@@ -10196,7 +10556,16 @@ export const Actions = {
         }
         const day = dayIndex(player.gameMinute);
         if (npcFlags.lastGiftDay === day) throw new Error(`今天已经给${profile.name}送过礼物了，明天再说。`);
-        if (player.money < gift.price) throw new Error(`现金不够：${gift.name} ¥${gift.price}，你有 ¥${player.money}。`);
+        // Wave 37 当面送：NPC 须在玩家当前场景
+        const presence = getScenePresence(save.seed, player.currentSceneId, player.gameMinute);
+        if (!presence.people.some((person) => person.npcId === args.npcId)) {
+          throw new Error(`${profile.name}不在这里，送礼要当面送。`);
+        }
+        const giftItemId = `item_gift_${gift.id}`;
+        const invRows = await db.select().from(schema.inventory)
+          .where(and(eq(schema.inventory.saveId, args.saveId), eq(schema.inventory.itemId, giftItemId)));
+        const invRow = invRows.find((r) => r.qty > 0);
+        if (!invRow) throw new Error(`背包里没有${gift.name}，先去商场/超市买入背包再当面送。`);
         const result = giftAffection(save.seed, args.npcId, gift, day);
         const prevStage = relationStageOf(row.affection, profile.age);
         let affection = row.affection + result.affection;
@@ -10220,13 +10589,14 @@ export const Actions = {
         ? {...(flags.relStages as Record<string, string>)}: {};
         relStages[args.npcId] = relationStageOf(affection, profile.age);
         flags.relStages = relStages;
+        await db.update(schema.inventory).set({ qty: invRow.qty - 1 }).where(eq(schema.inventory.id, invRow.id));
         await db.update(schema.players)
-        .set({ money: player.money - gift.price, flags: JSON.stringify(flags)})
+        .set({ flags: JSON.stringify(flags)})
         .where(eq(schema.players.id, player.id));
         await db.insert(schema.eventLog).values({
             saveId: args.saveId, gameMinute: player.gameMinute, type: "gift",
             text: `送${profile.name}${gift.name}，好感 +${result.affection}${result.birthday? "（生日）": ""}${result.favorite? "（正中喜好）": ""}`,
-            dataJson: JSON.stringify({ npcId: args.npcId, giftId: gift.id, delta: -gift.price}),
+            dataJson: JSON.stringify({ npcId: args.npcId, giftId: gift.id, delta: 0 }),
           });
         if (milestone) {
           await notify(ctx, args.saveId, "relationship", `${milestone}`, "roster");
@@ -10235,7 +10605,7 @@ export const Actions = {
         const finalStage = relationStageOf(affection, profile.age);
         return {
           message: `${profile.name}收下${gift.name}，${result.favorite? "眼睛一下子亮了，正是她/他喜欢的": "笑着道了谢"}${result.birthday? "，生日快乐的祝福让气氛格外好": ""}。好感 +${result.affection}，现在是${STAGE_LABELS[finalStage]}。`,
-          money: player.money - gift.price,
+          money: player.money,
           affection,
           stageLabel: STAGE_LABELS[finalStage],
           milestone,

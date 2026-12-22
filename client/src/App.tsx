@@ -15,6 +15,7 @@ import {
   type TransportPlansView,
 } from "./life";
 import { PhoneShell } from "./phone/PhoneShell";
+import { HudBar } from "./HudBar";
 import { cacheImageFromUrl, getCachedImageUrl, putCachedImage, useAssetImage } from "./imageCache";
 import { MapNodeView, type MapNodeViewData } from "./map/MapNodeView";
 import { useDialogOpacity } from "./dialogPrefs";
@@ -51,21 +52,6 @@ interface PlayState {
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
-}
-
-function defaultSuggestions(npcAge: number, adultMode = true): string[] {
-  const base = ["聊两句", "问在忙什么", "夸一句", "今天过得怎么样"];
-  // 成人模式关闭时隐藏亲近向入口（未成年在任何设置下都不出现）
-  if (npcAge >= 18 && adultMode) base.push("可以加个微信吗", "请喝杯奶茶");
-  return base;
-}
-
-/** HUD 金额缩写（Wave 26）：≥1 万显示万、≥1 亿显示亿，位数再多不重叠 */
-function fmtMoney(money: number): string {
-  const abs = Math.abs(money);
-  if (abs >= 100_000_000) return `¥${(money / 100_000_000).toFixed(abs >= 1_000_000_000 ? 0 : 1).replace(/\.0$/, "")}亿`;
-  if (abs >= 10_000) return `¥${(money / 10_000).toFixed(abs >= 1_000_000 ? 0 : 1).replace(/\.0$/, "")}万`;
-  return `¥${money.toLocaleString()}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -369,6 +355,11 @@ export function App() {
   const [people, setPeople] = useState<PeopleView | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [conflictFor, setConflictFor] = useState<string | null>(null);
+  const [giftFor, setGiftFor] = useState<{ npcId: string; name: string } | null>(null);
+  const [interact, setInteract] = useState<{ npcId: string; name: string; title: string; actions: Array<{ id: string; label: string; kind: string; desc: string }> } | null>(null);
+  const [shop, setShop] = useState<{ sceneName: string; money: number; items: Array<{ itemId: string; name: string; price: number; kind: string; attrText: string; icon: string }> } | null>(null);
+  const [shopPick, setShopPick] = useState<string | null>(null);
+  const [bagGifts, setBagGifts] = useState<Array<{ itemId: string; name: string; qty: number }>>([]);
   const [travel, setTravel] = useState<TravelView | null>(null);
 
   // 剧情舞台
@@ -378,7 +369,6 @@ export function App() {
   const [card, setCard] = useState<Proposal | null>(null);
   const [play, setPlay] = useState<PlayState | null>(null);
   const [polishing, setPolishing] = useState<{ turnId: number } | null>(null);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
 
   // 输入 / 状态
@@ -413,7 +403,6 @@ export function App() {
   const dialogOpacity = useDialogOpacity();
   const spriteUrl = useAssetImage(story?.npc.spriteId ?? "");
   const heroSpriteUrl = useAssetImage(game?.player.heroSpriteId ?? "");
-  const npcBgUrl = useAssetImage(story?.npc.bgId ?? "");
 
   const apiCfgRef = useRef(apiCfg);
   apiCfgRef.current = apiCfg;
@@ -646,7 +635,6 @@ export function App() {
     async (sid: number, sess: StartView, pendingAction: Proposal | null) => {
       setStory(sess);
       saveResume({ saveId: sid, sessionId: sess.sessionId });
-      setSuggestions(defaultSuggestions(sess.npc.age));
       setPlay(null);
       setLivePending(null);
       setPolishing(null);
@@ -1192,7 +1180,6 @@ export function App() {
     setInput("");
     try {
       const res = await api.inputStoryTurn({ sessionId: story.sessionId, text });
-      if (res.suggestions.length > 0) setSuggestions(res.suggestions);
       if (res.mode === "hard_confirm" && res.pendingAction) {
         setCard(res.pendingAction);
       } else if (res.turnId) {
@@ -1451,26 +1438,7 @@ export function App() {
             </button>
           </header>
 
-          <div className="hud-bar" aria-label="状态">
-            <span className="hud-item hud-money">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7v10M15 9.2c-.6-1-1.7-1.4-3-1.4-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4 0 1.3-1.3 2.2-3 2.2-1.3 0-2.4-.5-3-1.5" /></svg>
-              <b title={`现金 ¥${p.money.toLocaleString()}`}>{fmtMoney(p.money)}</b>
-            </span>
-            {([
-              ["health", "健康", p.health, "M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z"],
-              ["energy", "精力", p.energy, "M13 2.5 5 13.5h5L9.5 21.5 19 10h-5.5L13 2.5Z"],
-              ["satiety", "饱食", p.satiety, "M4 12h16a8 8 0 0 1-16 0Zm4-4c0-1.5 1.5-1.5 1.5-3M12 8c0-1.5 1.5-1.5 1.5-3M16 8c0-1.5 1.5-1.5 1.5-3"],
-              ["mood", "心情", p.mood, "M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm-3.5-6.5a5.2 5.2 0 0 0 7 0M9 10h.01M15 10h.01"],
-            ] as const).map(([key, label, value, d]) => (
-              <span key={key} className={`hud-item hud-${key} ${value < 30 ? "hud-low" : value < 55 ? "hud-mid" : ""}`} title={`${label} ${value}`}>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>
-                <span className="hud-meta">
-                  <b>{value}</b>
-                  <i className="hud-track"><i className="hud-fill" style={{ width: `${Math.max(0, Math.min(100, value))}%` }} /></i>
-                </span>
-              </span>
-            ))}
-          </div>
+          <HudBar money={p.money} health={p.health} energy={p.energy} satiety={p.satiety} mood={p.mood} />
           {(p.hungry || p.exhausted || game.billsSummary.unpaidCount > 0 || p.wanted || p.injuries.length > 0) && (
             <div className="resource-ribbon hud-warns">
               {p.hungry && <span className="res-chip warn">饿了 <b>吃点东西</b></span>}
@@ -1511,7 +1479,12 @@ export function App() {
                 <button
                   className={`person-card ${paletteClass(person.npcId)} ${glowClass(person.glow)}`}
                   disabled={busy}
-                  onClick={() => enterStory(person.npcId)}
+                  onClick={() => {
+                    if (!saveId) return;
+                    void api.getNpcInteractions({ saveId, npcId: person.npcId })
+                      .then((r) => setInteract({ npcId: r.npcId, name: r.name, title: r.title, actions: r.actions }))
+                      .catch((e) => setToast(errText(e)));
+                  }}
                   aria-label={`${person.name}，${person.age}岁，${person.title}`}
                 >
                   <CardBgImg bgId={person.bgId} />
@@ -1557,10 +1530,153 @@ export function App() {
                       </button>
                     </span>
                   ))}
+                <span className="person-actions person-actions-quiet">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label={`当面送礼给${person.name}`}
+                    onClick={() => {
+                      setGiftFor({ npcId: person.npcId, name: person.name });
+                      if (saveId) {
+                        void api.getInventory({ saveId })
+                          .then((inv) => setBagGifts(inv.items.filter((i) => i.itemId.startsWith("item_gift_") && i.qty > 0)))
+                          .catch((e) => setToast(errText(e)));
+                      }
+                    }}
+                  >
+                    送礼
+                  </button>
+                </span>
                 </div>
               ))}
             </div>
 
+            {interact && (
+              <section className="phone-card interact-panel">
+                <div className="phone-card-title">{interact.name} · {interact.title}</div>
+                <div className="interact-grid">
+                  {interact.actions.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      className="interact-btn"
+                      disabled={busy || !saveId}
+                      onClick={() => {
+                        if (!saveId) return;
+                        if (a.kind === "chat") { setInteract(null); enterStory(interact.npcId); return; }
+                        if (a.kind === "gift") {
+                          setGiftFor({ npcId: interact.npcId, name: interact.name });
+                          setInteract(null);
+                          void api.getInventory({ saveId })
+                            .then((inv) => setBagGifts(inv.items.filter((i) => i.itemId.startsWith("item_gift_") && i.qty > 0)))
+                            .catch((e) => setToast(errText(e)));
+                          return;
+                        }
+                        if (a.kind === "conflict") { setConflictFor(interact.npcId); setInteract(null); return; }
+                        if (a.kind === "shop" || a.kind === "order") {
+                          void api.getSceneShop({ saveId })
+                            .then((r) => { setShop(r); setShopPick(null); setInteract(null); })
+                            .catch((e) => setToast(errText(e)));
+                          return;
+                        }
+                        setBusy(true);
+                        void api.npcInteract({ saveId, npcId: interact.npcId, interactionId: a.id })
+                          .then((r) => { setToast(r.message); setInteract(null); void refreshGame(); })
+                          .catch((e) => setToast(errText(e)))
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      <b>{a.label}</b>
+                      <span>{a.desc}</span>
+                    </button>
+                  ))}
+                </div>
+                <button className="btn-ghost small" onClick={() => setInteract(null)}>收起</button>
+              </section>
+            )}
+            {shop && (
+              <section className="phone-card shop-panel">
+                <div className="phone-card-title">{shop.sceneName} · 购物（现金 ¥{shop.money}）</div>
+                {shop.items.length === 0 && <div className="phone-card-sub">这里没什么可买的。</div>}
+                <div className="shop-grid">
+                  {shop.items.map((item) => (
+                    <button
+                      key={`${item.kind}-${item.itemId}`}
+                      type="button"
+                      className={`shop-cell ${shopPick === item.itemId ? "on" : ""}`}
+                      disabled={busy}
+                      onClick={() => setShopPick(shopPick === item.itemId ? null : item.itemId)}
+                    >
+                      <span className="shop-icon">{item.icon}</span>
+                      <b>{item.name}</b>
+                      <span className="shop-price">¥{item.price}</span>
+                      <span className="shop-attr">{item.attrText}</span>
+                    </button>
+                  ))}
+                </div>
+                {shopPick && (() => {
+                  const item = shop.items.find((i) => i.itemId === shopPick);
+                  if (!item || !saveId) return null;
+                  return (
+                    <div className="shop-confirm">
+                      <span><b>{item.name}</b> · ¥{item.price} · {item.attrText}</span>
+                      <button
+                        className="btn-gold small"
+                        disabled={busy || shop.money < item.price}
+                        onClick={() => {
+                          setBusy(true);
+                          const buy = item.kind === "equipment"
+                            ? api.buyEquipment({ saveId, itemId: item.itemId }).then((r) => r.message)
+                            : item.kind === "food"
+                              ? api.eatMeal({ saveId, itemId: item.itemId, source: "shop" }).then((r) => `吃下了${item.name}（${r.deltas.join(" ")}）`)
+                              : api.buyItem({ saveId, itemId: item.itemId }).then((r) => r.message);
+                          void buy
+                            .then((msg) => {
+                              setToast(msg);
+                              setShopPick(null);
+                              void api.getSceneShop({ saveId }).then(setShop).catch(() => undefined);
+                              void refreshGame();
+                            })
+                            .catch((e) => setToast(errText(e)))
+                            .finally(() => setBusy(false));
+                        }}
+                      >
+                        购买
+                      </button>
+                    </div>
+                  );
+                })()}
+                <button className="btn-ghost small" onClick={() => setShop(null)}>收起</button>
+              </section>
+            )}
+            {giftFor && (
+              <section className="phone-card gift-picker">
+                <div className="phone-card-title">当面送给{giftFor.name}</div>
+                {bagGifts.length === 0 && (
+                  <div className="phone-card-sub">背包里没有礼物。去商场/超市买入背包，再当面送。</div>
+                )}
+                {bagGifts.map((g) => (
+                  <div key={g.itemId} className="meal-row">
+                    <span className="meal-info"><b>{g.name} ×{g.qty}</b></span>
+                    <button
+                      className="btn-gold small"
+                      disabled={busy || !saveId}
+                      onClick={() => {
+                        if (!saveId) return;
+                        setBusy(true);
+                        void api.giveGift({ saveId, npcId: giftFor.npcId, giftId: g.itemId.replace("item_gift_", "") })
+                          .then((r) => { setToast(r.milestone ? `${r.message} ${r.milestone}` : r.message); setGiftFor(null); })
+                          .catch((e) => setToast(errText(e)))
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      送出
+                    </button>
+                  </div>
+                ))}
+                <button className="btn-ghost small" onClick={() => setGiftFor(null)}>收起</button>
+              </section>
+            )}
             {nearby.length > 12 && (
               <button className="expand-btn" onClick={() => setShowAll((v) => !v)}>
                 {showAll ? "收起" : `展开全部 ${nearby.length} 人`}
@@ -1613,6 +1729,10 @@ export function App() {
             saveId={saveId}
             game={game}
             onClose={() => setPhoneOpen(false)}
+            onGoHome={() => {
+              setPhoneOpen(false);
+              void openTransport(game.home.homeSceneId);
+            }}
             onRefresh={refreshGame}
             onToast={setToast}
             onBackToSaves={() => {
@@ -1794,7 +1914,7 @@ export function App() {
         <Backdrop
           sceneId={story.location.sceneId}
           minute={displayMinute}
-          imageUrl={sceneImg.sceneId === story.location.sceneId && sceneImg.url ? sceneImg.url : npcBgUrl}
+          imageUrl={sceneImg.sceneId === story.location.sceneId && sceneImg.url ? sceneImg.url : null}
         />
 
         <header className="story-topbar">
@@ -1950,18 +2070,6 @@ export function App() {
 
           {showInputDock && (
             <>
-              <div className="chip-row">
-                {(suggestions.length > 0
-                  ? suggestions.filter(
-                      (s) => game?.settings.adultMode !== false || (!s.includes("微信") && !s.includes("奶茶")),
-                    )
-                  : defaultSuggestions(story.npc.age, game?.settings.adultMode !== false)
-                ).map((s) => (
-                  <button key={s} className="chip" disabled={busy} onClick={() => sendInput(s)}>
-                    {s}
-                  </button>
-                ))}
-              </div>
               <div className="input-row">
                 <input
                   value={input}

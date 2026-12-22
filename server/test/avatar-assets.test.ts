@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AVATAR_ASSET_MANIFEST } from "../src/content/avatarManifest.ts";
 import { AVATAR_ASSET_PROMPTS, AVATAR_STYLE_BIBLE } from "../src/content/avatarPrompts.ts";
-import { SPRITE_ASSET_MANIFEST } from "../src/content/spriteManifest.ts";
+import { ORDINARY_ASSET_MANIFEST } from "../src/content/ordinaryManifest.ts";
 import { avatarIdOf } from "../src/engine/npc/profile.ts";
 
 const BANDS = ["0_11", "12_14", "15_17", "18_22", "23_29", "30_39", "40_49", "50_59", "60plus"];
@@ -47,21 +47,21 @@ test("avatarIdOf 映射覆盖全性别全年龄档且命中清单", () => {
     "0_11": 8, "12_14": 13, "15_17": 16, "18_22": 20, "23_29": 26,
     "30_39": 35, "40_49": 45, "50_59": 55, "60plus": 70,
   };
-  // Wave 20 容貌分档：69 分→槽位 01–12、50 分→13–24、30 分→25–36；
-  // 未成年恒普通档 01–12。三档合起来全覆盖 36 槽位。
+  // Wave 30 普通人池：<70 全普通，每档每性别 36 张、18_22/23_29 档 72 张，
+  // 分数高低不再分档；槽位全覆盖且命中清单。
   for (const g of ["f", "m"]) {
     for (const band of BANDS) {
+      const pool = band === "18_22" || band === "23_29" ? 72 : 36;
       const seen = new Set<string>();
-      for (const score of [69, 50, 30]) {
+      for (const score of [69, 50, 30, 0]) {
         for (let i = 0; i < 2000; i += 1) {
-          const id = avatarIdOf("seed-wave11", `npc_${g}_${band}_${i}`, g, ages[band]!, score);
-          assert.match(id, new RegExp(`^sprite_${g}_${band}_(0[1-9]|[12][0-9]|3[0-6])$`));
-          assert.ok(SPRITE_ASSET_MANIFEST[id], `${id} 不在立绘清单内`);
+          const id = avatarIdOf("seed-wave30", `npc_${g}_${band}_${i}`, g, ages[band]!, score);
+          assert.match(id, new RegExp(`^ordinary_${g}_${band}_\\d{2}$`));
+          assert.ok(ORDINARY_ASSET_MANIFEST[id], `${id} 不在普通人清单内`);
           seen.add(id);
         }
       }
-      const expected = ages[band]! < 18 ? 12 : 36;
-      assert.equal(seen.size, expected, `${g}/${band} 槽位未全覆盖`);
+      assert.equal(seen.size, pool, `${g}/${band} 槽位未全覆盖`);
     }
   }
   // 同 seed+NPC 永远同一张
@@ -71,7 +71,7 @@ test("avatarIdOf 映射覆盖全性别全年龄档且命中清单", () => {
   );
 });
 
-test("容貌 70–100 高容貌填充（Wave 23），69 以下抽 36 槽位池", () => {
+test("容貌 70–100 高容貌填充（Wave 23），69 以下抽普通人池（Wave 30）", () => {
   // 26 岁 <30：空白卡
   assert.equal(avatarIdOf("s1", "npc_x", "f", 26, 70), "blankcard_70");
   assert.equal(avatarIdOf("s1", "npc_x", "f", 26, 80), "blankcard_80");
@@ -79,8 +79,8 @@ test("容貌 70–100 高容貌填充（Wave 23），69 以下抽 36 槽位池",
   assert.equal(avatarIdOf("s1", "npc_y", "m", 26, 100), "blankcard_90");
   // 36 岁 ≥30：高容貌立绘
   assert.match(avatarIdOf("s1", "npc_x", "f", 36, 85), /^sprite30_f_80_0[1-9]$/);
-  assert.match(avatarIdOf("s1", "npc_x", "f", 26, 69), /^sprite_f_23_29_(0[1-9]|[12][0-9]|3[0-6])$/);
-  assert.match(avatarIdOf("s1", "npc_y", "m", 26, 0), /^sprite_m_23_29_(0[1-9]|[12][0-9]|3[0-6])$/);
+  assert.match(avatarIdOf("s1", "npc_x", "f", 26, 69), /^ordinary_f_23_29_(0[1-9]|[1-6][0-9]|7[0-2])$/);
+  assert.match(avatarIdOf("s1", "npc_y", "m", 26, 0), /^ordinary_m_23_29_(0[1-9]|[1-6][0-9]|7[0-2])$/);
 });
 
 test("风格圣经含无文字与未成年口径", () => {

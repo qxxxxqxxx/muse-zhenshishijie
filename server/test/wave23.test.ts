@@ -37,12 +37,12 @@ test("Wave23 30+ 立绘档内 9 张种子覆盖且确定性", () => {
   assert.equal(slots.size, 9);
 });
 
-test("Wave23 <70 不变：现有分档池", () => {
-  assert.match(spriteIdOf("seed-h", "npc_l", "f", 35, 69), /^sprite_f_30_39_(0[1-9]|1[0-2])$/);
-  assert.match(avatarIdOf("seed-h", "npc_l", "f", 35, 69), /^sprite_f_30_39_/);
+test("Wave23 <70 不入高容貌（Wave 30 起走普通人池）", () => {
+  assert.match(spriteIdOf("seed-h", "npc_l", "f", 35, 69), /^ordinary_f_30_39_(0[1-9]|[12][0-9]|3[0-6])$/);
+  assert.match(avatarIdOf("seed-h", "npc_l", "f", 35, 69), /^ordinary_f_30_39_/);
   assert.equal(highscoreImageIdOf("seed-h", "npc_l", "f", 35, 69), "");
   // 未评分（0 分）不误入高容貌
-  assert.match(spriteIdOf("seed-h", "npc_l", "m", 40, 0), /^sprite_m_40_49_/);
+  assert.match(spriteIdOf("seed-h", "npc_l", "m", 40, 0), /^ordinary_m_40_49_/);
 });
 
 test("Wave23 清单结构：57 条与预期键集一致", () => {

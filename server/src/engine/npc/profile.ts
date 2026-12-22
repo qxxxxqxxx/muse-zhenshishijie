@@ -140,9 +140,7 @@ export function highscoreImageIdOf(
  * 根因：旧 av_ 头像池与 sprite_ 立绘池是两批分别生成的不同的人，
  * 同槽位也不是同一张脸，导致人物卡与对话人物不一致。
  * 现在全界面（人物卡/名册/微聊/剧情/战斗）共用 spriteIdOf 一张图。
- * ordinary 普通人新图接入点：用户确认填充后，只改 spriteIdOf 的
- * <70 分支键前缀为 ordinary_<gender>_<band>_<slot> 并同步清单即可，
- * avatarIdOf 自动跟随，无需再改各界面。
+ * Wave 30 ordinary 普通人图池已接入（<70 全普通人），avatarIdOf 自动跟随。
  */
 export function avatarIdOf(
   seed: string,
@@ -155,8 +153,27 @@ export function avatarIdOf(
 }
 
 /**
- * galgame 立绘 id（Wave 20/26）：透明 PNG 半身立绘，全界面唯一形象源
- * （avatarIdOf 直接委托本函数）。容貌 ≥70 走高容貌填充图（Wave 23）；
+ * 普通人图池每档每性别张数（Wave 30 用户定）：每年龄档 4 组九宫格 = 36 张；
+ * 20–30 岁人群翻倍——18_22/23_29 两档各 72 张。槽位 01..36 / 01..72。
+ */
+export function ordinaryPoolSize(band: string): number {
+  return band === "18_22" || band === "23_29" ? 72 : 36;
+}
+
+/**
+ * 普通人图 id（Wave 30）：容貌 <70（含未评分 0、未成年）全部普通人长相，
+ * 不再按分数分丑档；按性别+年龄档种子确定性选槽，同 NPC 固定不跳变。
+ */
+export function ordinaryImageIdOf(seed: string, npcId: string, gender: string, age: number): string {
+  const band = AGE_BAND_IDS[ageBandIndex(age)] ?? "18_22";
+  const slot = (mix32(seed, npcId, "ordinary-sprite") % ordinaryPoolSize(band)) + 1;
+  return `ordinary_${gender}_${band}_${String(slot).padStart(2, "0")}`;
+}
+
+/**
+ * galgame 立绘 id（Wave 20/26/30）：透明 PNG 半身立绘，全界面唯一形象源
+ * （avatarIdOf 直接委托本函数）。容貌 ≥70 走高容貌填充图（Wave 23：
+ * 30+ sprite30、<30 blankcard）；<70 走普通人图池（Wave 30）。
  * 缺图时前端回退头像/占位。
  */
 export function spriteIdOf(
@@ -168,9 +185,7 @@ export function spriteIdOf(
 ): string {
   const high = highscoreImageIdOf(seed, npcId, gender, age, appearanceScore);
   if (high) return high;
-  const band = AGE_BAND_IDS[ageBandIndex(age)] ?? "18_22";
-  const slot = appearanceSlotOf(seed, npcId, age, appearanceScore);
-  return `sprite_${gender}_${band}_${String(slot).padStart(2, "0")}`;
+  return ordinaryImageIdOf(seed, npcId, gender, age);
 }
 
 /**
