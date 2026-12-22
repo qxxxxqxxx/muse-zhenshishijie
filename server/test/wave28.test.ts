@@ -7,7 +7,7 @@ const pz = readFileSync(new URL("../../client/src/map/usePanZoom.ts", import.met
 const css = readFileSync(new URL("../../client/src/theme.css", import.meta.url), "utf8");
 
 test("拖拽中冻结名牌布局，只更新刚性 transform", () => {
-  assert.ok(pz.includes("if (!forceLayout && gesturing) return;"), "手势中未冻结布局");
+  assert.ok(pz.includes("tier !== layoutTierRef.current"), "布局未冻结到缩放档位变化（Wave41）");
   assert.ok(!pz.includes("140"), "仍有 140ms 避让重算节流");
   assert.ok(!pz.includes("requestAnimationFrame"), "仍有 rAF 延迟一帧");
 });
@@ -17,9 +17,9 @@ test("世界层与名牌层同组整数像素 translate3d", () => {
   assert.ok(pz.includes("Math.round(tx + mx * ws)"), "名牌未同组整数锚定");
 });
 
-test("名牌避开标题顶部保留区（Wave 29 面包屑取消后收窄）", () => {
-  assert.ok(pz.includes("TOP_RESERVE = 76"), "无顶部保留区");
-  assert.ok(pz.includes("clearTop"), "无下移避让");
+test("名牌无位置偏移避让（Wave 41 刚性锚定取代顶部保留区下移）", () => {
+  assert.ok(!pz.includes("TOP_RESERVE"), "仍有顶部保留区下移偏移");
+  assert.ok(!pz.includes("clearTop"), "仍有下移避让");
 });
 
 test("名牌无过渡（Wave 31 起「你在这里」徽标取消）", () => {
@@ -42,9 +42,9 @@ test("Wave31 所在地名牌黑字绿描边、无徽标、标题无地点数", (
 test("Wave32 对话建议芯片取消、头像竖长方形不裁切", () => {
   const app = readFileSync(new URL("../../client/src/App.tsx", import.meta.url), "utf8");
   assert.ok(!app.includes("聊两句") && !app.includes("chip-row"), "建议芯片仍在");
-  const wave32 = css.slice(css.indexOf("Wave 32"));
+  const wave32 = css.slice(css.indexOf("Wave 32"), css.indexOf("Wave 33"));
   assert.ok(wave32.includes(".stage-head img"), "大头照样式缺失");
-  assert.ok(wave32.includes("height: 58px"), "大头照非竖长方形");
+  assert.ok(wave32.includes("height: 58px") && css.includes("width: 42px; height: 56px"), "大头照非竖长方形（Wave40 统一 3:4）");
   assert.ok(wave32.includes("object-fit: contain"), "头像仍裁切");
   assert.ok(!wave32.includes("border-radius: 50%"), "头像仍圆形");
 });

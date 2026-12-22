@@ -4275,3 +4275,121 @@ body { background: radial-gradient(90% 60% at 50% 0%, #f6f1ea, transparent 70%),
 .shop-price { font-size: 12px; font-weight: 700; color: var(--accent); }
 .shop-attr { font-size: 10px; color: var(--muted); text-align: center; line-height: 1.3; }
 .shop-confirm { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; font-size: 13px; }
+
+/* ===== Wave 40：人物独立页 + 头像比例统一 3:4 =====
+   场景页只显示人物卡，点头像进独立页才显示交互选项；
+   卡/名册/详情/小头像容器统一 3:4，立绘 contain 贴底不拉伸，背景 cover。 */
+.person-card { aspect-ratio: 3 / 4; }
+.person-card .portrait-img.sprite-img { height: 100%; top: 0; bottom: auto; object-fit: contain; object-position: bottom center; }
+.portrait-img.blankcard-img, .standee-img.blankcard-img { object-fit: cover; object-position: center; }
+.chat-avatar { width: 48px; aspect-ratio: 3 / 4; max-height: none; }
+.chat-avatar.small { width: 34px; max-height: none; }
+.stage-head img, .stage-head i { width: 42px; height: 56px; }
+.scene-hero { width: 40px; height: 53px; }
+.widget-hero { width: 48px; height: 64px; }
+.npc-detail-head .roster-portrait { width: 132px; }
+
+/* 人物独立页：全屏覆盖，选项只在这里显示 */
+.person-page {
+  position: fixed; inset: 0; z-index: 60;
+  display: flex; flex-direction: column;
+  background: linear-gradient(180deg, rgba(247, 243, 238, 0.97), rgba(239, 234, 226, 0.97));
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  animation: fadeIn 0.22s ease both;
+}
+.person-page-head {
+  flex: none; display: flex; align-items: center; gap: 10px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 8px;
+}
+.person-page-back {
+  width: 38px; height: 38px; border-radius: 12px; font-size: 22px; line-height: 1;
+  background: rgba(255, 252, 247, 0.9); border: 1px solid var(--line-ink); color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+.person-page-title { flex: 1; text-align: center; font-size: 17px; font-weight: 750; color: #1c1a17; }
+.person-page-head-spacer { width: 38px; flex: none; }
+.person-page-body {
+  flex: 1; overflow-y: auto; padding: 8px 16px calc(env(safe-area-inset-bottom, 0px) + 96px);
+  display: flex; flex-direction: column; gap: 14px; max-width: 560px; width: 100%; margin: 0 auto; box-sizing: border-box;
+}
+.person-page-hero { display: flex; gap: 16px; align-items: stretch; }
+.person-page-card { width: 168px; flex: none; cursor: default; }
+.person-page-meta {
+  flex: 1; display: flex; flex-direction: column; gap: 6px; justify-content: center;
+  font-size: 14px; color: var(--ink-2); align-items: flex-start;
+}
+.person-page-meta b { font-size: 22px; color: #1c1a17; letter-spacing: 0.01em; }
+.person-page-meta .tag { font-size: 11px; padding: 3px 9px; border-radius: 999px; }
+
+/* 交互选项：图标 + 标题 + 说明，低饱和格子 */
+.person-page .interact-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 0; }
+.person-page .interact-btn {
+  flex-direction: row; align-items: center; gap: 11px;
+  padding: 14px 13px; border-radius: 16px;
+  background: rgba(255, 252, 247, 0.92); border: 1px solid var(--line-ink);
+  box-shadow: var(--shadow-sm); transition: transform 0.12s ease, background 0.12s ease;
+}
+.person-page .interact-btn:active { transform: scale(0.97); background: rgba(244, 238, 230, 0.95); }
+.person-page .interact-btn:disabled { opacity: 0.5; }
+.interact-icon {
+  width: 38px; height: 38px; flex: none; padding: 8px; box-sizing: border-box;
+  border-radius: 12px; color: #7a6a58; background: #ece5da;
+}
+.person-page .interact-btn.danger .interact-icon { color: #a85a4e; background: #f0e2dc; }
+.interact-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; }
+.interact-text b { font-size: 15px; color: #1c1a17; }
+.interact-text span { font-size: 11.5px; line-height: 1.35; color: var(--muted); }
+
+/* ===== Wave 41：地图圆点图标可辨 + 所在地高亮 + 标签刚性锚定 ===== */
+/* 气泡不再靠 --edge/--shift 偏移（拖动松手跳动根源），圆点中心压在地点上 */
+.map-bubble, .map-pointer { transform: none; }
+.map-hotspot { justify-content: flex-end; }
+.map-hotspot .map-dot { margin-bottom: -8px; }
+/* 降级圆点图标：放大 + 深底白图标 + 粗描边，小尺寸可辨 */
+.map-hotspot.dot-only, .map-hotspot[data-degraded="1"] { padding: 0; justify-content: center; }
+.map-hotspot[data-degraded="1"] .map-bubble,
+.map-hotspot[data-degraded="1"] .map-pointer,
+.map-hotspot[data-degraded="1"] .map-player-halo,
+.map-hotspot[data-degraded="1"] .map-dot { display: none; }
+.map-hotspot.dot-only .map-dot-icon, .map-hotspot[data-degraded="1"] .map-dot-icon {
+  display: grid; place-items: center;
+  width: 34px; height: 34px; border-radius: 50%;
+  background: #5d5040; color: #fff;
+  border: 3px solid #fff;
+  box-shadow: 0 4px 16px rgba(50, 36, 18, 0.5), 0 0 0 1px rgba(50, 36, 18, 0.25);
+}
+.map-hotspot.dot-only.cat-commercial .map-dot-icon, .map-hotspot[data-degraded="1"].cat-commercial .map-dot-icon { background: #a84a1c; }
+.map-hotspot.dot-only.cat-residential .map-dot-icon, .map-hotspot[data-degraded="1"].cat-residential .map-dot-icon { background: #3f6b2e; }
+.map-hotspot.dot-only.cat-public .map-dot-icon, .map-hotspot[data-degraded="1"].cat-public .map-dot-icon { background: #2e5a80; }
+.map-hotspot.dot-only.cat-transport .map-dot-icon, .map-hotspot[data-degraded="1"].cat-transport .map-dot-icon { background: #5d4390; }
+.map-hotspot.dot-only .map-cat-icon, .map-hotspot[data-degraded="1"] .map-cat-icon {
+  color: #fff; width: 19px; height: 19px; stroke-width: 2.4;
+}
+/* 气泡内分类图标同步放大加深 */
+.map-bubble .map-cat-icon { width: 16px; height: 16px; stroke-width: 2.3; }
+.map-hotspot.cat-commercial .map-bubble .map-cat-icon { color: #a84a1c; }
+.map-hotspot.cat-residential .map-bubble .map-cat-icon { color: #3f6b2e; }
+.map-hotspot.cat-public .map-bubble .map-cat-icon { color: #2e5a80; }
+.map-hotspot.cat-transport .map-bubble .map-cat-icon { color: #5d4390; }
+/* 我所在位置：名牌放大 + 绿色背景高亮，与其他地点明显区别 */
+.map-hotspot.here { z-index: 5; }
+.map-hotspot.here .map-bubble {
+  padding: 8px 15px; font-size: 14.5px; font-weight: 800; color: #14351f;
+  background: linear-gradient(180deg, #d9f2de, #bfe8c9);
+  border: 2.5px solid #1f8a43;
+  box-shadow: 0 8px 26px rgba(31, 138, 67, 0.5), inset 0 1px 0 rgba(255,255,255,0.85);
+}
+.map-hotspot.here .map-bubble .map-cat-icon { color: #14662f; width: 18px; height: 18px; }
+.map-hotspot.here .map-pointer { border-left-width: 8px; border-right-width: 8px; border-top: 10px solid #1f8a43; }
+.map-hotspot.here .map-dot {
+  width: 13px; height: 13px; margin-bottom: -9.5px;
+  background: #1f8a43; border: 3px solid #fff;
+  box-shadow: 0 2px 10px rgba(31, 138, 67, 0.6);
+}
+.map-badge.here {
+  padding: 11px 20px 10px;
+  background: linear-gradient(180deg, #d9f2de, #bfe8c9);
+  border: 2.5px solid #1f8a43; color: #14351f;
+  box-shadow: 0 8px 26px rgba(31, 138, 67, 0.5);
+}
+.map-badge.here b { font-size: 17px; }

@@ -47,7 +47,7 @@ export function usePanZoom(opts: PanZoomOptions) {
     v.ty = ws <= vh ? (vh - ws) / 2 : Math.min(0, Math.max(vh - ws, v.ty));
   }, []);
 
-  const apply = useCallback((forceLayout = false) => {
+  const apply = useCallback(() => {
     clampView();
     const { world } = sizeRef.current;
     const v = viewRef.current;
@@ -64,68 +64,62 @@ export function usePanZoom(opts: PanZoomOptions) {
     const labelsEl = labelsRef.current;
     if (labelsEl) {
       const ws = world * v.scale;
-      for (const el of Array.from(labelsEl.children) as HTMLElement[]) {
-        const mx = Number(el.dataset.mx ?? 0.5);
-        const my = Number(el.dataset.my ?? 0.5);
-        el.style.transform = `translate3d(${Math.round(tx + mx * ws)}px, ${Math.round(ty + my * ws)}px, 0) translate(-50%, -50%)`;
-      }
-      // Wave 28：手势进行中冻结名牌布局（--shift/--edge/dot-only 全不动），
-      // 只更新刚性 transform；避让/收边/分级只在手势结束、缩放档位变化
-      // （滚轮/双击等非手势缩放）或强制布局时重算，杜绝拖拽漂移。
       const els = Array.from(labelsEl.children) as HTMLElement[];
-      const { vw } = sizeRef.current;
+      // Wave 41 彻底刚性锚定：
+      // 1) 气泡名牌以定位圆点为锚（translate(-50%,-100%)，圆点中心压在地点上），
+      //    圆点图标/片区徽标以中心为锚；拖动中每帧只写同一组平移。
+      // 2) 取消 --edge/--shift 避让偏移（松手重算会让气泡相对地点左右跳）；
+      //    布局（分级/重叠降级）只在缩放档位变化时重算——平移时相对位置不变，
+      //    拖动前后标签-地点偏移恒定，零漂移。
       const tier = v.scale < 1.35 ? 0 : v.scale < 2.1 ? 1 : 2; // 远/中/近
-      const gesturing = pointersRef.current.size > 0;
-      if (!forceLayout && gesturing) return;
-      layoutTierRef.current = tier;
-      labelsEl.dataset.zoomTier = String(tier);
-      const sorted = [...els].sort(
-        (a, b) => Number(a.dataset.prio ?? 3) - Number(b.dataset.prio ?? 3),
-      );
-      const kept: { x: number; y: number; w: number; h: number }[] = [];
-      for (const el of sorted) {
-        el.classList.remove("dot-only");
-        el.style.setProperty("--shift", "0px");
-        const mx = Number(el.dataset.mx ?? 0.5);
-        const my = Number(el.dataset.my ?? 0.5);
-        const cx = tx + mx * ws;
-        const cy = ty + my * ws;
-        const prio = Number(el.dataset.prio ?? 3);
-        const force = el.classList.contains("sel") || el.classList.contains("here");
-        // 分级门槛：远 prio<=1、中 prio<=2、近全部（热点少时全显）
-        const tierOk = els.length <= 14 || force || prio <= tier + 1;
-        if (!tierOk) {
-          el.classList.add("dot-only");
-          continue;
-        }
-        let cached = sizeCacheRef.current.get(el);
-        if (!cached) {
-          cached = { w: el.offsetWidth || 110, h: el.offsetHeight || 34 };
-          sizeCacheRef.current.set(el, cached);
-        }
-        const w = Math.max(64, Math.min(cached.w, 196));
-        const h = cached.h;
-        // 边缘收边：气泡不出屏
-        const edge = Math.max(6 + w / 2 - cx, Math.min(0, vw - 6 - w / 2 - cx));
-        el.style.setProperty("--edge", `${edge}px`);
-        // 顶部保留区：标题条浮层之下，名牌不钻进去被遮挡（Wave 29 面包屑取消，保留区收窄）
-        const TOP_RESERVE = 76;
-        const clearTop = Math.max(0, TOP_RESERVE + h / 2 - cy);
-        let placed = false;
-        for (const shift of [clearTop, -h - 6, h + 6, -2 * (h + 6), clearTop + h + 6]) {
-          const box = { x: cx + edge - w / 2, y: cy + shift - h / 2, w, h };
-          if (box.y < TOP_RESERVE && shift !== clearTop + h + 6) continue;
+      if (tier !== layoutTierRef.current) {
+        layoutTierRef.current = tier;
+        labelsEl.dataset.zoomTier = String(tier);
+        const sorted = [...els].sort(
+          (a, b) => Number(a.dataset.prio ?? 3) - Number(b.dataset.prio ?? 3),
+        );
+        const kept: { x: number; y: number; w: number; h: number }[] = [];
+        for (const el of sorted) {
+          delete el.dataset.degraded;
+          el.classList.remove("dot-only");
+          el.style.setProperty("--shift", "0px");
+          el.style.setProperty("--edge", "0px");
+          if (!el.querySelector(".map-bubble")) continue;
+          const mx = Number(el.dataset.mx ?? 0.5);
+          const my = Number(el.dataset.my ?? 0.5);
+          const cx = mx * ws;
+          const cy = my * ws;
+          const prio = Number(el.dataset.prio ?? 3);
+          const force = el.classList.contains("sel") || el.classList.contains("here");
+          const tierOk = els.length <= 14 || force || prio <= tier + 1;
+          if (!tierOk) {
+            el.dataset.degraded = "1";
+            continue;
+          }
+          let cached = sizeCacheRef.current.get(el);
+          if (!cached) {
+            cached = { w: el.offsetWidth || 110, h: el.offsetHeight || 44 };
+            sizeCacheRef.current.set(el, cached);
+          }
+          const w = Math.max(64, Math.min(cached.w, 210));
+          const h = cached.h;
+          const box = { x: cx - w / 2, y: cy - h, w, h };
           const hit = kept.some(
             (k) => box.x < k.x + k.w + 4 && box.x + box.w + 4 > k.x && box.y < k.y + k.h + 3 && box.y + box.h + 3 > k.y,
           );
-          if (!hit || force) {
-            el.style.setProperty("--shift", `${shift}px`);
+          if (hit && !force) {
+            el.dataset.degraded = "1";
+          } else {
             kept.push(box);
-            placed = true;
-            break;
           }
         }
-        if (!placed) el.classList.add("dot-only");
+      }
+      for (const el of els) {
+        const mx = Number(el.dataset.mx ?? 0.5);
+        const my = Number(el.dataset.my ?? 0.5);
+        const bubbleAnchored = !!el.querySelector(".map-bubble") && el.dataset.degraded !== "1" && !el.classList.contains("dot-only");
+        const anchor = bubbleAnchored ? "translate(-50%, -100%)" : "translate(-50%, -50%)";
+        el.style.transform = `translate3d(${Math.round(tx + mx * ws)}px, ${Math.round(ty + my * ws)}px, 0) ${anchor}`;
       }
     }
   }, [clampView]);
@@ -265,7 +259,7 @@ export function usePanZoom(opts: PanZoomOptions) {
       pointersRef.current.delete(e.pointerId);
       if (pointersRef.current.size < 2) pinchRef.current = null;
       if (pointersRef.current.size === 0) {
-        apply(true);
+        apply();
         emit();
       }
     },

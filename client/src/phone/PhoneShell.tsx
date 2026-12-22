@@ -28,7 +28,8 @@ const FIELDS = actionFields<typeof Actions>();
 function RosterAvatarImg({ avatarId, className = "portrait-img" }: { avatarId: string; className?: string }) {
   const url = useAssetImage(avatarId);
   if (!avatarId || !url) return null;
-  return <img className={className} src={url} alt="" draggable={false} />;
+  const cls = avatarId.startsWith("blankcard_") ? `${className} blankcard-img` : className;
+  return <img className={cls} src={url} alt="" draggable={false} />;
 }
 
 function RosterBgImg({ bgId }: { bgId: string }) {
