@@ -4063,3 +4063,50 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
 .chat-avatar .portrait-img { object-fit: cover; object-position: top center; }
 
 .person-card .portrait-img.sprite-img { height: 94%; top: auto; bottom: 0; }
+
+/* ===== Wave 27：对话框透明度真生效 =====
+   根因：底色 alpha 虽随滑杆变，但 backdrop-filter blur(22px) 把背景糊成
+   一片奶白，0.3 与 1.0 看起来几乎一样；思考卡/玩家气泡还没跟随变量。
+   修法：模糊半径随透明度同步缩放（越透越清晰），全部聊天框统一跟随。 */
+.dialogue-box, .thinking-card, .confirm-card {
+  background: rgba(255, 252, 247, var(--dialog-opacity, 0.88));
+  backdrop-filter: blur(calc(var(--dialog-opacity, 0.88) * 16px)) saturate(calc(1 + var(--dialog-opacity, 0.88) * 0.25));
+  -webkit-backdrop-filter: blur(calc(var(--dialog-opacity, 0.88) * 16px)) saturate(calc(1 + var(--dialog-opacity, 0.88) * 0.25));
+}
+.chat-page .chat-row.npc .chat-bubble {
+  background: rgba(255, 252, 247, var(--dialog-opacity, 0.88));
+  backdrop-filter: blur(calc(var(--dialog-opacity, 0.88) * 12px)) saturate(calc(1 + var(--dialog-opacity, 0.88) * 0.2));
+  -webkit-backdrop-filter: blur(calc(var(--dialog-opacity, 0.88) * 12px)) saturate(calc(1 + var(--dialog-opacity, 0.88) * 0.2));
+}
+.chat-page .chat-row.player .chat-bubble {
+  background: rgba(224, 104, 58, var(--dialog-opacity, 0.88));
+  backdrop-filter: blur(calc(var(--dialog-opacity, 0.88) * 12px));
+  -webkit-backdrop-filter: blur(calc(var(--dialog-opacity, 0.88) * 12px));
+}
+.chat-input {
+  background: rgba(255, 252, 247, var(--dialog-opacity, 0.88));
+}
+/* 设置页预览垫彩色场景底，拖动时透明度差别一眼可见 */
+.dialog-opacity-preview-wrap {
+  margin: 10px 2px 4px; padding: 14px 10px 10px; border-radius: 18px;
+  background:
+    radial-gradient(circle at 78% 18%, rgba(255,214,140,.95), transparent 34%),
+    linear-gradient(160deg, #7fb2d9 0%, #a8c8a0 52%, #e8b07d 100%);
+}
+.dialog-opacity-preview-wrap .dialog-opacity-preview { margin: 0; }
+
+/* ===== Wave 28：名牌刚性锚定 + 面包屑避让 + 你在这里徽标 ===== */
+.map-world, .map-label-pos { transform-origin: 0 0; }
+.map-label-pos, .map-bubble, .map-pointer, .map-hotspot {
+  transition: none !important; animation: none;
+}
+.map-breadcrumb { z-index: 6; }
+.map-labels { z-index: 2; }
+/* 「你在这里」小徽标：不换行、不被挤压，长地名让名牌名换行 */
+.map-hotspot.here em {
+  flex: none; white-space: nowrap; font-style: normal;
+  font-size: 10px; font-weight: 800; line-height: 1.5;
+  padding: 0 7px; border-radius: 999px;
+  background: rgba(255,255,255,.28); color: #fffaf5;
+}
+.map-bubble-name { min-width: 0; }

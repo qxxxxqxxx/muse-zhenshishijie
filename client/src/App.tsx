@@ -1868,7 +1868,7 @@ export function App() {
           </div>
 
           {livePending && (
-            <section className="thinking-card">
+            <section className="thinking-card" style={{ "--dialog-opacity": dialogOpacity } as CSSProperties}>
               <div className="thinking-you">你说：{livePending.playerText}</div>
               <div className="thinking-row">
                 <span className="dots">
@@ -1926,7 +1926,7 @@ export function App() {
           {error && <div className="error-bar">{error}</div>}
 
           {showCardNow && card && (
-            <div className="confirm-card">
+            <div className="confirm-card" style={{ "--dialog-opacity": dialogOpacity } as CSSProperties}>
               <div className="confirm-head">
                 <span className="confirm-kicker">行动确认</span>
                 <span className="confirm-chance">

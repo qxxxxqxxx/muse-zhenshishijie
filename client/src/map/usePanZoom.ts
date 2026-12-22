@@ -32,8 +32,6 @@ export function usePanZoom(opts: PanZoomOptions) {
   const pinchRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
   const movedRef = useRef(0);
   // Wave 25 性能：rAF 合并 + 手势中只做 transform + 名牌尺寸缓存（消除每帧 offsetWidth 重排）
-  const rafRef = useRef(0);
-  const layoutAtRef = useRef(0);
   const layoutTierRef = useRef(-1);
   const sizeCacheRef = useRef(new WeakMap<HTMLElement, { w: number; h: number }>());
   const optsRef = useRef(opts);
@@ -53,11 +51,15 @@ export function usePanZoom(opts: PanZoomOptions) {
     clampView();
     const { world } = sizeRef.current;
     const v = viewRef.current;
+    // Wave 28 刚性锚定：世界层与名牌层同帧同步写入同一组整数像素平移，
+    // 不走 rAF 延迟、不插值，拖拽时名牌与定位点相对地图零漂移。
+    const tx = Math.round(v.tx);
+    const ty = Math.round(v.ty);
     const worldEl = worldRef.current;
     if (worldEl) {
       worldEl.style.width = `${world}px`;
       worldEl.style.height = `${world}px`;
-      worldEl.style.transform = `translate(${v.tx}px, ${v.ty}px) scale(${v.scale})`;
+      worldEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${v.scale})`;
     }
     const labelsEl = labelsRef.current;
     if (labelsEl) {
@@ -65,17 +67,16 @@ export function usePanZoom(opts: PanZoomOptions) {
       for (const el of Array.from(labelsEl.children) as HTMLElement[]) {
         const mx = Number(el.dataset.mx ?? 0.5);
         const my = Number(el.dataset.my ?? 0.5);
-        el.style.transform = `translate(${v.tx + mx * ws}px, ${v.ty + my * ws}px) translate(-50%, -50%)`;
+        el.style.transform = `translate3d(${Math.round(tx + mx * ws)}px, ${Math.round(ty + my * ws)}px, 0) translate(-50%, -50%)`;
       }
-      // Wave 25 名牌分级 + 性能：手势中（多指/拖动）只更新 transform，
-      // 名牌避让布局节流 140ms、缩放档位变化或手势结束时才重算
+      // Wave 28：手势进行中冻结名牌布局（--shift/--edge/dot-only 全不动），
+      // 只更新刚性 transform；避让/收边/分级只在手势结束、缩放档位变化
+      // （滚轮/双击等非手势缩放）或强制布局时重算，杜绝拖拽漂移。
       const els = Array.from(labelsEl.children) as HTMLElement[];
       const { vw } = sizeRef.current;
       const tier = v.scale < 1.35 ? 0 : v.scale < 2.1 ? 1 : 2; // 远/中/近
-      const now = performance.now();
       const gesturing = pointersRef.current.size > 0;
-      if (!forceLayout && gesturing && tier === layoutTierRef.current && now - layoutAtRef.current < 140) return;
-      layoutAtRef.current = now;
+      if (!forceLayout && gesturing) return;
       layoutTierRef.current = tier;
       labelsEl.dataset.zoomTier = String(tier);
       const sorted = [...els].sort(
@@ -87,8 +88,8 @@ export function usePanZoom(opts: PanZoomOptions) {
         el.style.setProperty("--shift", "0px");
         const mx = Number(el.dataset.mx ?? 0.5);
         const my = Number(el.dataset.my ?? 0.5);
-        const cx = v.tx + mx * ws;
-        const cy = v.ty + my * ws;
+        const cx = tx + mx * ws;
+        const cy = ty + my * ws;
         const prio = Number(el.dataset.prio ?? 3);
         const force = el.classList.contains("sel") || el.classList.contains("here");
         // 分级门槛：远 prio<=1、中 prio<=2、近全部（热点少时全显）
@@ -107,9 +108,13 @@ export function usePanZoom(opts: PanZoomOptions) {
         // 边缘收边：气泡不出屏
         const edge = Math.max(6 + w / 2 - cx, Math.min(0, vw - 6 - w / 2 - cx));
         el.style.setProperty("--edge", `${edge}px`);
+        // 顶部保留区：标题条+面包屑浮层之下，名牌不钻进去被遮挡
+        const TOP_RESERVE = 138;
+        const clearTop = Math.max(0, TOP_RESERVE + h / 2 - cy);
         let placed = false;
-        for (const shift of [0, -h - 6, h + 6, -2 * (h + 6)]) {
+        for (const shift of [clearTop, -h - 6, h + 6, -2 * (h + 6), clearTop + h + 6]) {
           const box = { x: cx + edge - w / 2, y: cy + shift - h / 2, w, h };
+          if (box.y < TOP_RESERVE && shift !== clearTop + h + 6) continue;
           const hit = kept.some(
             (k) => box.x < k.x + k.w + 4 && box.x + box.w + 4 > k.x && box.y < k.y + k.h + 3 && box.y + box.h + 3 > k.y,
           );
@@ -125,12 +130,10 @@ export function usePanZoom(opts: PanZoomOptions) {
     }
   }, [clampView]);
 
+  // Wave 28：手势位移同步写入 transform（与指针事件同帧），
+  // 不再 rAF 延迟一帧，世界层与名牌层永远同速。
   const schedule = useCallback(() => {
-    if (rafRef.current) return;
-    rafRef.current = requestAnimationFrame(() => {
-      rafRef.current = 0;
-      apply();
-    });
+    apply();
   }, [apply]);
 
   const emit = useCallback(() => {

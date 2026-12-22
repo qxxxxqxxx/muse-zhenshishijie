@@ -24,8 +24,19 @@ export function loadDialogOpacity(): number {
   }
 }
 
-export function saveDialogOpacity(v: number): number {
+/** 把透明度写到根元素 CSS 变量，全界面聊天框统一继承（不靠逐个内联传递）。 */
+export function applyDialogOpacity(v: number): number {
   const next = clampDialogOpacity(v);
+  try {
+    document.documentElement.style.setProperty("--dialog-opacity", String(next));
+  } catch {
+    /* 无 DOM 环境忽略 */
+  }
+  return next;
+}
+
+export function saveDialogOpacity(v: number): number {
+  const next = applyDialogOpacity(v);
   try {
     window.localStorage.setItem(KEY, String(next));
   } catch {
@@ -39,9 +50,17 @@ export function saveDialogOpacity(v: number): number {
 export function useDialogOpacity(): number {
   const [opacity, setOpacity] = useState<number>(() => loadDialogOpacity());
   useEffect(() => {
-    const onChange = (e: Event) => setOpacity(clampDialogOpacity((e as CustomEvent<number>).detail));
+    applyDialogOpacity(loadDialogOpacity());
+    const onChange = (e: Event) => setOpacity(applyDialogOpacity((e as CustomEvent<number>).detail));
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === KEY) setOpacity(applyDialogOpacity(Number(e.newValue)));
+    };
     window.addEventListener(EVENT, onChange);
-    return () => window.removeEventListener(EVENT, onChange);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(EVENT, onChange);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
   return opacity;
 }

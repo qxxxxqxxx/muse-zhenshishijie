@@ -1498,12 +1498,14 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               <div className="phone-card-sub">
                 剧情与微聊对话框的底色透明度，当前 {Math.round(dialogOpacity * 100)}%。拖动即时预览，自动保存到本机。
               </div>
-              <div
-                className="dialogue-box narrator dialog-opacity-preview"
-                style={{ "--dialog-opacity": dialogOpacity } as CSSProperties}
-              >
-                <div className="dialogue-nameplate">预览</div>
-                <div className="dialogue-text">「这样看着舒服吗？」</div>
+              <div className="dialog-opacity-preview-wrap">
+                <div
+                  className="dialogue-box narrator dialog-opacity-preview"
+                  style={{ "--dialog-opacity": dialogOpacity } as CSSProperties}
+                >
+                  <div className="dialogue-nameplate">预览</div>
+                  <div className="dialogue-text">「这样看着舒服吗？」</div>
+                </div>
               </div>
               <div className="range-field dialog-opacity-range">
                 <span>透</span>
@@ -1514,6 +1516,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                   step={0.01}
                   value={dialogOpacity}
                   aria-label="对话框透明度"
+                  onInput={(e) => saveDialogOpacity(Number((e.target as HTMLInputElement).value))}
                   onChange={(e) => saveDialogOpacity(Number(e.target.value))}
                 />
                 <span>实</span>
