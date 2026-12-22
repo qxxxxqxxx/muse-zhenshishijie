@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AVATAR_ASSET_MANIFEST } from "../src/content/avatarManifest.ts";
 import { AVATAR_ASSET_PROMPTS, AVATAR_STYLE_BIBLE } from "../src/content/avatarPrompts.ts";
+import { SPRITE_ASSET_MANIFEST } from "../src/content/spriteManifest.ts";
 import { avatarIdOf } from "../src/engine/npc/profile.ts";
 
 const BANDS = ["0_11", "12_14", "15_17", "18_22", "23_29", "30_39", "40_49", "50_59", "60plus"];
@@ -54,8 +55,8 @@ test("avatarIdOf 映射覆盖全性别全年龄档且命中清单", () => {
       for (const score of [69, 50, 30]) {
         for (let i = 0; i < 2000; i += 1) {
           const id = avatarIdOf("seed-wave11", `npc_${g}_${band}_${i}`, g, ages[band]!, score);
-          assert.match(id, new RegExp(`^av_${g}_${band}_(0[1-9]|[12][0-9]|3[0-6])$`));
-          assert.ok(AVATAR_ASSET_MANIFEST[id], `${id} 不在清单内`);
+          assert.match(id, new RegExp(`^sprite_${g}_${band}_(0[1-9]|[12][0-9]|3[0-6])$`));
+          assert.ok(SPRITE_ASSET_MANIFEST[id], `${id} 不在立绘清单内`);
           seen.add(id);
         }
       }
@@ -78,8 +79,8 @@ test("容貌 70–100 高容貌填充（Wave 23），69 以下抽 36 槽位池",
   assert.equal(avatarIdOf("s1", "npc_y", "m", 26, 100), "blankcard_90");
   // 36 岁 ≥30：高容貌立绘
   assert.match(avatarIdOf("s1", "npc_x", "f", 36, 85), /^sprite30_f_80_0[1-9]$/);
-  assert.match(avatarIdOf("s1", "npc_x", "f", 26, 69), /^av_f_23_29_(0[1-9]|[12][0-9]|3[0-6])$/);
-  assert.match(avatarIdOf("s1", "npc_y", "m", 26, 0), /^av_m_23_29_(0[1-9]|[12][0-9]|3[0-6])$/);
+  assert.match(avatarIdOf("s1", "npc_x", "f", 26, 69), /^sprite_f_23_29_(0[1-9]|[12][0-9]|3[0-6])$/);
+  assert.match(avatarIdOf("s1", "npc_y", "m", 26, 0), /^sprite_m_23_29_(0[1-9]|[12][0-9]|3[0-6])$/);
 });
 
 test("风格圣经含无文字与未成年口径", () => {

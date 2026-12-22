@@ -114,15 +114,16 @@ test("关系阶段：阈值晋升、未成年封顶朋友、里程碑三类事�
 test("生日与送礼：生日确定性、偏好翻倍、生日加成、未成年礼物口径", () => {
   const b = birthdayDayOfYear("seed-rel", "npc_a");
   assert.ok(b >= 0 && b < 365);
-  assert.equal(daysUntilBirthday("seed-rel", "npc_a", b), 0, "生日当天");
-  assert.equal(daysUntilBirthday("seed-rel", "npc_a", b + 365), 0, "次年生日");
+  const bDay = (b - 151 + 365) % 365; // 2026/06/01 的 dayOfYear=151
+  assert.equal(daysUntilBirthday("seed-rel", "npc_a", bDay), 0, "生日当天");
+  assert.equal(daysUntilBirthday("seed-rel", "npc_a", bDay + 365), 0, "次年生日");
   const fav = favoriteGiftCategory("seed-rel", "npc_a");
   const favGift = GIFTS.find((g) => g.category === fav)!;
-  const normalDay = (b + 100) % 365;
+  const normalDay = (bDay + 100) % 365;
   const r1 = giftAffection("seed-rel", "npc_a", favGift, normalDay);
   assert.equal(r1.favorite, true);
   assert.equal(r1.affection, favGift.baseAffection * 2);
-  const r2 = giftAffection("seed-rel", "npc_a", favGift, b);
+  const r2 = giftAffection("seed-rel", "npc_a", favGift, bDay);
   assert.equal(r2.birthday, true);
   assert.equal(r2.affection, favGift.baseAffection * 2 + 5);
   const other = GIFTS.find((g) => g.category !== fav)!;
@@ -151,22 +152,23 @@ test("长期目标：进度判定、奖励、已领取标记", () => {
   assert.ok(goals.every((g) => g.reward > 0));
 });
 
-test("节日日历：日期映射、春节/中秋命中、客流加成、下一节日", () => {
-  assert.deepEqual(dateOfDay(0), { year: 1, month: 1, date: 1, dayOfYear: 0 });
-  assert.equal(festivalOfDay(0)?.id, "new_year");
-  // 2月10日 = dayOfYear 40
-  assert.equal(festivalOfDay(40)?.id, "spring_festival");
-  assert.equal(festivalOfDay(42)?.id, "spring_festival", "春节持续3天");
-  assert.equal(festivalOfDay(43), null);
-  // 9月17日
-  const midAutumn = 31 + 28 + 31 + 30 + 31 + 30 + 31 + 31 + 16;
-  assert.equal(festivalOfDay(midAutumn)?.id, "mid_autumn");
-  assert.equal(festivalWageFactor(40), 1.5);
+test("节日日历：2026/06/01 起真实历法、端午/中秋/春节命中、客流加成、下一节日", () => {
+  assert.deepEqual(dateOfDay(0), { year: 2026, month: 6, date: 1, dayOfYear: 151 });
+  assert.equal(festivalOfDay(0), null);
+  // 端午 2026/06/19 = day 18
+  assert.equal(festivalOfDay(18)?.id, "dragon_boat");
+  // 春节 2027/02/06 = day 250，持续 3 天
+  assert.equal(festivalOfDay(250)?.id, "spring_festival");
+  assert.equal(festivalOfDay(252)?.id, "spring_festival", "春节持续3天");
+  assert.equal(festivalOfDay(253), null);
+  // 中秋 2026/09/25 = day 116
+  assert.equal(festivalOfDay(116)?.id, "mid_autumn");
+  assert.equal(festivalWageFactor(250), 1.5);
   assert.equal(festivalWageFactor(100), 1);
   assert.ok(FESTIVALS.length >= 8);
-  const next = nextFestival(1);
-  assert.equal(next.festival.id, "spring_festival");
-  assert.equal(next.inDays, 39);
-  // 次年循环
-  assert.equal(festivalOfDay(365)?.id, "new_year");
+  const next = nextFestival(0);
+  assert.equal(next.festival.id, "dragon_boat");
+  assert.equal(next.inDays, 18);
+  // 次年元旦 2027/01/01 = day 214
+  assert.equal(festivalOfDay(214)?.id, "new_year");
 });

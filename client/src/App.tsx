@@ -29,7 +29,6 @@ type PersonRow = PeopleView["people"][number];
 type StartView = ApiResponse<typeof api, "startStory">;
 type TurnLog = ApiResponse<typeof api, "getStoryLog">["turns"][number];
 type Proposal = NonNullable<ApiResponse<typeof api, "inputStoryTurn">["pendingAction"]>;
-type ExitView = ApiResponse<typeof api, "exitStory">;
 type TravelView = ApiResponse<typeof api, "listTravelOptions">;
 type Phase = "boot" | "landing" | "scene" | "story";
 
@@ -59,6 +58,22 @@ function defaultSuggestions(npcAge: number, adultMode = true): string[] {
   // 成人模式关闭时隐藏亲近向入口（未成年在任何设置下都不出现）
   if (npcAge >= 18 && adultMode) base.push("可以加个微信吗", "请喝杯奶茶");
   return base;
+}
+
+/** HUD 金额缩写（Wave 26）：≥1 万显示万、≥1 亿显示亿，位数再多不重叠 */
+function fmtMoney(money: number): string {
+  const abs = Math.abs(money);
+  if (abs >= 100_000_000) return `¥${(money / 100_000_000).toFixed(abs >= 1_000_000_000 ? 0 : 1).replace(/\.0$/, "")}亿`;
+  if (abs >= 10_000) return `¥${(money / 10_000).toFixed(abs >= 1_000_000 ? 0 : 1).replace(/\.0$/, "")}万`;
+  return `¥${money.toLocaleString()}`;
+}
+
+/** 容貌标签（Wave 26 用户定）：不显数字，<70 统一「普通」，70+ 显档位名 */
+function appearanceLabel(score: number): string {
+  if (score >= 90) return "金档";
+  if (score >= 80) return "蓝档";
+  if (score >= 70) return "绿档";
+  return "普通";
 }
 
 // ---------------------------------------------------------------------------
@@ -362,7 +377,6 @@ export function App() {
   const [people, setPeople] = useState<PeopleView | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [conflictFor, setConflictFor] = useState<string | null>(null);
-  const [exitInfo, setExitInfo] = useState<ExitView | null>(null);
   const [travel, setTravel] = useState<TravelView | null>(null);
 
   // 剧情舞台
@@ -646,7 +660,6 @@ export function App() {
       setPolishing(null);
       setCard(pendingAction);
       setTurns([]);
-      setExitInfo(null);
       setError("");
       setPhase("story");
       const logRes = await api.getStoryLog({ sessionId: sess.sessionId });
@@ -955,7 +968,6 @@ export function App() {
       setPeople(p);
       setTravel(t);
       setSaveId(id);
-      setExitInfo(null);
       setShowAll(false);
       setPhase("scene");
       saveResume({ saveId: id, sessionId: null });
@@ -980,7 +992,6 @@ export function App() {
     setCard(null);
     setPolishing(null);
     setHistoryOpen(false);
-    setExitInfo(null);
     setSaveId(null);
     setGame(null);
     setPeople(null);
@@ -1068,8 +1079,7 @@ export function App() {
     setBusy(true);
     setError("");
     try {
-      const res = await api.exitStory({ sessionId: story.sessionId });
-      setExitInfo(res);
+      await api.exitStory({ sessionId: story.sessionId });
       setStory(null);
       setTurns([]);
       setPlay(null);
@@ -1160,7 +1170,6 @@ export function App() {
       });
       setTransportPlans(null);
       setMapLevel(null);
-      setExitInfo(null);
       setShowAll(false);
       await refreshGame();
       const notes = [...res.notifications];
@@ -1453,7 +1462,7 @@ export function App() {
           <div className="hud-bar" aria-label="状态">
             <span className="hud-item hud-money">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7v10M15 9.2c-.6-1-1.7-1.4-3-1.4-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4 0 1.3-1.3 2.2-3 2.2-1.3 0-2.4-.5-3-1.5" /></svg>
-              <b>¥{p.money.toLocaleString()}</b>
+              <b title={`现金 ¥${p.money.toLocaleString()}`}>{fmtMoney(p.money)}</b>
             </span>
             {([
               ["health", "健康", p.health, "M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z"],
@@ -1485,15 +1494,6 @@ export function App() {
           )}
 
           <main className="scene-main">
-            {exitInfo && (
-              <div className="banner">
-                <span>
-                  你回到了 <b>{exitInfo.sceneName}</b> · {exitInfo.anchorName}
-                  <br />
-                  <span className="banner-sub">当前时间 {exitInfo.timeText}</span>
-                </span>
-              </div>
-            )}
 
             {error && <div className="error-bar">{error}</div>}
 
@@ -1524,22 +1524,21 @@ export function App() {
                 >
                   <CardBgImg bgId={person.bgId} />
                   <span className="portrait">{initialOf(person.name)}</span>
-                  <AvatarImg avatarId={person.avatarId} className="portrait-img" />
-                  {person.appearanceScore > 0 && (
-                    <span className={`score-pill ${person.glow ? `t-${person.glow}` : ""}`}>{person.appearanceScore}</span>
-                  )}
-                  {(person.pinned || person.met) && (
-                    <span className="card-tags">
-                      {person.pinned && <span className="tag">{person.role}</span>}
-                      {person.met && <span className="tag known">已认识</span>}
-                    </span>
-                  )}
+                  {/* Wave 26：卡内与对话同一张立绘图（spriteId），不再用另一批头像池 */}
+                  <AvatarImg avatarId={person.spriteId} className="portrait-img sprite-img" />
                   <span className="person-foot">
                     <span className="person-name">{person.name}</span>
                     <span className="person-sub">
                       {person.gender === "f" ? "女" : "男"} · {person.age}岁
                     </span>
                     <span className="person-role">{person.title}</span>
+                    <span className="card-tags">
+                      <span className={`tag tier ${person.glow ? `t-${person.glow}` : ""}`}>
+                        {appearanceLabel(person.appearanceScore)}
+                      </span>
+                      {person.pinned && <span className="tag">{person.role}</span>}
+                      {person.met && <span className="tag known">已认识</span>}
+                    </span>
                   </span>
                 </button>
                 {person.age >= 18 &&
@@ -1828,13 +1827,23 @@ export function App() {
         </header>
 
         <main className="stage-main" onClick={advancePlay}>
+          {/* Wave 26：参与者大头照一行（6 个/行），当前说话人高亮；舞台只显说话人立绘 */}
+          <div className="stage-heads" aria-label="对话参与者">
+            <span className={`stage-head ${speaker === "player" ? "speaking" : ""}`} title="你">
+              {heroSpriteUrl ? <img src={heroSpriteUrl} alt="" draggable={false} /> : <i>{initialOf(game?.player.name ?? "你")}</i>}
+              <em>你</em>
+            </span>
+            <span className={`stage-head ${speaker === "npc" ? "speaking" : ""} ${glowClass(story.npc.glow)}`} title={story.npc.name}>
+              {spriteUrl ? <img src={spriteUrl} alt="" draggable={false} /> : <i>{initialOf(story.npc.name)}</i>}
+              <em>{story.npc.name}</em>
+            </span>
+          </div>
           <div className="stage-center">
-            {heroSpriteUrl && game && (
-              <div className={`gal-sprite-wrap hero-stage ${speaker === "player" ? "speaking" : "dim"}`} aria-hidden="true">
+            {speaker === "player" && heroSpriteUrl ? (
+              <div className="gal-sprite-wrap speaking" aria-hidden="true">
                 <img className="gal-sprite" src={heroSpriteUrl} alt="" draggable={false} />
               </div>
-            )}
-            {spriteUrl ? (
+            ) : spriteUrl ? (
               <div className={`gal-sprite-wrap ${glowClass(story.npc.glow)} ${npcSpeaking ? "speaking" : ""} ${portraitDim ? "dim" : ""}`}>
                 <img className="gal-sprite" src={spriteUrl} alt="" draggable={false} />
               </div>
@@ -1845,12 +1854,12 @@ export function App() {
                 }`}
               >
                 <span className="standee-letter">{initialOf(story.npc.name)}</span>
-                <AvatarImg avatarId={story.npc.avatarId} className="standee-img" />
+                <AvatarImg avatarId={story.npc.spriteId} className="standee-img sprite-img" />
                 <div className="standee-plate">
                   <b>{story.npc.name}</b>
                   <span>
                     {story.npc.title} · {story.npc.age}岁
-                    {story.npc.appearanceScore > 0 ? ` · 容貌 ${story.npc.appearanceScore}` : ""}
+                    {` · ${appearanceLabel(story.npc.appearanceScore)}`}
                   </span>
                   {story.npc.tags.length > 0 && <em>{story.npc.tags.slice(0, 3).join(" / ")}</em>}
                 </div>

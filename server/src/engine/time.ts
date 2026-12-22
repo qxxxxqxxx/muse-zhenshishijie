@@ -1,4 +1,7 @@
-/** 游戏时间工具：最小单位 1 分钟，从「第 1 天 00:00」起算的绝对分钟。 */
+/** 游戏时间工具：最小单位 1 分钟，绝对分钟 0 = 2026/06/01 00:00（周一，用户定版）。
+ * 内部 game_minute 不变，只改显示层与节日映射，旧存档兼容。 */
+export const GAME_START = { year: 2026, month: 6, date: 1 } as const;
+const START_UTC = Date.UTC(GAME_START.year, GAME_START.month - 1, GAME_START.date);
 
 export const MINUTES_PER_DAY = 1440;
 
@@ -29,11 +32,30 @@ export function formatClock(absMinute: number): string {
   return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
 }
 
-export function formatDayTime(absMinute: number): string {
-  return `第${dayIndex(absMinute) + 1}天 ${formatClock(absMinute)}`;
+/** dayIndex（0=2026/06/01）→ 真实历法日期 */
+export function dateOfDayIndex(day: number): { year: number; month: number; date: number } {
+  const d = new Date(START_UTC + day * 86_400_000);
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, date: d.getUTCDate() };
 }
 
-/** 第 1 天是周一：0 周一 … 6 周日 */
+/** 2026/06/01 式（用户定版）；short=true → 06/01 */
+export function formatDate(day: number, short = false): string {
+  const { year, month, date } = dateOfDayIndex(day);
+  const mm = String(month).padStart(2, "0");
+  const dd = String(date).padStart(2, "0");
+  return short ? `${mm}/${dd}` : `${year}/${mm}/${dd}`;
+}
+
+export function formatDayTime(absMinute: number): string {
+  return `${formatDate(dayIndex(absMinute))} ${formatClock(absMinute)}`;
+}
+
+const WEEKDAY_LABELS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"] as const;
+export function weekdayLabel(absMinute: number): string {
+  return WEEKDAY_LABELS[weekdayOf(absMinute)]!;
+}
+
+/** 2026/06/01 是周一：0 周一 … 6 周日（与真实历法一致） */
 export function weekdayOf(absMinute: number): number {
   return dayIndex(absMinute) % 7;
 }

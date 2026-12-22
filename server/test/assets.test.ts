@@ -13,15 +13,15 @@ import {
 import { SEED_ASSETS } from "../src/content/seedAssets.ts";
 import { SCENES } from "../src/content/world.ts";
 
-test("avatarIdOf：70+ 高容貌填充、<70 确定性抽 av_<f|m>_<band>_<01..36>、648 模板空间", () => {
+test("avatarIdOf：70+ 高容貌填充、<70 确定性抽 sprite_<f|m>_<band>_<01..36>、648 模板空间", () => {
   const a = avatarIdOf("seed-1", "npc_x", "f", 21, 69);
   assert.equal(a, avatarIdOf("seed-1", "npc_x", "f", 21, 69));
-  assert.match(a, /^av_f_18_22_(0[1-9]|[12][0-9]|3[0-6])$/);
-  assert.match(avatarIdOf("seed-1", "npc_y", "m", 65, 0), /^av_m_60plus_(0[1-9]|[12][0-9]|3[0-6])$/);
+  assert.match(a, /^sprite_f_18_22_(0[1-9]|[12][0-9]|3[0-6])$/);
+  assert.match(avatarIdOf("seed-1", "npc_y", "m", 65, 0), /^sprite_m_60plus_(0[1-9]|[12][0-9]|3[0-6])$/);
   // 9 个年龄档全覆盖
   const ages = [8, 13, 16, 20, 26, 35, 45, 55, 70];
   ages.forEach((age, i) => {
-    assert.ok(avatarIdOf("s", "n", "f", age, 69).startsWith(`av_f_${AGE_BAND_IDS[i]}_`), `age ${age}`);
+    assert.ok(avatarIdOf("s", "n", "f", age, 69).startsWith(`sprite_f_${AGE_BAND_IDS[i]}_`), `age ${age}`);
   });
   // 槽位只在 01..36；70–100 走高容貌填充（24 岁空白卡）
   for (let i = 0; i < 200; i++) {

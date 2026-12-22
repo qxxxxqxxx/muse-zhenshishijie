@@ -12,7 +12,7 @@ import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk"
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import * as schema from "./schema.ts";
 import { Rng, mix32, seededRandom } from "./engine/rng.ts";
-import { dayIndex, formatDayTime } from "./engine/time.ts";
+import { dayIndex, formatDate, formatDayTime } from "./engine/time.ts";
 import { ANCHORS, SCENES } from "./content/world.ts";
 import { ITEMS, WORK_ITEMS } from "./content/items.ts";
 import {
@@ -142,7 +142,6 @@ import {
   GIFTS,
   MORTGAGE_ANNUAL_RATE,
   STAGE_LABELS,
-  dateOfDay,
   daysUntilBirthday,
   evaluateGoals,
   festivalOfDay,
@@ -531,7 +530,7 @@ function billView(row: BillRow) {
     kind: row.kind,
     amount: row.amount,
     dueGameDay: row.dueGameDay,
-    dueText: `第${row.dueGameDay + 1}天到期`,
+    dueText: `${formatDate(row.dueGameDay, true)}到期`,
     status: row.status,
     autoPay: row.autoPay !== 0,
   };
@@ -830,7 +829,7 @@ async function arrestSettlement(
   });
   const message = minor
     ? `民警对你进行了教育训诫，通知了监护人，罚款 ¥${plan.fine}${debt > 0 ? `（现金不够，¥${debt} 转为债务账单，7 天内到钱包补缴）` : ""}，声誉 -${plan.reputationLoss}。未成年不拘留，但再犯就没这么轻了。`
-    : `${opts.surrender ? "自首" : opts.resisted ? "拒捕被制服" : "配合调查"}后${plan.label}：拘留 ${plan.days} 天，罚款 ¥${plan.fine}${debt > 0 ? `（现金不够，¥${debt} 转为债务账单，7 天内到钱包补缴）` : ""}，声誉 -${plan.reputationLoss}，案底已记录。${plan.days > 0 ? `第 ${day + plan.days + 1} 天上午在${releaseScene?.name ?? "派出所"}释放。拘留期间工资停发、生意由员工代管。` : ""}`;
+    : `${opts.surrender ? "自首" : opts.resisted ? "拒捕被制服" : "配合调查"}后${plan.label}：拘留 ${plan.days} 天，罚款 ¥${plan.fine}${debt > 0 ? `（现金不够，¥${debt} 转为债务账单，7 天内到钱包补缴）` : ""}，声誉 -${plan.reputationLoss}，案底已记录。${plan.days > 0 ? `${formatDate(day + plan.days)}上午在${releaseScene?.name ?? "派出所"}释放。拘留期间工资停发、生意由员工代管。` : ""}`;
   await notify(ctx, save.id, "police", message, "police");
   await db.insert(schema.eventLog).values({
     saveId: save.id, gameMinute: fresh.gameMinute, type: "police_arrest", text: message,
@@ -2365,7 +2364,7 @@ async function settleCombat(
     }),
   });
   if (injury && grade !== "none") {
-    await notify(ctx, save.id, "health", `你受了${injury.label}，预计第${injury.recoverDay + 1}天自然恢复；去医院可治疗（¥${injury.treatCost}）。`, "status");
+    await notify(ctx, save.id, "health", `你受了${injury.label}，预计${formatDate(injury.recoverDay)}自然恢复；去医院可治疗（¥${injury.treatCost}）。`, "status");
   }
   ctx.invalidateQueries();
   return state;
@@ -2996,7 +2995,7 @@ export const Actions = {
   // -----------------------------------------------------------------------
 
   createSave: defineAction({
-    description: "新建存档与主角（第 1 天 08:00，起点老城·站前商业街）。",
+    description: "新建存档与主角（2026/06/01 08:00，起点老城·站前商业街）。",
     request: z.object({
       name: z.string().trim().min(1).max(60).optional(),
       playerName: z.string().trim().min(1).max(20).default("陈默"),
@@ -5078,6 +5077,9 @@ export const Actions = {
           appearanceScore: z.number(),
           glow: z.enum(["green", "blue", "gold"]).nullable(),
           avatarId: z.string(),
+          // Wave 26 只增：与 avatarId 同图立绘 + 人物卡背景（名册卡垫底）
+          spriteId: z.string(),
+          bgId: z.string(),
           affection: z.number(),
           trust: z.number(),
           met: z.boolean(),
@@ -5117,6 +5119,8 @@ export const Actions = {
           appearanceScore: profile.appearanceScore,
           glow: glowOf(profile.gender, profile.age, profile.appearanceScore),
           avatarId: avatarIdOf(save.seed, row.npcId, profile.gender, profile.age, profile.appearanceScore),
+          spriteId: spriteIdOf(save.seed, row.npcId, profile.gender, profile.age, profile.appearanceScore),
+          bgId: bgIdOf(save.seed, row.npcId),
           affection: row.affection,
           trust: row.trust,
           met: true,
@@ -9577,7 +9581,7 @@ export const Actions = {
       await ensureRentContact(ctx, args.saveId, listing.landlordNpcId);
       await db.insert(schema.messages).values({
         saveId: args.saveId, npcId: listing.landlordNpcId, channel: "chat", role: "npc",
-        text: `我是房东${listing.landlordName}，${listing.doorName}租给你了，月租 ¥${listing.monthlyRent}，下次交租第 ${lease.nextRentDay + 1} 天。水电别浪费，有事微聊。`,
+        text: `我是房东${listing.landlordName}，${listing.doorName}租给你了，月租 ¥${listing.monthlyRent}，下次交租 ${formatDate(lease.nextRentDay)}。水电别浪费，有事微聊。`,
         effectsJson: JSON.stringify({ minute: fresh.gameMinute }),
       });
       if (listing.roommate) {
@@ -9593,10 +9597,10 @@ export const Actions = {
         text: `签约入住 ${listing.compoundName}${listing.doorName}（${listing.layout} ¥${listing.monthlyRent}/月，首付 ¥${upfront}）`,
         dataJson: JSON.stringify({ listingId: listing.id, upfront, delta: -upfront }),
       });
-      await notify(ctx, args.saveId, "rent", `已安家：${listing.compoundName}${listing.doorName}，下次交租第 ${lease.nextRentDay + 1} 天 ¥${listing.monthlyRent}。`, "status");
+      await notify(ctx, args.saveId, "rent", `已安家：${listing.compoundName}${listing.doorName}，下次交租 ${formatDate(lease.nextRentDay)} ¥${listing.monthlyRent}。`, "status");
       ctx.invalidateQueries();
       return {
-        message: `${notes.join("")}签约成功，拎包入住${listing.doorName}（家具：${listing.furniture.join("、")}）。首付 ¥${upfront}，下次交租第 ${lease.nextRentDay + 1} 天。`,
+        message: `${notes.join("")}签约成功，拎包入住${listing.doorName}（家具：${listing.furniture.join("、")}）。首付 ¥${upfront}，下次交租 ${formatDate(lease.nextRentDay)}。`,
         money: fresh.money,
         home: homeViewOf(fresh),
         notifications: rollover.notifications,
@@ -10111,7 +10115,6 @@ export const Actions = {
         }
         const fest = festivalOfDay(day);
         const next = nextFestival(day + (fest? 1: 0));
-        const date = dateOfDay(day);
         return {
           goals,
           claimedNow: newly.map((g) => g.name),
@@ -10119,7 +10122,7 @@ export const Actions = {
           money,
           festival: fest? { name: fest.name, ambience: fest.ambience, wageFactor: fest.wageFactor}: null,
           nextFestival: { name: next.festival.name, inDays: next.inDays + (fest? 1: 0)},
-          dateText: `第${date.year}年 ${date.month}月${date.date}日`,
+          dateText: formatDate(day),
         };
       },
     }),

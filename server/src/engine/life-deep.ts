@@ -14,23 +14,21 @@ import {
   type CompoundTier,
 } from "./rent.ts";
 import { mix32, seededRandom } from "./rng.ts";
+import { dateOfDayIndex } from "./time.ts";
 
 // ---------------------------------------------------------------------------
-// 日历与节日：游戏第 1 天 = 1 月 1 日（周一），一年 365 天循环
+// 日历与节日：第 1 天 = 2026/06/01（周一，用户定版），真实历法；
+// 固定公历节日按月日，农历节日按 2026/2027 真实日期表，表外年份用近似月日兜底。
 // ---------------------------------------------------------------------------
 
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 export function dateOfDay(day: number): { year: number; month: number; date: number; dayOfYear: number } {
-  const year = Math.floor(day / 365) + 1;
-  let rest = ((day % 365) + 365) % 365;
-  const dayOfYear = rest;
-  let month = 1;
-  while (rest >= MONTH_DAYS[month - 1]!) {
-    rest -= MONTH_DAYS[month - 1]!;
-    month += 1;
-  }
-  return { year, month, date: rest + 1, dayOfYear };
+  const { year, month, date } = dateOfDayIndex(day);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  let dayOfYear = date - 1;
+  for (let m = 1; m < month; m += 1) dayOfYear += MONTH_DAYS[m - 1]! + (m === 2 && leap ? 1 : 0);
+  return { year, month, date, dayOfYear };
 }
 
 export interface Festival {
@@ -43,6 +41,8 @@ export interface Festival {
   /** 兼职/摆摊客流加成倍率 */
   wageFactor: number;
   blessings: string[];
+  /** 农历节日真实日期表（年→[月,日]），缺省年份用 month/date 近似 */
+  lunarDates?: Record<number, [number, number]>;
 }
 
 export const FESTIVALS: Festival[] = [
@@ -52,7 +52,8 @@ export const FESTIVALS: Festival[] = [
     blessings: ["新年快乐！今年也要顺顺利利的。", "元旦快乐，新的一年一起加油。"],
   },
   {
-    id: "spring_festival", name: "春节", month: 2, date: 10, days: 3, wageFactor: 1.5,
+    id: "spring_festival", name: "春节", month: 2, date: 17, days: 3, wageFactor: 1.5,
+    lunarDates: { 2026: [2, 17], 2027: [2, 6] },
     ambience: "大红灯笼挂满了街，鞭炮声此起彼伏，年货摊前挤满了人，空气里都是饺子和糖炒栗子的味道。",
     blessings: ["新春快乐，恭喜发财！", "过年好呀，年夜饭吃饺子了吗？", "新的一年，万事顺意！"],
   },
@@ -67,12 +68,14 @@ export const FESTIVALS: Festival[] = [
     blessings: ["劳动节快乐，好好休息一下。", "假期愉快，出去玩了吗？"],
   },
   {
-    id: "dragon_boat", name: "端午", month: 6, date: 10, days: 1, wageFactor: 1.2,
+    id: "dragon_boat", name: "端午", month: 6, date: 19, days: 1, wageFactor: 1.2,
+    lunarDates: { 2026: [6, 19], 2027: [6, 9] },
     ambience: "江边赛龙舟的锣鼓声传得很远，粽子香飘满了菜市场，家家门口挂着艾草。",
     blessings: ["端午安康，吃粽子了吗？"],
   },
   {
-    id: "mid_autumn", name: "中秋", month: 9, date: 17, days: 1, wageFactor: 1.3,
+    id: "mid_autumn", name: "中秋", month: 9, date: 25, days: 1, wageFactor: 1.3,
+    lunarDates: { 2026: [9, 25], 2027: [9, 15] },
     ambience: "月饼礼盒堆满了超市货架，江边赏月的人三三两两，月亮又圆又亮。",
     blessings: ["中秋快乐，月圆人团圆。", "记得吃月饼呀，我买了蛋黄莲蓉的。"],
   },
@@ -88,12 +91,15 @@ export const FESTIVALS: Festival[] = [
   },
 ];
 
-/** 某天命中的节日（含持续天数），无则 null */
+/** 某天命中的节日（含持续天数），无则 null；按真实日期匹配 */
 export function festivalOfDay(day: number): Festival | null {
-  const doy = dateOfDay(day).dayOfYear;
-  for (const f of FESTIVALS) {
-    const festDoy = MONTH_DAYS.slice(0, f.month - 1).reduce((s, n) => s + n, 0) + f.date - 1;
-    if (doy >= festDoy && doy < festDoy + f.days) return f;
+  for (let back = 0; back < 3; back += 1) {
+    const { year, month, date } = dateOfDay(day - back);
+    for (const f of FESTIVALS) {
+      if (back >= f.days) continue;
+      const [fm, fd] = f.lunarDates?.[year] ?? [f.month, f.date];
+      if (month === fm && date === fd) return f;
+    }
   }
   return null;
 }

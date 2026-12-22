@@ -200,7 +200,7 @@ test("AI 演出 payload：带结算事实、硬约束与输出格式；不泄露
     npc: res.state.npcs.npc_lin!,
     sceneName: "幸福里3栋502室",
     anchorName: "3栋502客厅",
-    timeText: "第1天 20:14",
+    timeText: "2026/06/01 20:14",
     playerName: "陈默",
     state: res.state,
     resolution: res,

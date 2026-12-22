@@ -39,7 +39,7 @@ test("Wave23 30+ 立绘档内 9 张种子覆盖且确定性", () => {
 
 test("Wave23 <70 不变：现有分档池", () => {
   assert.match(spriteIdOf("seed-h", "npc_l", "f", 35, 69), /^sprite_f_30_39_(0[1-9]|1[0-2])$/);
-  assert.match(avatarIdOf("seed-h", "npc_l", "f", 35, 69), /^av_f_30_39_/);
+  assert.match(avatarIdOf("seed-h", "npc_l", "f", 35, 69), /^sprite_f_30_39_/);
   assert.equal(highscoreImageIdOf("seed-h", "npc_l", "f", 35, 69), "");
   // 未评分（0 分）不误入高容貌
   assert.match(spriteIdOf("seed-h", "npc_l", "m", 40, 0), /^sprite_m_40_49_/);

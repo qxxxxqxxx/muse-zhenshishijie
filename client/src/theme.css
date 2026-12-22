@@ -3999,3 +3999,67 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
   animation: none;
 }
 .map-top, .map-breadcrumb, .map-card, .map-controls, .map-filter { position: absolute; }
+
+/* ===== Wave 26：HUD 缩小防重叠 / 标签下移半透明 / 对话只显说话人 ===== */
+/* HUD：字体缩小一档，金额缩写+弹性列，任何位数不重叠 */
+.hud-bar { gap: 6px; padding: 7px 10px; overflow: hidden; }
+.hud-item { gap: 4px; overflow: hidden; }
+.hud-item svg { width: 17px; height: 17px; flex: none; }
+.hud-money { flex: 1.55 1 0; }
+.hud-item:not(.hud-money) { flex: .82 1 0; }
+.hud-money b { font-size: 13.5px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hud-meta b { font-size: 12.5px; font-weight: 800; white-space: nowrap; }
+.hud-track { height: 5px; }
+/* 人物卡立绘：整图 contain 贴底，左右肩膀完整露出不裁切 */
+.portrait-img.sprite-img, .standee-img.sprite-img {
+  object-fit: contain; object-position: bottom center;
+  filter: drop-shadow(0 8px 14px rgba(60,36,14,.28));
+}
+/* 标签移到卡片最下面（person-foot 内），半透明底不挡脸 */
+.person-foot .card-tags {
+  position: static; flex-direction: row; flex-wrap: wrap; gap: 4px; margin-top: 4px;
+}
+.person-foot .tag {
+  color: #fff; background: rgba(255,255,255,.22);
+  border-color: rgba(255,255,255,.35);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+.person-foot .tag.known { background: rgba(224,104,58,.55); }
+.person-foot .tag.tier.t-green { background: rgba(38,122,78,.55); }
+.person-foot .tag.tier.t-blue { background: rgba(38,86,152,.55); }
+.person-foot .tag.tier.t-gold { background: rgba(154,106,24,.6); }
+/* 对话舞台：参与者大头照一行 6 个，说话人高亮 */
+.stage-heads {
+  position: relative; z-index: 6; flex: none;
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px; padding: 6px 2px 2px; align-items: start;
+}
+.stage-head {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0;
+  opacity: .72; transition: opacity .25s ease, transform .25s ease;
+}
+.stage-head img, .stage-head i {
+  width: 44px; height: 44px; border-radius: 50%; object-fit: cover; object-position: top center;
+  border: 2px solid rgba(255,255,255,.75); background: rgba(255,252,247,.85);
+  display: grid; place-items: center; font-style: normal; font-weight: 800; color: #a06a42;
+  box-shadow: var(--shadow-sm);
+}
+.stage-head em {
+  font-style: normal; font-size: 10px; line-height: 1.2; max-width: 100%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink);
+  background: rgba(255,252,247,.78); padding: 1px 6px; border-radius: 999px;
+}
+.stage-head.speaking { opacity: 1; transform: translateY(-2px); }
+.stage-head.speaking img, .stage-head.speaking i { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(224,104,58,.45), var(--shadow-sm); }
+/* 层级：立绘在后，对话框/思考卡/大头照在前，永不被图遮挡；舞台裁切防黑条残影 */
+.stage-main { overflow: hidden; }
+.stage-center { overflow: hidden; min-height: 0; }
+.gal-sprite-wrap { z-index: 1; height: min(46dvh, 460px); margin-bottom: -48px; max-width: 100%; }
+.gal-sprite { max-width: min(94vw, 560px); object-fit: contain; object-position: bottom center; }
+.dialogue-box, .thinking-card { position: relative; z-index: 5; flex: none; }
+.story-topbar { position: relative; z-index: 6; }
+.backdrop { background-size: cover; background-position: center; }
+/* 微聊/名册小头像：同图大头照裁切居上，不挡 UI */
+.chat-avatar .portrait-img { object-fit: cover; object-position: top center; }
+
+.person-card .portrait-img.sprite-img { height: 94%; top: auto; bottom: 0; }

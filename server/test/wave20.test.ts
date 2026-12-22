@@ -74,10 +74,10 @@ test("容貌分档槽位边界 69/60/59/40/39/70", () => {
   assert.equal(avatarIdOf("seed-d", "npc_tier", "f", 25, 70), "blankcard_70");
   assert.equal(spriteIdOf("seed-d", "npc_tier", "f", 25, 70), "blankcard_70");
   assert.equal(spriteIdOf("seed-d", "npc_tier", "f", 25, 95), "blankcard_90");
-  // 头像与立绘同槽位
+  // Wave 26：头像与立绘同一张图
   const av = avatarIdOf("seed-d", "npc_tier", "f", 25, 55);
   const sp = spriteIdOf("seed-d", "npc_tier", "f", 25, 55);
-  assert.equal(av.replace("av_", ""), sp.replace("sprite_", ""));
+  assert.equal(av, sp);
   assert.match(sp, /^sprite_f_23_29_(1[3-9]|2[0-4])$/);
 });
 

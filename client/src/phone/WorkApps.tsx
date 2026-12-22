@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { api, type ApiResponse } from "../api";
-import { HowTo } from "../life";
+import { HowTo, fmtDateOfDay } from "../life";
 
 type SkillsView = ApiResponse<typeof api, "getSkills">;
 type JobBoardView = ApiResponse<typeof api, "getJobBoard">;
@@ -276,7 +276,7 @@ export function BossApp({ saveId, busy, act }: WorkAppProps) {
   }, [load]);
   return (
     <section className="phone-card">
-      <div className="phone-card-title">Boss直聘 · 今日岗位{boss ? `（第${boss.day + 1}天刷新）` : ""}</div>
+      <div className="phone-card-title">Boss直聘 · 今日岗位{boss ? `（${fmtDateOfDay(boss.day, true)}刷新）` : ""}</div>
       <HowTo>技能达标才能投递；面试看魅力与五维，没过可能收到面试邀约，次日再投成功率更高。</HowTo>
       {!boss && <div className="empty-state">刷新中…</div>}
       {boss?.jobs.map((job) => (
@@ -310,7 +310,7 @@ export function FeedApp({ saveId, busy, act }: WorkAppProps) {
   }, [saveId]);
   return (
     <>
-      <HowTo>小红书 · 今日帖子{feed ? `（第${feed.day + 1}天）` : ""}，招租/合租帖是真实房源，点看房去房门、满意签约。</HowTo>
+      <HowTo>小红书 · 今日帖子{feed ? `（${fmtDateOfDay(feed.day, true)}）` : ""}，招租/合租帖是真实房源，点看房去房门、满意签约。</HowTo>
       {!feed && <div className="empty-state">刷新中…</div>}
       {feed?.posts.map((post) => (
         <section key={post.id} className="phone-card feed-post">

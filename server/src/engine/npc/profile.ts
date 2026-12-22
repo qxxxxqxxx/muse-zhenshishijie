@@ -136,8 +136,13 @@ export function highscoreImageIdOf(
 }
 
 /**
- * 头像模板 id（648 张：2 性别 × 9 年龄档 × 36 槽位，按容貌分档选槽位区间）。
- * 容貌 ≥70 走高容貌填充图（30+ 立绘 / <30 空白卡，见 highscoreImageIdOf）。
+ * 头像 id（Wave 26 统一形象源）：与立绘返回同一张图。
+ * 根因：旧 av_ 头像池与 sprite_ 立绘池是两批分别生成的不同的人，
+ * 同槽位也不是同一张脸，导致人物卡与对话人物不一致。
+ * 现在全界面（人物卡/名册/微聊/剧情/战斗）共用 spriteIdOf 一张图。
+ * ordinary 普通人新图接入点：用户确认填充后，只改 spriteIdOf 的
+ * <70 分支键前缀为 ordinary_<gender>_<band>_<slot> 并同步清单即可，
+ * avatarIdOf 自动跟随，无需再改各界面。
  */
 export function avatarIdOf(
   seed: string,
@@ -146,16 +151,12 @@ export function avatarIdOf(
   age: number,
   appearanceScore = 0,
 ): string {
-  const high = highscoreImageIdOf(seed, npcId, gender, age, appearanceScore);
-  if (high) return high;
-  const band = AGE_BAND_IDS[ageBandIndex(age)] ?? "18_22";
-  const slot = appearanceSlotOf(seed, npcId, age, appearanceScore);
-  return `av_${gender}_${band}_${String(slot).padStart(2, "0")}`;
+  return spriteIdOf(seed, npcId, gender, age, appearanceScore);
 }
 
 /**
- * galgame 立绘 id（Wave 20）：透明 PNG 半身立绘，与头像同性别/年龄档/分档槽位种子，
- * 故同一 NPC 的头像与立绘是同一个人。容貌 ≥70 走高容貌填充图（Wave 23）；
+ * galgame 立绘 id（Wave 20/26）：透明 PNG 半身立绘，全界面唯一形象源
+ * （avatarIdOf 直接委托本函数）。容貌 ≥70 走高容貌填充图（Wave 23）；
  * 缺图时前端回退头像/占位。
  */
 export function spriteIdOf(

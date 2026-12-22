@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, type ApiResponse } from "../api";
 import { backdropOf } from "../backdrops";
-import { NeedBar, fmtClockOfDay, fmtMinute, glowClass, initialOf, paletteClass } from "../life";
+import { NeedBar, fmtClockOfDay, fmtDateOfDay, fmtMinute, glowClass, initialOf, paletteClass } from "../life";
 import { clearImageCache, imageCacheStats, useAssetImage } from "../imageCache";
 import {
   DIALOG_OPACITY_MAX,
@@ -24,10 +24,16 @@ import type { Actions } from "../../../server/src/actions";
 const FIELDS = actionFields<typeof Actions>();
 
 /** 名册头像照片层（Wave 4）：资产就绪后淡入覆盖字母占位 */
-function RosterAvatarImg({ avatarId }: { avatarId: string }) {
+function RosterAvatarImg({ avatarId, className = "portrait-img" }: { avatarId: string; className?: string }) {
   const url = useAssetImage(avatarId);
   if (!avatarId || !url) return null;
-  return <img className="portrait-img" src={url} alt="" draggable={false} />;
+  return <img className={className} src={url} alt="" draggable={false} />;
+}
+
+function RosterBgImg({ bgId }: { bgId: string }) {
+  const url = useAssetImage(bgId);
+  if (!bgId || !url) return null;
+  return <img className="card-bg-img" src={url} alt="" draggable={false} />;
 }
 
 type GameView = ApiResponse<typeof api, "getGameState">;
@@ -470,7 +476,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
         onClick={(e) => e.stopPropagation()}
       >
         <div className="phone-statusbar" aria-hidden="true">
-          <span className="sb-time">{p.timeText.replace(/^第\d+天\s*/, "")}</span>
+          <span className="sb-time">{p.timeText.replace(/^\d{4}\/\d{2}\/\d{2}\s*/, "")}</span>
           <span className="sb-icons">
             <svg width="17" height="11" viewBox="0 0 17 11"><rect x="0" y="7" width="3" height="4" rx="1"/><rect x="4.5" y="5" width="3" height="6" rx="1"/><rect x="9" y="2.5" width="3" height="8.5" rx="1"/><rect x="13.5" y="0" width="3" height="11" rx="1"/></svg>
             <svg width="16" height="11" viewBox="0 0 16 11"><path d="M8 10.2 1.2 3.6a10 10 0 0 1 13.6 0Z"/></svg>
@@ -672,7 +678,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                     {equipment.status.injury.label}：工作效率 {Math.round(equipment.status.injury.workFactor * 100)}% ·
                     步行耗时 ×{equipment.status.injury.moveFactor} ·
                     睡眠恢复 {Math.round(equipment.status.injury.energyRecoveryFactor * 100)}% ·
-                    预计第{equipment.status.injury.recoverDay}天自然恢复
+                    预计{fmtDateOfDay(equipment.status.injury.recoverDay - 1)}自然恢复
                   </div>
                   <div className="life-btn-row">
                     <button
@@ -939,17 +945,20 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               {roster?.people.map((person) => (
                 <div key={person.npcId} className="roster-card">
                   <div className={`person-card roster-portrait ${paletteClass(person.npcId)} ${glowClass(person.glow)}`}>
+                    <RosterBgImg bgId={person.bgId} />
                     <span className="portrait">{initialOf(person.name)}</span>
-                    <RosterAvatarImg avatarId={person.avatarId} />
-                    {person.appearanceScore > 0 && (
-                      <span className={`score-pill ${person.glow ? `t-${person.glow}` : ""}`}>{person.appearanceScore}</span>
-                    )}
+                    <RosterAvatarImg avatarId={person.spriteId} className="portrait-img sprite-img" />
                     <span className="person-foot">
                       <span className="person-name">{person.name}</span>
                       <span className="person-sub">
                         {person.gender === "f" ? "女" : "男"} · {person.age}岁
                       </span>
                       <span className="person-role">{person.title}</span>
+                      <span className="card-tags">
+                        <span className={`tag tier ${person.glow ? `t-${person.glow}` : ""}`}>
+                          {person.appearanceScore >= 90 ? "金档" : person.appearanceScore >= 80 ? "蓝档" : person.appearanceScore >= 70 ? "绿档" : "普通"}
+                        </span>
+                      </span>
                     </span>
                   </div>
                   <div className="roster-meta">
@@ -1006,7 +1015,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                 <section className="phone-card">
                   <div className="phone-card-title">现金 ¥{wallet.money}</div>
                   <div className="phone-card-sub">
-                    下一账期：第{game.billsSummary.nextDueDay + 1}天 · 约 ¥{game.billsSummary.nextDueAmount}
+                    下一账期：{fmtDateOfDay(game.billsSummary.nextDueDay)} · 约 ¥{game.billsSummary.nextDueAmount}
                     {game.billsSummary.unpaidCount > 0 ? ` · ${game.billsSummary.unpaidCount} 张未缴` : ""}
                   </div>
                 </section>
@@ -1042,7 +1051,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                           <b>购车贷款</b>
                           <em>
                             剩余 ¥{loan.remaining} · 月供 ¥{loan.monthlyPayment} ·{" "}
-                            {loan.status === "paid" ? "已还清" : `下次还款第${loan.nextDueDay + 1}天`}
+                            {loan.status === "paid" ? "已还清" : `下次还款 ${fmtDateOfDay(loan.nextDueDay, true)}`}
                           </em>
                         </span>
                       </div>
@@ -1146,7 +1155,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                           <b>购车贷款</b>
                           <em>
                             剩余 ¥{loan.remaining} · 月供 ¥{loan.monthlyPayment} ·{" "}
-                            {loan.status === "paid" ? "已还清" : `下次还款第${loan.nextDueDay + 1}天`}
+                            {loan.status === "paid" ? "已还清" : `下次还款 ${fmtDateOfDay(loan.nextDueDay, true)}`}
                           </em>
                         </span>
                       </div>

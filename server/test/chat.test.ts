@@ -71,7 +71,7 @@ test("微聊 instructions：含人设/记录/契约，未成年带硬拦截", ()
     history: [{ role: "player", text: "上次的奶茶不错" }],
     playerText: "今天忙吗？",
     playerName: "陈默",
-    timeText: "第2天 20:00",
+    timeText: "2026/06/02 20:00",
   });
   assert.match(text, /苏晚晴/);
   assert.match(text, /\{"reply":"…"\}/);
@@ -89,7 +89,7 @@ test("微聊 instructions：含人设/记录/契约，未成年带硬拦截", ()
     history: [],
     playerText: "你好",
     playerName: "陈默",
-    timeText: "第1天 08:00",
+    timeText: "2026/06/01 08:00",
   });
   assert.match(minorText, /未成年/);
   assert.match(minorText, /绝不涉及恋爱/);

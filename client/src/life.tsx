@@ -30,12 +30,20 @@ export function HowTo({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** 第 1 天 = 2026/06/01（周一，用户定版）；内部分钟不变只改显示 */
+export function fmtDateOfDay(dayIndex: number, short = false): string {
+  const d = new Date(Date.UTC(2026, 5, 1) + dayIndex * 86_400_000);
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  return short ? `${mm}/${dd}` : `${d.getUTCFullYear()}/${mm}/${dd}`;
+}
+
 export function fmtMinute(abs: number): string {
-  const day = Math.floor(abs / 1440) + 1;
+  const day = Math.floor(abs / 1440);
   const m = ((abs % 1440) + 1440) % 1440;
   const hh = String(Math.floor(m / 60)).padStart(2, "0");
   const mm = String(m % 60).padStart(2, "0");
-  return `第${day}天 ${hh}:${mm}`;
+  return `${fmtDateOfDay(day)} ${hh}:${mm}`;
 }
 
 export function fmtClockOfDay(minuteOfDay: number): string {

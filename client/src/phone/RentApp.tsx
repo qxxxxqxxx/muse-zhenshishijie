@@ -2,6 +2,7 @@
  * Wave 15 租房 App + 状态页住房卡：房源（中介/小红书/全市）、看房、签约、退租、
  * 无房睡眠、合租冲突、新档引导链。数据全走服务端 actions。
  */
+import { fmtDateOfDay } from "../life";
 import { useCallback, useEffect, useState } from "react";
 import { api, type ApiResponse } from "../api";
 
@@ -97,7 +98,7 @@ export function HousingCard({ saveId, busy, act, currentSceneId, money }: RentAp
         <>
           <div className="phone-card-sub">
             {h.lease.compoundName} {h.lease.layout} {h.lease.area}㎡ · 月租 ¥{h.lease.monthlyRent} · 押金 ¥
-            {h.lease.deposit} · 水电约 ¥{h.lease.utilitiesMonthly}/月 · 下次交租第{h.lease.nextRentDay + 1}天 ·
+            {h.lease.deposit} · 水电约 ¥{h.lease.utilitiesMonthly}/月 · 下次交租{fmtDateOfDay(h.lease.nextRentDay, true)} ·
             房东{h.lease.landlordName}
             {h.lease.roommate ? ` · 室友${h.lease.roommate.name}（${h.lease.roommate.job}）` : ""}
           </div>
