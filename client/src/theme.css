@@ -4436,3 +4436,21 @@ body { background: radial-gradient(90% 60% at 50% 0%, #f6f1ea, transparent 70%),
 /* 姓氏水印大字缩小降淡，不遮挡放大后的人物 */
 .person-card .portrait { font-size: 32px; opacity: 0.55; }
 .map-hotspot.here { box-shadow: none; }
+
+/* ===== Wave 43：点位均匀分布 + 选中名牌置顶 ===== */
+/* 点的那个框跑到前面：选中/悬停/按下/聚焦的名牌 z-index 最高，
+   完整显示不被圆点图标遮挡（labels 层内置顶，不盖顶部标题与底部卡） */
+.map-hotspot.sel,
+.map-hotspot:hover,
+.map-hotspot:active,
+.map-hotspot:focus-visible {
+  z-index: 50;
+}
+.map-hotspot.sel .map-bubble,
+.map-hotspot:hover .map-bubble,
+.map-hotspot:active .map-bubble {
+  background: rgba(255, 252, 247, 0.98);
+}
+.map-hotspot.here.sel .map-bubble {
+  background: linear-gradient(180deg, #d9f2de, #bfe8c9);
+}

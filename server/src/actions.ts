@@ -172,7 +172,7 @@ import { districtLabel, travelOptionsFrom, walkMinutes } from "./engine/movement
 import { buildExportSummary } from "./engine/settings.ts";
 import { DISTRICTS, MAP_LANDMARKS, MAP_TILE_COUNT, districtOf, hotspotsOf, sceneCountOf } from "./content/map.ts";
 import {
-  WORLD_NODE_ID, breadcrumbOf, layoutOf, nodeOfScene, placeChildren, placeNode,
+  WORLD_NODE_ID, breadcrumbOf, layoutOf, nodeOfScene, placeChildren, placeNode, uniformDisplayCoords,
 } from "./content/places.ts";
 import { SEED_ASSETS } from "./content/seedAssets.ts";
 import { MAP_ASSET_MANIFEST, mapAssetFallbackKeysForNode, mapAssetKeyForNode, mapAssetKeysForNode, mapCategoryOf } from "./content/mapAssets.ts";
@@ -5362,15 +5362,17 @@ export const Actions = {
         .from(schema.sceneStates)
         .where(eq(schema.sceneStates.saveId, args.saveId));
       const visitedSet = new Set(rows.filter((r) => r.visited !== 0).map((r) => r.sceneId));
-      const hotspots = hotspotsOf(district.id)
-        .filter((h) => SCENES[h.sceneId])
+      const rawHotspots = hotspotsOf(district.id).filter((h) => SCENES[h.sceneId]);
+      const display = uniformDisplayCoords(`district:${district.id}`, rawHotspots.map((h) => h.sceneId));
+      const hotspots = rawHotspots
         .map((h) => {
           const scene = SCENES[h.sceneId]!;
+          const d = display.get(h.sceneId);
           return {
             sceneId: scene.id,
             name: scene.name,
-            x: h.x,
-            y: h.y,
+            x: d?.x ?? h.x,
+            y: d?.y ?? h.y,
             type: scene.type,
             major: h.major,
             visited: visitedSet.has(scene.id) || scene.id === player.currentSceneId,
@@ -5449,8 +5451,8 @@ export const Actions = {
           name: child.name,
           type: child.type,
           level: child.level,
-          x: child.x,
-          y: child.y,
+          x: child.displayX,
+          y: child.displayY,
           hasChildren: placeChildren(child.id).length > 0,
           visited: child.sceneId
             ? visitedSet.has(child.sceneId) || child.sceneId === player.currentSceneId

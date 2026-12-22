@@ -250,7 +250,17 @@ export function MapNodeView({
   }, [selected, refresh]);
 
   return (
-    <div className="map-screen" ref={pz.viewportRef} {...pz.handlers}>
+    <div
+      className="map-screen"
+      ref={pz.viewportRef}
+      {...pz.handlers}
+      onClick={(e) => {
+        // Wave 43：地点卡无 X，点地图空白/别处关闭（拖动不误关，点名牌/卡/控件不关）
+        if (pz.wasDragged()) return;
+        if ((e.target as HTMLElement).closest(".map-hotspot, .map-card, .map-top, .map-controls, .map-filter")) return;
+        setSelected(null);
+      }}
+    >
       <div className="map-world" ref={pz.worldRef}>
         <LayoutSvg data={data} />
         <MapAssetStack primary={data.mapAssetKeys ?? []} fallback={data.mapAssetFallbackKeys ?? []} />
@@ -304,9 +314,6 @@ export function MapNodeView({
       <MapControls onLocate={pz.locate} />
       {selected && (
         <div className="map-card map-card-slim">
-          <button className="map-card-x map-card-x-out" onClick={() => setSelected(null)} aria-label="关闭">
-            ×
-          </button>
           <div className="map-card-info">
             <b>{selected.name}</b>
             <span>

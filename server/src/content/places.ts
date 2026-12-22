@@ -25,6 +25,9 @@ export interface PlaceNode {
   districtId: string;
   x: number;
   y: number;
+  /** Wave 43 显示坐标：分层抖动网格均匀分布（原始 x/y 不变，距离计算不受影响） */
+  displayX: number;
+  displayY: number;
   sceneId: string | null;
 }
 
@@ -33,10 +36,65 @@ const CHILDREN: Record<string, PlaceNode[]> = {};
 const NODE_OF_SCENE: Record<string, string> = {};
 
 for (const [id, parentId, name, type, level, districtId, x, y, sceneId] of PLACE_NODES) {
-  const node: PlaceNode = { id, parentId, name, type, level, districtId, x, y, sceneId };
+  const node: PlaceNode = { id, parentId, name, type, level, districtId, x, y, displayX: x, displayY: y, sceneId };
   PLACE_NODE_BY_ID[id] = node;
   if (parentId) (CHILDREN[parentId] ??= []).push(node);
   if (sceneId) NODE_OF_SCENE[sceneId] = id;
+}
+
+/** 确定性哈希（FNV-1a）→ [0,1) */
+function hash01(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return ((h >>> 0) % 100000) / 100000;
+}
+
+/**
+ * Wave 43 均匀随机分布：每个父节点（L1 片区及以下）的子节点分层抖动网格——
+ * 格子全图铺满、子节点与格子按种子洗牌、格内抖动，避免扎堆与大片空白，
+ * 最小间距由格子保证。L0 大世界 7 片区保留锚点。种子=父ID+子ID，重启稳定。
+ */
+export function uniformDisplayCoords(parentId: string, ids: string[]): Map<string, { x: number; y: number }> {
+  const out = new Map<string, { x: number; y: number }>();
+  const n = ids.length;
+  if (n === 0) return out;
+  if (n === 1) { out.set(ids[0]!, { x: 0.5, y: 0.5 }); return out; }
+  const cols = Math.ceil(Math.sqrt(n));
+  const rows = Math.ceil(n / cols);
+  const margin = 0.07;
+  const span = 1 - margin * 2;
+  const cellW = span / cols;
+  const cellH = span / rows;
+  const cells = Array.from({ length: cols * rows }, (_, i) => i)
+    .sort((a, b) => hash01(`${parentId}#cell${a}`) - hash01(`${parentId}#cell${b}`))
+    .slice(0, n);
+  const order = [...ids].sort((a, b) => hash01(`${parentId}#${a}`) - hash01(`${parentId}#${b}`));
+  order.forEach((id, i) => {
+    const cell = cells[i]!;
+    const cx = margin + (cell % cols + 0.5) * cellW;
+    const cy = margin + (Math.floor(cell / cols) + 0.5) * cellH;
+    const jx = (hash01(`${parentId}#jx${id}`) - 0.5) * 0.64 * cellW;
+    const jy = (hash01(`${parentId}#jy${id}`) - 0.5) * 0.64 * cellH;
+    out.set(id, {
+      x: Math.min(0.95, Math.max(0.05, cx + jx)),
+      y: Math.min(0.95, Math.max(0.05, cy + jy)),
+    });
+  });
+  return out;
+}
+
+for (const parent of Object.values(PLACE_NODE_BY_ID)) {
+  if (parent.level < 1) continue; // 大世界片区锚点保留
+  const kids = CHILDREN[parent.id] ?? [];
+  if (kids.length < 2) continue;
+  const coords = uniformDisplayCoords(parent.id, kids.map((k) => k.id));
+  for (const kid of kids) {
+    const c = coords.get(kid.id);
+    if (c) { kid.displayX = c.x; kid.displayY = c.y; }
+  }
 }
 
 /**
@@ -98,7 +156,7 @@ export function layoutOf(nodeId: string): PlaceLayout {
   return {
     terrain: "indoor",
     roads: [[0.08, 0.5, 0.92, 0.5, 0.06]],
-    blocks: kids.map((k) => [k.x - 0.06, k.y - 0.05, 0.12, 0.1, k.type] as [number, number, number, number, string]),
+    blocks: kids.map((k) => [k.displayX - 0.06, k.displayY - 0.05, 0.12, 0.1, k.type] as [number, number, number, number, string]),
   };
 }
 
