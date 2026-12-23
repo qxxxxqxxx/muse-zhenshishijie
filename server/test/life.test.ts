@@ -12,7 +12,7 @@ import {
 } from "../src/engine/life.ts";
 import { FOODS, foodsAtScene } from "../src/content/food.ts";
 import { SCENES } from "../src/content/world.ts";
-import { capacityRuleOf, getScenePresence } from "../src/engine/npc/presence.ts";
+import { getScenePresence } from "../src/engine/npc/presence.ts";
 
 test("需求衰减：每小时饱食-5 精力-4，按分钟比例，上下限 0–100", () => {
   const two = applyTimeDecay({ satiety: 70, energy: 80 }, 120);
@@ -125,14 +125,12 @@ test("食物与售卖点：三处售卖点有货，其它场景不出售", () =>
   assert.deepEqual(foodsAtScene("scene_univ_dorm_3"), []);
 });
 
-test("玩家出租屋场景：440 基线场景+Wave9 内部场景，合租小屋 fixedOnly 且 0 人", () => {
-  assert.equal(Object.values(SCENES).filter((sc) => !sc.interior).length, 440);
+test("玩家出租屋场景：418 非内部场景+Wave44 内部场景，合租小屋 0 人（Wave45无住户分配）", () => {
+  assert.equal(Object.values(SCENES).filter((sc) => !sc.interior).length, 418);
   const rental = SCENES.scene_oldtown_rental!;
   assert.equal(rental.name, "站前·合租小屋");
   assert.equal(rental.type, "residence_interior");
   assert.equal(rental.defaultAnchorId, "a_rental_room");
-  const rule = capacityRuleOf("scene_oldtown_rental");
-  assert.equal(rule?.fixedOnly, true);
   for (const minute of [480, 720, 1260, 1440 + 60]) {
     const presence = getScenePresence("seed-life", "scene_oldtown_rental", minute);
     assert.equal(presence.people.length, 0, `合租小屋 ${minute} 分钟应 0 人`);

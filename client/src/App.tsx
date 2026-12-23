@@ -3,7 +3,7 @@ import { api, type ApiResponse } from "./api";
 import { backdropOf, landingBackdrop, timeOfDay } from "./backdrops";
 import { callCustomAi, testCustomAi, type ApiConfig } from "./directAi";
 import { buildTurnSegments, type StorySegment } from "./segments";
-import { clearResume, loadApiConfig, loadLastSaveId, loadResume, saveApiConfig, saveResume } from "./storage";
+import { clearResume, loadApiConfig, loadLastSaveId, loadResume, saveApiConfig, saveLastSaveId, saveResume } from "./storage";
 import {
   Dock,
   TransportSheet,
@@ -21,7 +21,6 @@ import { MapNodeView, type MapNodeViewData } from "./map/MapNodeView";
 import { useDialogOpacity } from "./dialogPrefs";
 import { HeroAvatar } from "./hero";
 import { spriteFitStyle } from "./spriteFit";
-import { CombatStage, type CombatView } from "./combat/CombatStage";
 import type { MapViewState } from "./map/usePanZoom";
 
 type SaveRow = ApiResponse<typeof api, "listSaves">["saves"][number];
@@ -31,7 +30,6 @@ type PersonRow = PeopleView["people"][number];
 type StartView = ApiResponse<typeof api, "startStory">;
 type TurnLog = ApiResponse<typeof api, "getStoryLog">["turns"][number];
 type Proposal = NonNullable<ApiResponse<typeof api, "inputStoryTurn">["pendingAction"]>;
-type TravelView = ApiResponse<typeof api, "listTravelOptions">;
 type Phase = "boot" | "landing" | "scene" | "story";
 
 interface LivePending {
@@ -165,10 +163,10 @@ function InteractIcon({ kind }: { kind: string }) {
     shop: "M6 7h15l-1.5 9h-12z M6 7L5 3H2 M9 20a1 1 0 1 0 0-2 1 1 0 0 0 0 2Zm9 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z",
     order: "M5 3v8 M9 3v8 M7 11v10 M7 3v4 M17 3c-2 0-3 3-3 6 0 2 1 3 3 3v9 M17 3v9",
     gift: "M4 11h16v10H4z M12 11v10 M4 7h16v4H4z M12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",
-    conflict: "M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3Z M9 9l6 6 M15 9l-6 6",
     register: "M8 3h8v4H8z M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2 M9 14l2 2 4-4",
     heal: "M12 21s-7-4.5-9.5-9A5.5 5.5 0 0 1 12 6a5.5 5.5 0 0 1 9.5 6C19 16.5 12 21 12 21Z M12 9v6 M9 12h6",
-    consult: "M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5v14Z M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5",
+    bank: "M3 21h18 M4 18h16 M6 18v-7 M10 18v-7 M14 18v-7 M18 18v-7 M12 3 3 8h18z",
+    library: "M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5z M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5",
     info: "M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z M21 21l-4.3-4.3 M11 8v4 M11 15h.01",
   };
   return (
@@ -380,13 +378,25 @@ export function App() {
   const [game, setGame] = useState<GameView | null>(null);
   const [people, setPeople] = useState<PeopleView | null>(null);
   const [showAll, setShowAll] = useState(false);
-  const [conflictFor, setConflictFor] = useState<string | null>(null);
   const [giftFor, setGiftFor] = useState<{ npcId: string; name: string } | null>(null);
-  const [interact, setInteract] = useState<{ person: PersonRow; actions: Array<{ id: string; label: string; kind: string; desc: string }> } | null>(null);
-  const [shop, setShop] = useState<{ sceneName: string; money: number; items: Array<{ itemId: string; name: string; price: number; kind: string; attrText: string; icon: string }> } | null>(null);
+  const [interact, setInteract] = useState<{
+    person: PersonRow;
+    giftedToday: boolean;
+    trajectory: Array<{ fromLabel: string; toLabel: string; sceneId: string; sceneName: string; current: boolean }> | null;
+    /** Wave48 剧情框架：阶段名+模糊线索+待确认抉择 */
+    plot: {
+      stageTitle: string; clue: string; completed: boolean;
+      pendingChoice: { prompt: string; options: Array<{ id: string; label: string }> } | null;
+    } | null;
+  } | null>(null);
+  const [shop, setShop] = useState<{ title: string; sceneName: string; money: number; available: boolean; reason: string; items: Array<{ itemId: string; name: string; price: number; kind: string; attrText: string; icon: string }> } | null>(null);
+  const [sceneActions, setSceneActions] = useState<ApiResponse<typeof api, "getSceneActions"> | null>(null);
+  // Wave50 银行存款 / 图书馆借书面板
+  const [bankPanel, setBankPanel] = useState<ApiResponse<typeof api, "getBankAccount"> | null>(null);
+  const [bankAmount, setBankAmount] = useState("");
+  const [libraryPanel, setLibraryPanel] = useState<ApiResponse<typeof api, "getLibraryPanel"> | null>(null);
   const [shopPick, setShopPick] = useState<string | null>(null);
   const [bagGifts, setBagGifts] = useState<Array<{ itemId: string; name: string; qty: number }>>([]);
-  const [travel, setTravel] = useState<TravelView | null>(null);
 
   // 剧情舞台
   const [story, setStory] = useState<StartView | null>(null);
@@ -399,6 +409,8 @@ export function App() {
 
   // 输入 / 状态
   const [input, setInput] = useState("");
+  // Wave47 下一步建议（AI 给的优先，模板兜底）：点选只填输入框，不自动发送
+  const [suggestions, setSuggestions] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
@@ -409,9 +421,6 @@ export function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<ApiResponse<typeof api, "getNotifications"> | null>(null);
   const [transportPlans, setTransportPlans] = useState<TransportPlansView | null>(null);
-  // Wave 13 回合制战斗（落库 flags.combat，刷新恢复）
-  const [combat, setCombat] = useState<CombatView | null>(null);
-  const [policeResult, setPoliceResult] = useState<string | null>(null);
   // 地图（Wave 3）：城市/片区两级，视角按存档存 localStorage mapView:<saveId>
   const [mapLevel, setMapLevel] = useState<"node" | null>(null);
   const [mapNode, setMapNode] = useState<MapNodeViewData | null>(null);
@@ -441,34 +450,17 @@ export function App() {
     return res.turns;
   }, []);
 
-  /** 状态变更后统一刷新：游戏状态 + 当前场景在场 + 去哪儿（money/needs/time/底图时段同步） */
+  /** 状态变更后统一刷新：游戏状态 + 当前场景在场 + 地点功能（money/needs/time/底图时段同步） */
   const refreshGame = useCallback(async () => {
     if (saveId === null) return;
-    const [g, p, t, c] = await Promise.all([
+    const [g, p, sa] = await Promise.all([
       api.getGameState({ saveId }),
       api.getScenePeople({ saveId }),
-      api.listTravelOptions({ saveId }),
-      api.getCombatState({ saveId }).catch(() => ({ combat: null })),
+      api.getSceneActions({ saveId }).catch(() => null),
     ]);
     setGame(g);
     setPeople(p);
-    setTravel(t);
-    if (c.combat?.phase === "active") setCombat(c.combat);
-  }, [saveId]);
-
-  // Wave 13：进档/刷新后恢复进行中的战斗舞台
-  useEffect(() => {
-    if (saveId === null) return;
-    let alive = true;
-    void api
-      .getCombatState({ saveId })
-      .then((res) => {
-        if (alive && res.combat?.phase === "active") setCombat(res.combat);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
+    setSceneActions(sa);
   }, [saveId]);
 
   const openNotifications = useCallback(async () => {
@@ -492,8 +484,8 @@ export function App() {
         /* 标记失败不阻塞跳转 */
       }
       setNotifOpen(false);
-      if (item.target === "wallet" || item.target === "chat" || item.target === "status" || item.target === "police") {
-        setPhoneInitialApp(item.target === "police" ? "status" : item.target);
+      if (item.target === "wallet" || item.target === "chat" || item.target === "status") {
+        setPhoneInitialApp(item.target);
         setPhoneOpen(true);
       }
     },
@@ -717,16 +709,15 @@ export function App() {
         const r = r0 && res.saves.some((s) => s.saveId === r0.saveId) ? r0 : fallbackId ? { saveId: fallbackId, sessionId: null } : null;
         if (r) {
           try {
-            const [g, p, t] = await Promise.all([
+            const [g, p] = await Promise.all([
               api.getGameState({ saveId: r.saveId }),
               api.getScenePeople({ saveId: r.saveId }),
-              api.listTravelOptions({ saveId: r.saveId }),
             ]);
             if (cancelled) return;
             setGame(g);
             setPeople(p);
-            setTravel(t);
             setSaveId(r.saveId);
+            saveLastSaveId(r.saveId);
             const act = await api.getActiveStory({ saveId: r.saveId });
             if (cancelled) return;
             if (act.active && act.session) {
@@ -741,7 +732,6 @@ export function App() {
             setSaveId(null);
             setGame(null);
             setPeople(null);
-            setTravel(null);
             setPhase("landing");
           }
         } else {
@@ -798,6 +788,7 @@ export function App() {
         } else {
           if (res.notice) setToast(res.notice);
           if (res.pendingAction) setCard(res.pendingAction);
+          if (res.suggestions.length > 0) setSuggestions(res.suggestions);
           if (res.status === "template" && res.expired) setToast("离线版接上");
           else if (res.status === "template" && res.aiFailed) setToast("离线版接上");
           await completeLive();
@@ -878,18 +869,19 @@ export function App() {
     };
   }, [story?.sessionId, polishing?.turnId, refreshLog, runDirectAi]);
 
-  // 打字机：当前段逐字出现
+  // 打字机：当前段逐字出现（Wave47 长段加速：每 tick 按段长出 1–6 字，点一下仍可跳过）
   useEffect(() => {
     if (!play || play.done) return;
     const seg = play.segments[play.index];
     if (!seg) return;
     if (play.chars >= seg.text.length) return;
+    const step = seg.text.length > 240 ? 6 : seg.text.length > 120 ? 3 : 1;
     const timer = window.setTimeout(() => {
       setPlay((prev) => {
         if (!prev || prev.done) return prev;
         const cur = prev.segments[prev.index];
         if (!cur) return prev;
-        return { ...prev, chars: Math.min(cur.text.length, prev.chars + 1) };
+        return { ...prev, chars: Math.min(cur.text.length, prev.chars + step) };
       });
     }, 24);
     return () => window.clearTimeout(timer);
@@ -965,15 +957,14 @@ export function App() {
     setBusy(true);
     setError("");
     try {
-      const [g, p, t] = await Promise.all([
+      const [g, p] = await Promise.all([
         api.getGameState({ saveId: id }),
         api.getScenePeople({ saveId: id }),
-        api.listTravelOptions({ saveId: id }),
       ]);
       setGame(g);
       setPeople(p);
-      setTravel(t);
       setSaveId(id);
+      saveLastSaveId(id);
       setShowAll(false);
       setPhase("scene");
       saveResume({ saveId: id, sessionId: null });
@@ -1001,7 +992,6 @@ export function App() {
     setSaveId(null);
     setGame(null);
     setPeople(null);
-    setTravel(null);
     setInput("");
     setError("");
     setPhase("landing");
@@ -1028,56 +1018,46 @@ export function App() {
     }
   }
 
-  async function startCombat(person: PersonRow, kind: "assault" | "robbery") {
+  /** Wave46 地点功能：购物/点餐开格子商店，看病/登记直接结算（服务端复核岗位在场）；
+   * Wave50：存取款开银行面板、借书开图书馆面板 */
+  async function doSceneFunction(kind: "shop" | "order" | "heal" | "register" | "bank" | "library") {
     if (saveId === null || busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const res = await api.startCombat({ saveId, kind, npcIds: [person.npcId] });
-      setCombat(res.combat);
-    } catch (e) {
-      setToast(errText(e));
-    } finally {
-      setBusy(false);
+    if (kind === "bank" || kind === "library") {
+      try {
+        if (kind === "bank") {
+          setLibraryPanel(null);
+          setBankPanel(await api.getBankAccount({ saveId }));
+        } else {
+          setBankPanel(null);
+          setLibraryPanel(await api.getLibraryPanel({ saveId }));
+        }
+      } catch (e) {
+        setToast(errText(e));
+      }
+      return;
     }
-  }
-
-  async function doCombatAction(action: string, targetId?: string) {
-    if (saveId === null || busy) return;
-    setBusy(true);
-    try {
-      const res = await api.combatAction({
-        saveId,
-        action: action as "attack" | "heavy" | "block" | "dodge" | "intimidate" | "disarm" | "flee",
-        ...(targetId ? { targetId } : {}),
-      });
-      setCombat(res.combat);
-      if (res.combat.phase === "finished") await refreshGame();
-    } catch (e) {
-      setToast(errText(e));
-    } finally {
-      setBusy(false);
+    if (kind === "shop" || kind === "order") {
+      try {
+        const r = await api.getSceneShop({ saveId });
+        setShop({ ...r, title: kind === "order" ? "点餐" : "购物" });
+        setShopPick(null);
+      } catch (e) {
+        setToast(errText(e));
+      }
+      return;
     }
-  }
-
-  async function respondPolice(choice: "comply" | "hide" | "resist") {
-    if (saveId === null || busy) return;
     setBusy(true);
     try {
-      const res = await api.respondPoliceVisit({ saveId, choice });
-      if (res.combat) setCombat(res.combat);
-      else setPoliceResult([res.message, ...res.notifications].join("\n"));
+      const r = kind === "heal"
+        ? await api.healAtScene({ saveId })
+        : await api.registerAtScene({ saveId });
+      setToast(r.message);
       await refreshGame();
     } catch (e) {
       setToast(errText(e));
     } finally {
       setBusy(false);
     }
-  }
-
-  async function closeCombat() {
-    setCombat(null);
-    await refreshGame();
   }
 
   async function exitStory() {
@@ -1109,7 +1089,7 @@ export function App() {
   /** 点「去哪儿」目的地：先弹交通面板选方式（Wave 2），不再直接步行 */
   async function openTransport(sceneId: string) {
     if (saveId === null || busy) return;
-    if (travel && sceneId === travel.currentSceneId) return;
+    if (game && sceneId === game.player.currentSceneId) return;
     setBusy(true);
     setError("");
     try {
@@ -1199,16 +1179,15 @@ export function App() {
       setToast("先确认或取消下面的行动");
       return;
     }
-    const text = (raw ?? input).trim().slice(0, 500);
+    const text = (raw ?? input).trim().slice(0, 1000);
     if (!text) return;
     setBusy(true);
     setError("");
     setInput("");
     try {
       const res = await api.inputStoryTurn({ sessionId: story.sessionId, text });
-      if (res.mode === "hard_confirm" && res.pendingAction) {
-        setCard(res.pendingAction);
-      } else if (res.turnId) {
+      if (res.suggestions.length > 0) setSuggestions(res.suggestions);
+      if (res.turnId) {
         setPlay(null);
         setCard(null);
         setLivePending({ turnId: res.turnId, turnNo: res.turnNo ?? 0, playerText: res.playerText, waitedSec: 0 });
@@ -1227,11 +1206,6 @@ export function App() {
     setError("");
     try {
       const res = await api.confirmStoryAction({ sessionId: story.sessionId });
-      if (res.combat) {
-        setCard(null);
-        setCombat(res.combat);
-        return;
-      }
       if (!res.legal) {
         setCard(null);
         setError(res.reason ?? "做不了");
@@ -1465,14 +1439,13 @@ export function App() {
           </header>
 
           <HudBar money={p.money} health={p.health} energy={p.energy} satiety={p.satiety} mood={p.mood} />
-          {(p.hungry || p.exhausted || game.billsSummary.unpaidCount > 0 || p.wanted || p.injuries.length > 0) && (
+          {(p.hungry || p.exhausted || game.billsSummary.unpaidCount > 0 || p.injuries.length > 0) && (
             <div className="resource-ribbon hud-warns">
               {p.hungry && <span className="res-chip warn">饿了 <b>吃点东西</b></span>}
               {p.exhausted && <span className="res-chip warn">很困 <b>回家睡觉</b></span>}
               {game.billsSummary.unpaidCount > 0 && (
                 <span className="res-chip warn">账单未缴 <b>{game.billsSummary.unpaidCount} 张</b></span>
               )}
-              {p.wanted && <span className="res-chip warn">被通缉</span>}
               {p.injuries.length > 0 && (
                 <span className="res-chip warn">伤势 <b>{p.injuries.join("、")}</b></span>
               )}
@@ -1484,10 +1457,32 @@ export function App() {
             {error && <div className="error-bar">{error}</div>}
 
 
+            {sceneActions && sceneActions.actions.length > 0 && (
+              <section className="interact-panel scene-actions">
+                <div className="interact-grid">
+                  {sceneActions.actions.map((a) => (
+                    <button
+                      key={a.kind}
+                      type="button"
+                      className="interact-btn"
+                      disabled={busy || !a.available}
+                      onClick={() => void doSceneFunction(a.kind)}
+                    >
+                      <InteractIcon kind={a.kind} />
+                      <span className="interact-text">
+                        <b>{a.label}</b>
+                        <span>{a.available ? (a.staffName ? `${a.staffName}在场` : "无人值守 · 自助") : a.reason}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
             <div className="people-cap">
               <span className="cap-title">附近人</span>
               <span className="cap-count">
-                {people ? `${nearby.length}/${people.capacity}人` : `${nearby.length}人`}
+                {`${nearby.length}人`}
               </span>
             </div>
 
@@ -1507,8 +1502,8 @@ export function App() {
                   disabled={busy}
                   onClick={() => {
                     if (!saveId) return;
-                    void api.getNpcInteractions({ saveId, npcId: person.npcId })
-                      .then((r) => { setConflictFor(null); setGiftFor(null); setShop(null); setInteract({ person, actions: r.actions }); })
+                    void api.getPersonPage({ saveId, npcId: person.npcId })
+                      .then((r) => { setGiftFor(null); setInteract({ person, giftedToday: r.giftedToday, trajectory: r.trajectory, plot: r.plot }); })
                       .catch((e) => setToast(errText(e)));
                   }}
                   aria-label={`${person.name}，${person.age}岁，${person.title}`}
@@ -1538,7 +1533,7 @@ export function App() {
             {interact && (
               <div className="person-page" role="dialog" aria-label={`${interact.person.name}的人物页`}>
                 <div className="person-page-head">
-                  <button type="button" className="person-page-back" aria-label="返回场景" onClick={() => { setInteract(null); setConflictFor(null); setGiftFor(null); setShop(null); }}>‹</button>
+                  <button type="button" className="person-page-back" aria-label="返回场景" onClick={() => { setInteract(null); setGiftFor(null); }}>‹</button>
                   <div className="person-page-title">{interact.person.name}</div>
                   <span className="person-page-head-spacer" />
                 </div>
@@ -1557,76 +1552,60 @@ export function App() {
                       {interact.person.pinned && <span className="tag">{interact.person.role}</span>}
                     </div>
                   </div>
-                  {conflictFor === interact.person.npcId ? (
-                    <section className="phone-card interact-panel">
-                      <div className="phone-card-title">与{interact.person.name}发生冲突</div>
-                      <div className="interact-grid">
-                        <button type="button" className="interact-btn danger" disabled={busy} onClick={() => { setInteract(null); setConflictFor(null); void startCombat(interact.person, "assault"); }}>
-                          <InteractIcon kind="conflict" />
-                          <span className="interact-text"><b>打人</b><span>动手打一架</span></span>
-                        </button>
-                        <button type="button" className="interact-btn danger" disabled={busy} onClick={() => { setInteract(null); setConflictFor(null); void startCombat(interact.person, "robbery"); }}>
-                          <InteractIcon kind="conflict" />
-                          <span className="interact-text"><b>抢劫</b><span>抢钱，有被抓风险</span></span>
-                        </button>
-                      </div>
-                      <button className="btn-ghost small" onClick={() => setConflictFor(null)}>‹ 返回选项</button>
+                  {interact.plot && (
+                    <section className="phone-card plot-panel">
+                      <div className="phone-card-title">她的故事 · {interact.plot.stageTitle}</div>
+                      <div className="phone-card-sub">{interact.plot.clue}</div>
+                      {interact.plot.pendingChoice && (
+                        <>
+                          <div className="phone-card-sub">{interact.plot.pendingChoice.prompt}</div>
+                          <div className="life-btn-row">
+                            {interact.plot.pendingChoice.options.map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                className="btn-gold small"
+                                disabled={busy || !saveId}
+                                onClick={() => {
+                                  if (!saveId) return;
+                                  setBusy(true);
+                                  void api.confirmPlotChoice({ saveId, npcId: interact.person.npcId, optionId: opt.id })
+                                    .then((r) => {
+                                      setToast(r.message);
+                                      setInteract((prev) => (prev ? { ...prev, plot: r.plot } : prev));
+                                      void refreshGame();
+                                    })
+                                    .catch((e) => setToast(errText(e)))
+                                    .finally(() => setBusy(false));
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
                     </section>
-                  ) : shop ? (
-                <section className="phone-card shop-panel">
-                  <div className="phone-card-title">{shop.sceneName} · 购物（现金 ¥{shop.money}）</div>
-                  {shop.items.length === 0 && <div className="phone-card-sub">这里没什么可买的。</div>}
-                  <div className="shop-grid">
-                    {shop.items.map((item) => (
-                      <button
-                        key={`${item.kind}-${item.itemId}`}
-                        type="button"
-                        className={`shop-cell ${shopPick === item.itemId ? "on" : ""}`}
-                        disabled={busy}
-                        onClick={() => setShopPick(shopPick === item.itemId ? null : item.itemId)}
-                      >
-                        <span className="shop-icon">{item.icon}</span>
-                        <b>{item.name}</b>
-                        <span className="shop-price">¥{item.price}</span>
-                        <span className="shop-attr">{item.attrText}</span>
-                      </button>
-                    ))}
-                  </div>
-                  {shopPick && (() => {
-                    const item = shop.items.find((i) => i.itemId === shopPick);
-                    if (!item || !saveId) return null;
-                    return (
-                      <div className="shop-confirm">
-                        <span><b>{item.name}</b> · ¥{item.price} · {item.attrText}</span>
+                  )}
+                  {interact.trajectory && interact.trajectory.length > 0 && (
+                    <section className="phone-card trajectory-panel">
+                      <div className="phone-card-title">今日行踪</div>
+                      {interact.trajectory.map((row, i) => (
                         <button
-                          className="btn-gold small"
-                          disabled={busy || shop.money < item.price}
-                          onClick={() => {
-                            setBusy(true);
-                            const buy = item.kind === "equipment"
-                              ? api.buyEquipment({ saveId, itemId: item.itemId }).then((r) => r.message)
-                              : item.kind === "food"
-                                ? api.eatMeal({ saveId, itemId: item.itemId, source: "shop" }).then((r) => `吃下了${item.name}（${r.deltas.join(" ")}）`)
-                                : api.buyItem({ saveId, itemId: item.itemId }).then((r) => r.message);
-                            void buy
-                              .then((msg) => {
-                                setToast(msg);
-                                setShopPick(null);
-                                void api.getSceneShop({ saveId }).then(setShop).catch(() => undefined);
-                                void refreshGame();
-                              })
-                              .catch((e) => setToast(errText(e)))
-                              .finally(() => setBusy(false));
-                          }}
+                          key={i}
+                          type="button"
+                          className={`trajectory-row${row.current ? " current" : ""}`}
+                          disabled={busy}
+                          onClick={() => { setInteract(null); void openTransport(row.sceneId); }}
                         >
-                          购买
+                          <span className="trajectory-time">{row.fromLabel}-{row.toLabel}</span>
+                          <span className="trajectory-place">{row.sceneName}{row.current ? "（现在）" : ""}</span>
+                          <span className="trajectory-go">前往 ›</span>
                         </button>
-                      </div>
-                    );
-                  })()}
-                  <button className="btn-ghost small" onClick={() => setShop(null)}>‹ 返回选项</button>
-                </section>
-                  ) : giftFor ? (
+                      ))}
+                    </section>
+                  )}
+                  {giftFor ? (
                 <section className="phone-card gift-picker">
                   <div className="phone-card-title">当面送给{giftFor.name}</div>
                   {bagGifts.length === 0 && (
@@ -1642,7 +1621,7 @@ export function App() {
                           if (!saveId) return;
                           setBusy(true);
                           void api.giveGift({ saveId, npcId: giftFor.npcId, giftId: g.itemId.replace("item_gift_", "") })
-                            .then((r) => { setToast(r.milestone ? `${r.message} ${r.milestone}` : r.message); setGiftFor(null); })
+                            .then((r) => { setToast([r.message, r.milestone, r.plotNotice].filter(Boolean).join(" ")); setGiftFor(null); setInteract((prev) => (prev ? { ...prev, giftedToday: true } : prev)); void refreshGame(); })
                             .catch((e) => setToast(errText(e)))
                             .finally(() => setBusy(false));
                         }}
@@ -1656,45 +1635,264 @@ export function App() {
                   ) : (
                     <section className="interact-panel">
                       <div className="interact-grid">
-                        {interact.actions.map((a) => (
-                          <button
-                            key={a.id}
-                            type="button"
-                            className={`interact-btn${a.kind === "conflict" ? " danger" : ""}`}
-                            disabled={busy || !saveId}
-                            onClick={() => {
-                              if (!saveId) return;
-                              if (a.kind === "chat") { setInteract(null); enterStory(interact.person.npcId); return; }
-                              if (a.kind === "gift") {
-                                setGiftFor({ npcId: interact.person.npcId, name: interact.person.name });
-                                void api.getInventory({ saveId })
-                                  .then((inv) => setBagGifts(inv.items.filter((i) => i.itemId.startsWith("item_gift_") && i.qty > 0)))
-                                  .catch((e) => setToast(errText(e)));
-                                return;
-                              }
-                              if (a.kind === "conflict") { setConflictFor(interact.person.npcId); return; }
-                              if (a.kind === "shop" || a.kind === "order") {
-                                void api.getSceneShop({ saveId })
-                                  .then((r) => { setShop(r); setShopPick(null); })
-                                  .catch((e) => setToast(errText(e)));
-                                return;
-                              }
-                              setBusy(true);
-                              void api.npcInteract({ saveId, npcId: interact.person.npcId, interactionId: a.id })
-                                .then((r) => { setToast(r.message); void refreshGame(); })
-                                .catch((e) => setToast(errText(e)))
-                                .finally(() => setBusy(false));
-                            }}
-                          >
-                            <InteractIcon kind={a.kind} />
-                            <span className="interact-text"><b>{a.label}</b><span>{a.desc}</span></span>
-                          </button>
-                        ))}
+                        <button
+                          type="button"
+                          className="interact-btn"
+                          disabled={busy || !saveId}
+                          onClick={() => { setInteract(null); enterStory(interact.person.npcId); }}
+                        >
+                          <InteractIcon kind="chat" />
+                          <span className="interact-text"><b>对话</b><span>面对面聊聊</span></span>
+                        </button>
+                        <button
+                          type="button"
+                          className="interact-btn"
+                          disabled={busy || !saveId || interact.giftedToday}
+                          onClick={() => {
+                            if (!saveId) return;
+                            setGiftFor({ npcId: interact.person.npcId, name: interact.person.name });
+                            void api.getInventory({ saveId })
+                              .then((inv) => setBagGifts(inv.items.filter((i) => i.itemId.startsWith("item_gift_") && i.qty > 0)))
+                              .catch((e) => setToast(errText(e)));
+                          }}
+                        >
+                          <InteractIcon kind="gift" />
+                          <span className="interact-text">
+                            <b>{interact.giftedToday ? "今日已送" : "当面送礼"}</b>
+                            <span>{interact.giftedToday ? "每人每天限送一次" : "从背包选礼物送出"}</span>
+                          </span>
+                        </button>
                       </div>
                     </section>
                   )}
                 </div>
               </div>
+            )}
+            {shop && (
+              <section className="phone-card shop-panel">
+                <div className="phone-card-title">{shop.sceneName} · {shop.title}（现金 ¥{shop.money}）</div>
+                {!shop.available && <div className="phone-card-sub">{shop.reason}</div>}
+                {shop.items.length === 0 && <div className="phone-card-sub">这里没什么可买的。</div>}
+                <div className="shop-grid">
+                  {shop.items.map((item) => (
+                    <button
+                      key={`${item.kind}-${item.itemId}`}
+                      type="button"
+                      className={`shop-cell ${shopPick === item.itemId ? "on" : ""}`}
+                      disabled={busy || !shop.available}
+                      onClick={() => setShopPick(shopPick === item.itemId ? null : item.itemId)}
+                    >
+                      <span className="shop-icon">{item.icon}</span>
+                      <b>{item.name}</b>
+                      <span className="shop-price">¥{item.price}</span>
+                      <span className="shop-attr">{item.attrText}</span>
+                    </button>
+                  ))}
+                </div>
+                {shopPick && (() => {
+                  const item = shop.items.find((i) => i.itemId === shopPick);
+                  if (!item || !saveId) return null;
+                  return (
+                    <div className="shop-confirm">
+                      <span><b>{item.name}</b> · ¥{item.price} · {item.attrText}</span>
+                      <button
+                        className="btn-gold small"
+                        disabled={busy || !shop.available || shop.money < item.price}
+                        onClick={() => {
+                          setBusy(true);
+                          const buy = item.kind === "equipment"
+                            ? api.buyEquipment({ saveId, itemId: item.itemId }).then((r) => r.message)
+                            : item.kind === "food"
+                              ? api.eatMeal({ saveId, itemId: item.itemId, source: "shop" }).then((r) => `吃下了${item.name}（${r.deltas.join(" ")}）`)
+                              : api.buyItem({ saveId, itemId: item.itemId }).then((r) => r.message);
+                          void buy
+                            .then((msg) => {
+                              setToast(msg);
+                              setShopPick(null);
+                              void api.getSceneShop({ saveId }).then((r) => setShop((prev) => (prev ? { ...r, title: prev.title } : prev))).catch(() => undefined);
+                              void refreshGame();
+                            })
+                            .catch((e) => setToast(errText(e)))
+                            .finally(() => setBusy(false));
+                        }}
+                      >
+                        购买
+                      </button>
+                    </div>
+                  );
+                })()}
+                <button className="btn-ghost small" onClick={() => setShop(null)}>‹ 关闭</button>
+              </section>
+            )}
+            {bankPanel && (
+              <section className="phone-card shop-panel">
+                <div className="phone-card-title">{bankPanel.sceneName} · 存取款</div>
+                <div className="phone-card-sub">
+                  现金 ¥{bankPanel.money} · 存款余额 ¥{bankPanel.balance} · 活期年利率 {(bankPanel.annualRate * 100).toFixed(1)}%（利息日结）
+                  {bankPanel.staffName ? ` · ${bankPanel.staffName}在场` : ""}
+                </div>
+                {!bankPanel.available && <div className="phone-card-sub">{bankPanel.reason}</div>}
+                <div className="bank-amount-row">
+                  <input
+                    className="bank-amount-input"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    placeholder="金额（元）"
+                    value={bankAmount}
+                    onChange={(e) => setBankAmount(e.target.value.replace(/[^\d]/g, "").slice(0, 9))}
+                    aria-label="存取款金额"
+                  />
+                  {[100, 500, 1000].map((n) => (
+                    <button key={n} type="button" className="btn-ghost small" onClick={() => setBankAmount(String(n))}>
+                      ¥{n}
+                    </button>
+                  ))}
+                </div>
+                <div className="bank-amount-row">
+                  <button
+                    type="button"
+                    className="btn-gold small"
+                    disabled={busy || !bankPanel.available || !bankAmount || Number(bankAmount) > bankPanel.money}
+                    onClick={() => {
+                      if (!saveId) return;
+                      setBusy(true);
+                      void api.bankDeposit({ saveId, amount: Number(bankAmount) })
+                        .then(async (r) => {
+                          setToast(r.message);
+                          setBankAmount("");
+                          setBankPanel(await api.getBankAccount({ saveId }));
+                          await refreshGame();
+                        })
+                        .catch((e) => setToast(errText(e)))
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    存入
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-gold small"
+                    disabled={busy || !bankPanel.available || !bankAmount || Number(bankAmount) > bankPanel.balance}
+                    onClick={() => {
+                      if (!saveId) return;
+                      setBusy(true);
+                      void api.bankWithdraw({ saveId, amount: Number(bankAmount) })
+                        .then(async (r) => {
+                          setToast(r.message);
+                          setBankAmount("");
+                          setBankPanel(await api.getBankAccount({ saveId }));
+                          await refreshGame();
+                        })
+                        .catch((e) => setToast(errText(e)))
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    取出
+                  </button>
+                  <button type="button" className="btn-ghost small" onClick={() => setBankPanel(null)}>‹ 关闭</button>
+                </div>
+                {bankPanel.txns.length > 0 && (
+                  <>
+                    <div className="phone-card-sub">最近流水</div>
+                    {bankPanel.txns.map((t, i) => (
+                      <div key={`${t.day}-${i}`} className="bank-txn-row">
+                        <span>{t.dateText} · {t.label}</span>
+                        <span>{t.amount > 0 ? `+¥${t.amount}` : `-¥${-t.amount}`} · 余额 ¥{t.balanceAfter}</span>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </section>
+            )}
+            {libraryPanel && (
+              <section className="phone-card shop-panel">
+                <div className="phone-card-title">{libraryPanel.sceneName} · 借书</div>
+                <div className="phone-card-sub">
+                  借期 {libraryPanel.loanDays} 天 · 同时最多 {libraryPanel.maxActive} 本 · 逾期每天罚款 ¥{libraryPanel.finePerDay}
+                  {libraryPanel.staffName ? ` · ${libraryPanel.staffName}在场` : ""}
+                </div>
+                {!libraryPanel.available && <div className="phone-card-sub">{libraryPanel.reason}</div>}
+                {libraryPanel.loans.some((l) => l.status === "active") && (
+                  <>
+                    <div className="phone-card-sub">我的借阅（未还）</div>
+                    {libraryPanel.loans.filter((l) => l.status === "active").map((l) => (
+                      <div key={l.id} className="library-loan-row">
+                        <span>
+                          <b>《{l.title}》</b>
+                          <span className="loan-meta">
+                            {" "}{l.borrowDateText} 借 · {l.dueDateText} 到期
+                            {l.overdueDays > 0 ? ` · 已逾期 ${l.overdueDays} 天，罚款 ¥${l.fineNow}` : ""}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-gold small"
+                          disabled={busy || !libraryPanel.available}
+                          onClick={() => {
+                            if (!saveId) return;
+                            setBusy(true);
+                            void api.returnBook({ saveId, loanId: l.id })
+                              .then(async (r) => {
+                                setToast(r.message);
+                                setLibraryPanel(await api.getLibraryPanel({ saveId }));
+                                await refreshGame();
+                              })
+                              .catch((e) => setToast(errText(e)))
+                              .finally(() => setBusy(false));
+                          }}
+                        >
+                          还书
+                        </button>
+                      </div>
+                    ))}
+                  </>
+                )}
+                <div className="phone-card-sub">馆藏书目（点选借出）</div>
+                <div className="shop-grid">
+                  {libraryPanel.books.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      className="shop-cell"
+                      disabled={busy || !libraryPanel.available || b.borrowed}
+                      onClick={() => {
+                        if (!saveId) return;
+                        setBusy(true);
+                        void api.borrowBook({ saveId, bookId: b.id })
+                          .then(async (r) => {
+                            setToast(r.message);
+                            setLibraryPanel(await api.getLibraryPanel({ saveId }));
+                            await refreshGame();
+                          })
+                          .catch((e) => setToast(errText(e)))
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      <span className="shop-icon">书</span>
+                      <b>《{b.title}》</b>
+                      <span className="shop-price">{b.borrowed ? "已借出" : "可借"}</span>
+                      <span className="shop-attr">{b.category} · {b.author}</span>
+                    </button>
+                  ))}
+                </div>
+                {libraryPanel.loans.some((l) => l.status === "returned") && (
+                  <>
+                    <div className="phone-card-sub">借阅记录</div>
+                    {libraryPanel.loans.filter((l) => l.status === "returned").slice(0, 5).map((l) => (
+                      <div key={l.id} className="library-loan-row">
+                        <span>
+                          《{l.title}》
+                          <span className="loan-meta">
+                            {" "}{l.borrowDateText} 借 · {l.returnDateText} 还{l.fine > 0 ? ` · 罚款 ¥${l.fine}` : ""}
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                  </>
+                )}
+                <button type="button" className="btn-ghost small" onClick={() => setLibraryPanel(null)}>‹ 关闭</button>
+              </section>
             )}
             {nearby.length > 12 && (
               <button className="expand-btn" onClick={() => setShowAll((v) => !v)}>
@@ -1752,6 +1950,10 @@ export function App() {
               setPhoneOpen(false);
               void openTransport(game.home.homeSceneId);
             }}
+            onGoScene={(sceneId) => {
+              setPhoneOpen(false);
+              void openTransport(sceneId);
+            }}
             onRefresh={refreshGame}
             onToast={setToast}
             onBackToSaves={() => {
@@ -1805,9 +2007,7 @@ export function App() {
                         ? "钱包 ›"
                         : item.target === "chat"
                           ? "微聊 ›"
-                          : item.target === "police"
-                            ? "治安 ›"
-                            : ""}
+                          : ""}
                     </span>
                   </button>
                 ))}
@@ -1822,80 +2022,6 @@ export function App() {
             </div>
           </div>
         )}
-        {game?.player.wantedInfo.policeVisit && !combat && (
-          <div className="police-overlay">
-            <div className="police-card">
-              <div className="police-title">
-                {game.player.wantedInfo.policeVisit.kind === "checkpoint" ? "临检被认出" : "警察上门"}
-              </div>
-              <p>
-                {game.player.wantedInfo.policeVisit.kind === "checkpoint"
-                  ? `在${game.player.wantedInfo.policeVisit.sceneName}，民警核对身份时认出了你。`
-                  : "民警敲响了门，亮明证件要带你回去配合调查。"}
-                当前{game.player.wantedInfo.label}（通缉点 {game.player.wantedInfo.points}）。
-              </p>
-              <p className="police-sub">配合：拘留罚款照常结算。自首减免只在派出所主动投案时有效。拒捕：进回合制战斗，胜逃脱加重通缉、败逮捕加刑。躲藏：敏捷判定，成功暂避。</p>
-              <div className="life-btn-row">
-                <button className="btn-gold" disabled={busy} onClick={() => void respondPolice("comply")}>配合调查</button>
-                <button className="btn-ghost" disabled={busy} onClick={() => void respondPolice("hide")}>躲起来</button>
-                <button className="btn-ghost danger" disabled={busy} onClick={() => void respondPolice("resist")}>拒捕</button>
-              </div>
-            </div>
-          </div>
-        )}
-        {policeResult && (
-          <div className="police-overlay">
-            <div className="police-card">
-              <div className="police-title">治安结算</div>
-              {policeResult.split("\n").filter(Boolean).map((line, i) => (
-                <p key={i}>{line}</p>
-              ))}
-              <div className="life-btn-row">
-                <button className="btn-gold" onClick={() => setPoliceResult(null)}>知道了</button>
-              </div>
-            </div>
-          </div>
-        )}
-        {combat && (
-          <CombatStage combat={combat} busy={busy} onAction={(a, t) => void doCombatAction(a, t)} onClose={() => void closeCombat()} />
-        )}
-        {game?.player.wantedInfo.policeVisit && !combat && (
-        <div className="police-overlay">
-          <div className="police-card">
-            <div className="police-title">
-              {game.player.wantedInfo.policeVisit.kind === "checkpoint" ? "临检被认出" : "警察上门"}
-            </div>
-            <p>
-              {game.player.wantedInfo.policeVisit.kind === "checkpoint"
-                ? `在${game.player.wantedInfo.policeVisit.sceneName}，民警核对身份时认出了你。`
-                : "民警敲响了门，亮明证件要带你回去配合调查。"}
-              当前{game.player.wantedInfo.label}（通缉点 {game.player.wantedInfo.points}）。
-            </p>
-            <p className="police-sub">配合：拘留罚款照常结算。自首减免只在派出所主动投案时有效。拒捕：进回合制战斗，胜逃脱加重通缉、败逮捕加刑。躲藏：敏捷判定，成功暂避。</p>
-            <div className="life-btn-row">
-              <button className="btn-gold" disabled={busy} onClick={() => void respondPolice("comply")}>配合调查</button>
-              <button className="btn-ghost" disabled={busy} onClick={() => void respondPolice("hide")}>躲起来</button>
-              <button className="btn-ghost danger" disabled={busy} onClick={() => void respondPolice("resist")}>拒捕</button>
-            </div>
-          </div>
-        </div>
-        )}
-        {policeResult && (
-        <div className="police-overlay">
-          <div className="police-card">
-            <div className="police-title">治安结算</div>
-            {policeResult.split("\n").filter(Boolean).map((line, i) => (
-              <p key={i}>{line}</p>
-            ))}
-            <div className="life-btn-row">
-              <button className="btn-gold" onClick={() => setPoliceResult(null)}>知道了</button>
-            </div>
-          </div>
-        </div>
-        )}
-        {combat && (
-        <CombatStage combat={combat} busy={busy} onAction={(a, t) => void doCombatAction(a, t)} onClose={() => void closeCombat()} />
-      )}
       {toast && <div className="toast">{toast}</div>}
       </div>
     );
@@ -1924,7 +2050,14 @@ export function App() {
   const showCardNow = !!card && stageDone;
   const showInputDock = !livePending && stageDone && !card;
   const shownText = play && currentSeg ? currentSeg.text.slice(0, play.chars) : "";
-  const nameLabel = speaker === "npc" ? story.npc.name : speaker === "player" ? "你" : "旁白";
+  const nameLabel =
+    speaker === "npc"
+      ? story.npc.name
+      : speaker === "player"
+        ? "你"
+        : speaker === "other"
+          ? (currentSeg?.speakerName ?? "旁白")
+          : "旁白";
   const introText = `${story.location.sceneName} · ${story.location.anchorName}。${story.npc.name}（${story.npc.title}）就在你面前。写下你想说的话，或者想做的事…`;
 
   return (
@@ -2089,11 +2222,25 @@ export function App() {
 
           {showInputDock && (
             <>
+              {suggestions.length > 0 && (
+                <div className="suggestion-row" aria-label="下一步建议（点选填入输入框）">
+                  {suggestions.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      className="suggestion-chip"
+                      onClick={() => setInput(s)}
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="input-row">
                 <input
                   value={input}
-                  placeholder="说点什么…"
-                  onChange={(e) => setInput(e.target.value.slice(0, 500))}
+                  placeholder="说点什么…（写下你的意图，剧情来演绎）"
+                  onChange={(e) => setInput(e.target.value.slice(0, 1000))}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy) {
                       e.preventDefault();
@@ -2122,9 +2269,6 @@ export function App() {
 
       {apiOpen && <ApiSheet initial={apiCfg} onSave={saveApiCfgAndClose} onClose={() => setApiOpen(false)} />}
       {historyOpen && <HistorySheet turns={turns} onClose={() => setHistoryOpen(false)} />}
-      {combat && (
-        <CombatStage combat={combat} busy={busy} onAction={(a, t) => void doCombatAction(a, t)} onClose={() => void closeCombat()} />
-      )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );

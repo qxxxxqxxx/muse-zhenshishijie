@@ -5,6 +5,8 @@
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, type ApiResponse } from "../api";
+import { callCustomAi } from "../directAi";
+import { loadApiConfig } from "../storage";
 import { backdropOf } from "../backdrops";
 import { NeedBar, fmtClockOfDay, fmtDateOfDay, fmtMinute, glowClass, initialOf, paletteClass } from "../life";
 import { clearImageCache, imageCacheStats, useAssetImage } from "../imageCache";
@@ -135,17 +137,19 @@ export interface PhoneShellProps {
   saveId: number;
   game: GameView;
   onClose: () => void;
-  /** 状态变更后统一刷新（getGameState + getScenePeople + listTravelOptions） */
+  /** 状态变更后统一刷新（getGameState + getScenePeople + getSceneActions） */
   onRefresh: () => Promise<void>;
   onToast: (text: string) => void;
   onBackToSaves: () => void;
   onOpenApiSettings: () => void;
   /** 回家：关手机弹交通选择（步行/公交/打车/自有车辆） */
   onGoHome?: () => void;
+  /** 行踪地点前往：关手机弹交通选择（复用回家交通弹窗） */
+  onGoScene?: (sceneId: string) => void;
   apiEnabled: boolean;
 }
 
-export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToast, onBackToSaves, onOpenApiSettings, apiEnabled, notificationsUnread = 0, onGoHome }: PhoneShellProps) {
+export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToast, onBackToSaves, onOpenApiSettings, apiEnabled, notificationsUnread = 0, onGoHome, onGoScene }: PhoneShellProps) {
   const [app, setApp] = useState<AppKey | null>(initialApp ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -326,20 +330,10 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
     act(async () => (await api.equipItem({ saveId, inventoryId })).message);
   const unequipItem = (slot: string) =>
     act(async () =>
-      (await api.unequipItem({ saveId, slot: slot as "head" | "torso" | "legs" | "feet" | "weapon" | "accessory" })).message,
+      (await api.unequipItem({ saveId, slot: slot as "head" | "torso" | "legs" | "feet" | "accessory" })).message,
     );
   const repairEquipment = (inventoryId: number) =>
     act(async () => (await api.repairEquipment({ saveId, inventoryId })).message);
-  const pickupItem = () =>
-    act(async () => {
-      const res = await api.pickupItem({ saveId });
-      return [res.message, ...res.notifications].join("；");
-    });
-  const stealEquipment = () =>
-    act(async () => {
-      const res = await api.stealEquipment({ saveId });
-      return [res.message, res.policeNote, ...res.notifications].join("；");
-    });
   const exercise = () =>
     act(async () => {
       const res = await api.exercise({ saveId });
@@ -467,6 +461,29 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
         { id: sent.messageId, role: "player" as const, text, minute: p.gameMinute, timeText: p.timeText, spriteId: "" },
       ]);
       setChatTyping(true);
+      // Wave47 微聊补直连：自有 API 优先认领（key 只存 localStorage），失败交回 Muse 队列兜底，不连点重试
+      void (async () => {
+        const cfg = loadApiConfig();
+        if (!cfg.enabled || !cfg.apiKey.trim() || !cfg.baseUrl.trim() || !cfg.model.trim()) return;
+        try {
+          const job = await api.claimAiJob({ requestId: sent.requestId });
+          if (!job.available || job.requestId === null || !job.idempotencyKey) return;
+          try {
+            const result = await callCustomAi(cfg, job.payload, job.instructions ?? "", 600);
+            const sub = await api.submitAiResult({
+              requestId: job.requestId,
+              idempotencyKey: job.idempotencyKey,
+              result,
+            });
+            if (!sub.accepted && sub.error) onToast(`自有 API 微聊未通过校验，已交回 Muse：${sub.error}`);
+          } catch (e) {
+            await api.releaseAiJob({ requestId: job.requestId, idempotencyKey: job.idempotencyKey }).catch(() => undefined);
+            onToast(`自有 API 微聊失败，已交回 Muse 队列：${errText(e)}`);
+          }
+        } catch {
+          /* 认领失败（可能已被 Muse 钩子认领）则不影响轮询 */
+        }
+      })();
       const deadline = Date.now() + 60_000;
       chatPollRef.current = window.setInterval(() => {
         void (async () => {
@@ -539,14 +556,13 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
 
         {!app && (
           <main className="phone-home">
-            {(p.hungry || p.exhausted || game.billsSummary.unpaidCount > 0 || p.wanted) && (
+            {(p.hungry || p.exhausted || game.billsSummary.unpaidCount > 0) && (
               <div className="phone-alerts">
                 {p.hungry && <span className="res-chip warn">饿了 · 饱食 {p.satiety}</span>}
                 {p.exhausted && <span className="res-chip warn">很困 · 精力 {p.energy}</span>}
                 {game.billsSummary.unpaidCount > 0 && (
                   <span className="res-chip warn">有 {game.billsSummary.unpaidCount} 张账单未缴</span>
                 )}
-                {p.wanted && <span className="res-chip warn">被通缉</span>}
               </div>
             )}
             <div
@@ -638,29 +654,6 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                   <button className="btn-ghost small" onClick={() => setApp("hero")}>换形象</button>
                 </div>
               </div>
-              {p.wanted && (
-                <div className="wanted-banner">
-                  {p.wantedInfo.label}（{p.wantedInfo.level} 级 · 通缉点 {p.wantedInfo.points} · 已破未捕 {p.wantedInfo.caseCount} 案
-                  {p.wantedInfo.escapes > 0 ? ` · 拒捕逃脱 ${p.wantedInfo.escapes} 次` : ""}）
-                  <div className="phone-card-sub">去自首，拘留与罚款减免 40%；躲藏只能降热度，通缉不会消失。</div>
-                  <div className="life-btn-row">
-                    <button
-                      className="btn-gold"
-                      disabled={busy || p.currentSceneType !== "government"}
-                      onClick={() => act(async () => (await api.surrender({ saveId })).message)}
-                    >
-                      {p.currentSceneType === "government" ? "自首（减免 40%）" : "去自首"}
-                    </button>
-                  </div>
-                </div>
-              )}
-              {p.wantedInfo.record && p.wantedInfo.record.count > 0 && (
-                <div className="phone-card-sub">
-                  案底 {p.wantedInfo.record.count} 次 · 累计拘留 {p.wantedInfo.record.totalDays} 天 · 罚款 ¥{p.wantedInfo.record.totalFine}
-                  {p.wantedInfo.record.labels.length > 0 ? ` · ${p.wantedInfo.record.labels.join("、")}` : ""}
-                  （影响求职面试与创业证照费）
-                </div>
-              )}
               <div className="phone-card-sub">
                 {p.currentSceneName} · 现金 ¥{p.money} · 声誉 {p.reputation}
                 {p.hungry ? " · 饿了" : ""}
@@ -669,8 +662,6 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               <HudBar money={p.money} health={p.health} energy={p.energy} satiety={p.satiety} mood={p.mood} />
               <div className="stat-grid">
                 <span>伤势 {p.injuries.length > 0 ? p.injuries.join("、") : "无"}</span>
-                <span>攻击 {p.attack}</span>
-                <span>防御 {p.defense}</span>
               </div>
               <div className="life-btn-row">
                 {game.home.hasHome ? (
@@ -729,9 +720,9 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                     <div className="hud-tip" role="status">
                       <b>{s.label} {s.effective}（基础 {s.base}{s.bonus ? ` · 装备 ${s.bonus > 0 ? "+" : ""}${s.bonus}` : ""}）</b>
                       <span>{({
-                        strength: "影响攻击伤害、负重与体力活效率。打架、搬运、锻炼可提升。",
-                        agility: "影响先手、闪避与步行速度。跑动、战斗可提升。",
-                        physique: "影响生命上限、抗伤与恢复。锻炼、规律作息可提升。",
+                        strength: "影响负重与体力活效率。搬运、锻炼可提升。",
+                        agility: "影响步行速度与行动效率。跑动、锻炼可提升。",
+                        physique: "影响生命上限与恢复。锻炼、规律作息可提升。",
                         charm: "影响社交好感、面试与谈判成功率。社交、打扮可提升。",
                         intelligence: "影响学习速度、工作效率与创业决策。读书、上课可提升。",
                       } as Record<string, string>)[s.key] ?? ""} 经验 {s.exp}/{s.expNext}。</span>
@@ -741,10 +732,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
               ))}
               {equipment && (
                 <div className="stat-grid">
-                  <span>攻击 {equipment.status.derived.attack}</span>
-                  <span>防御 {equipment.status.derived.defense}</span>
                   <span>生命上限 {equipment.status.derived.maxHp}</span>
-                  <span>先手 {equipment.status.derived.initiative}</span>
                   <span>负重 {equipment.status.derived.carryKg}kg</span>
                   <span>社交 {equipment.status.derived.socialBonus >= 0 ? "+" : ""}{equipment.status.derived.socialBonus}</span>
                 </div>
@@ -802,7 +790,6 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                             <b>
                               {b.name}
                               {b.equipped ? "（已穿）" : ""}
-                              {b.contraband ? " · 违禁品" : ""}
                             </b>
                             <em>
                               {b.bonusText} · 耐久 {b.durability}/{b.durabilityMax}
@@ -825,32 +812,12 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                   )}
                 </div>
               ))}
-              {equipment?.pickup.available && (
-                <>
-                  <div className="phone-card-sub">{equipment.pickup.hint}</div>
-                  <div className="life-btn-row">
-                    <button className="btn-gold" disabled={busy} onClick={pickupItem}>
-                      翻找拾取
-                    </button>
-                  </div>
-                </>
-              )}
-              {equipment?.steal.available && (
-                <>
-                  <div className="phone-card-sub">{equipment.steal.hint}</div>
-                  <div className="life-btn-row">
-                    <button className="btn-ghost" disabled={busy} onClick={stealEquipment}>
-                      偷一件衣物装备
-                    </button>
-                  </div>
-                </>
-              )}
             </section>
 
             </>)}
 
             {statusTab === "life" && (<><section className="phone-card">
-              <div className="phone-card-title">吃饭（背包食物；买吃的找店员点餐）</div>
+              <div className="phone-card-title">吃饭（背包食物；买吃的用场景里的购物/点餐按钮）</div>
               {!meals && <div className="empty-state">载入中…</div>}
               {meals && meals.meals.length === 0 && (
                 <div className="empty-state">暂无食物</div>
@@ -880,7 +847,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                   </button>
                 ))}
               </div>
-              <div className="phone-card-sub">等待会消耗饱食与精力，跨过午夜会结算账单与治安。</div>
+              <div className="phone-card-sub">等待会消耗饱食与精力，跨过午夜会结算账单。</div>
             </section>
 
             <section className="phone-card">
@@ -964,13 +931,53 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                     {npcDetail.nowSceneName && <span>现在可能在：{npcDetail.nowSceneName}</span>}
                   </div>
                 </section>
+                {npcDetail.plot && (
+                  <section className="phone-card plot-panel">
+                    <div className="phone-card-title">她的故事 · {npcDetail.plot.stageTitle}</div>
+                    <div className="phone-card-sub">{npcDetail.plot.clue}</div>
+                    {npcDetail.plot.pendingChoice && (
+                      <>
+                        <div className="phone-card-sub">{npcDetail.plot.pendingChoice.prompt}</div>
+                        <div className="life-btn-row">
+                          {npcDetail.plot.pendingChoice.options.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className="btn-gold small"
+                              disabled={busy}
+                              onClick={() => {
+                                void act(async () => {
+                                  const r = await api.confirmPlotChoice({
+                                    saveId, npcId: npcDetail.npcId, optionId: opt.id,
+                                  });
+                                  const fresh = await api.getNpcDetail({ saveId, npcId: npcDetail.npcId });
+                                  setNpcDetail(fresh);
+                                  return r.message;
+                                });
+                              }}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </section>
+                )}
                 <section className="phone-card">
-                  <div className="phone-card-title">作息</div>
-                  {npcDetail.schedule.map((s, i) => (
-                    <div key={i} className="meal-row">
-                      <span className="meal-info"><b>{s.timeLabel}</b></span>
-                      <span>{s.sceneName}</span>
-                    </div>
+                  <div className="phone-card-title">{npcDetail.trajectory ? "今日行踪" : "线索"}</div>
+                  {npcDetail.trajectory?.map((row, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      className={`trajectory-row${row.current ? " current" : ""}`}
+                      disabled={busy}
+                      onClick={() => onGoScene?.(row.sceneId)}
+                    >
+                      <span className="trajectory-time">{row.fromLabel}-{row.toLabel}</span>
+                      <span className="trajectory-place">{row.sceneName}{row.current ? "（现在）" : ""}</span>
+                      <span className="trajectory-go">前往 ›</span>
+                    </button>
                   ))}
                   {npcDetail.hangouts.length > 0 && (
                     <div className="phone-card-sub">常去：{npcDetail.hangouts.join("、")}</div>
@@ -1071,7 +1078,7 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
             {wallet && (
               <>
                 <section className="phone-card">
-                  <div className="phone-card-title">现金 ¥{wallet.money}</div>
+                  <div className="phone-card-title">现金 ¥{wallet.money} · 银行存款 ¥{wallet.bankBalance}</div>
                   <div className="phone-card-sub">
                     下一账期：{fmtDateOfDay(game.billsSummary.nextDueDay)} · 约 ¥{game.billsSummary.nextDueAmount}
                     {game.billsSummary.unpaidCount > 0 ? ` · ${game.billsSummary.unpaidCount} 张未缴` : ""}
@@ -1557,6 +1564,26 @@ export function PhoneShell({ initialApp, saveId, game, onClose, onRefresh, onToa
                     {game.settings.adultMode ? "关闭成人模式" : "开启成人模式"}
                   </button>
                 )}
+              </div>
+              <div className="phone-card-sub">
+                测试剧情{game.settings.plotTestEnabled ? "已开启" : "已关闭"}：剧情框架验证用（林晓雨一条非成人向测试剧情），正式剧情内容后置。
+              </div>
+              <div className="life-btn-row">
+                <button
+                  className="btn-ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    void act(async () => {
+                      const res = await api.updateSettings({
+                        saveId, plotTestEnabled: !game.settings.plotTestEnabled,
+                      });
+                      await onRefresh();
+                      return res.settings.plotTestEnabled ? "测试剧情已开启" : "测试剧情已关闭";
+                    });
+                  }}
+                >
+                  {game.settings.plotTestEnabled ? "关闭测试剧情" : "开启测试剧情"}
+                </button>
               </div>
             </section>
             <section className="phone-card">

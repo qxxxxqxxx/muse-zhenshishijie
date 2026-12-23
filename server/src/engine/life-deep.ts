@@ -4,17 +4,20 @@
  * 关系里程碑（好感阶段/生日/送礼）、长期目标、节日日历。
  * actions 只做落库；不做奇遇/熟悉度玩法，关系只对已认识 NPC。
  */
-import { breadcrumbOf, placeChildren, type PlaceNode } from "../content/places.ts";
+import { breadcrumbOf } from "../content/places.ts";
 import { monthlyPaymentFor } from "./transport.ts";
 import {
   COMPOUNDS,
   DISTRICT_NAMES,
   TIER_LABEL,
+  buildingInteriorsOf,
   compoundTierOf,
+  doorNameOf,
   type CompoundTier,
 } from "./rent.ts";
 import { mix32, seededRandom } from "./rng.ts";
 import { dateOfDayIndex } from "./time.ts";
+import { npcDefOf } from "../content/npc-roster.ts";
 
 // ---------------------------------------------------------------------------
 // 日历与节日：第 1 天 = 2026/06/01（周一，用户定版），真实历法；
@@ -137,7 +140,6 @@ const TIER_PRICE_FACTOR: Record<CompoundTier, number> = {
   luxury: 1.8, modern: 1.2, old: 0.85, county: 0.9, township: 0.8, village: 0.6,
 };
 
-export const MORTGAGE_MONTHS_OPTIONS = [60, 120, 240] as const;
 export const MORTGAGE_ANNUAL_RATE = 5;
 export const MORTGAGE_DOWN_RATIO = 0.3;
 export const HOUSE_SELL_FEE_RATIO = 0.02;
@@ -168,18 +170,6 @@ export interface HouseListing {
   utilitiesMonthly: number;
 }
 
-function doorsOf(compound: PlaceNode): PlaceNode[] {
-  const out: PlaceNode[] = [];
-  const walk = (n: PlaceNode) => {
-    for (const c of placeChildren(n.id)) {
-      if (c.type === "household_door" && c.sceneId) out.push(c);
-      else walk(c);
-    }
-  };
-  walk(compound);
-  return out;
-}
-
 export const housePeriodOf = (day: number): number => Math.floor(day / 30);
 
 /** 全市在售房源（每小区 1–2 套，种子确定性，每 30 天刷新） */
@@ -187,7 +177,7 @@ export function housesForSale(seed: string, day: number): HouseListing[] {
   const period = housePeriodOf(day);
   const out: HouseListing[] = [];
   for (const compound of COMPOUNDS) {
-    const doors = doorsOf(compound);
+    const doors = buildingInteriorsOf(compound);
     if (doors.length === 0) continue;
     const tier = compoundTierOf(compound);
     const count = 1 + (mix32(seed, "house-count", compound.id, period) % 2);
@@ -209,7 +199,7 @@ export function housesForSale(seed: string, day: number): HouseListing[] {
         tier,
         tierLabel: TIER_LABEL[tier],
         doorSceneId: door.sceneId!,
-        doorName: door.name,
+        doorName: doorNameOf(door, tier, r),
         route: breadcrumbOf(door.id).filter((n) => n.level >= 2).map((n) => n.name),
         layout: spec.layout,
         area,
@@ -422,9 +412,15 @@ export function milestoneEvent(
   }
 }
 
-/** NPC 生日（一年中的第几天，种子确定性） */
-export const birthdayDayOfYear = (seed: string, npcId: string): number =>
-  mix32(seed, "birthday", npcId) % 365;
+/** NPC 生日（一年中的第几天；Wave45 名单内读配置表 birthday，名单外种子确定性） */
+export const birthdayDayOfYear = (seed: string, npcId: string): number => {
+  const def = npcDefOf(npcId);
+  if (def) {
+    const [month, date] = def.birthday.split("-").map(Number);
+    return MONTH_DAYS.slice(0, (month ?? 1) - 1).reduce((a, b) => a + b, 0) + (date ?? 1) - 1;
+  }
+  return mix32(seed, "birthday", npcId) % 365;
+};
 
 export function daysUntilBirthday(seed: string, npcId: string, day: number): number {
   const b = birthdayDayOfYear(seed, npcId);
@@ -456,9 +452,11 @@ export const GIFTS: GiftDef[] = [
 
 export const giftOf = (id: string): GiftDef | null => GIFTS.find((g) => g.id === id) ?? null;
 
-/** NPC 偏好礼物类别（种子确定性，送对了翻倍） */
+/** NPC 偏好礼物类别（重点读配置表 giftPref；普通人不设字段，沿用种子派生不新增好感触发） */
 export function favoriteGiftCategory(seed: string, npcId: string): GiftDef["category"] {
   const cats: GiftDef["category"][] = ["flower", "book", "snack", "perfume", "watch", "toy", "tea", "game"];
+  const pref = npcDefOf(npcId)?.giftPref;
+  if (pref && (cats as string[]).includes(pref)) return pref as GiftDef["category"];
   return cats[mix32(seed, "gift-fav", npcId) % cats.length]!;
 }
 

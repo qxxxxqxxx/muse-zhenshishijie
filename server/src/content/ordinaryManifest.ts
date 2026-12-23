@@ -830,4 +830,3 @@ export const ORDINARY_ASSET_MANIFEST: Record<string, OrdinaryAssetManifestEntry>
   "ordinary_m_60plus_36": { key: "ordinary_m_60plus_36", version: 1, sha256: "e517b54e5cffbd5cb56c5873d14bffd210f21c28881f37ec77a56de3eaedc0c4", width: 576, height: 1024, bytes: 244391, mime: "image/png", source: "muse", label: "男·60plus" },
 };
 
-export const ORDINARY_ASSET_COUNT = Object.keys(ORDINARY_ASSET_MANIFEST).length;

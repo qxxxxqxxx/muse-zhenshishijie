@@ -1,7 +1,7 @@
 // 临江日常 · 服务端 actions（Muse 空间形态：React 页面 ↔ actions ↔ SQLite/Drizzle）
 //
 // 分工（结构保证）：
-// - 规则引擎（server/src/engine/story）负责判定、掷骰、数值、位置、记忆事实、治安；
+// - 规则引擎（server/src/engine/story）负责判定、掷骰、数值、位置、记忆事实；
 // - AI 只做两件事：① 结算后把本回合写成 Galgame 分页文字（narration / purpose=story_turn）；
 //   ② 可选写一句 ≤60 字的记忆短句（必须通过事实校验）。AI 不能改任何数值或状态。
 // - AI 接入只用固定三接口：enqueue（内部入队）/ getPendingAiRequests（Muse 轮询认领）/ submitAiResult（Muse 写回）。
@@ -12,7 +12,7 @@ import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk"
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import * as schema from "./schema.ts";
 import { Rng, mix32, seededRandom } from "./engine/rng.ts";
-import { dayIndex, formatDate, formatDayTime, isWeekend, minuteOfDay } from "./engine/time.ts";
+import { dayIndex, formatDate, formatDayTime, isWeekend, minuteOfDay, weekdayOf } from "./engine/time.ts";
 import { ANCHORS, SCENES } from "./content/world.ts";
 import { ITEMS, WORK_ITEMS } from "./content/items.ts";
 import {
@@ -59,7 +59,6 @@ import { BILL_LABELS, PLAYER_HOME_SCENE_ID, STARTING_MONEY, WAIT_OPTIONS } from 
 import { normalizeEquipmentFlags, normalizeLegacyPlayer } from "./engine/compat.ts";
 import {
   STAT_KEYS,
-  npcStatsOf,
   STAT_LABELS,
   addStatExp,
   derivedOf,
@@ -77,39 +76,31 @@ import {
   type EquipSlot,
 } from "./content/equipment.ts";
 import {
-  PICKUP_SCENE_TYPES,
   canRepairAt,
   effectiveStats,
   equipmentStockAt,
   exerciseAt,
-  pickupLootAt,
   repairCost,
   shopKindsAtScene,
-  stealLootAt,
-  stealWitnessCount,
   summarizeEquipment,
   type EquippedInstance,
 } from "./engine/equipment.ts";
 import { foodOf, foodsAtScene } from "./content/food.ts";
-import { ACCESS_RULES, PASS_SCOPE_LABELS, checkAccess, passKey, type PassScope } from "./content/access.ts";
-import { categoryOfSkill, categoryOfTitle } from "./content/interactions.ts";
+import { ACCESS_RULES, PASS_SCOPE_LABELS, checkAccess, passKey, placeIdOfScene, type PassScope } from "./content/access.ts";
+import { LEGACY_SYSTEM_FLAG_KEYS, WORLD_VERSION, migratePlayerFlags, needsWorldMigration, npcIdsToClear, remapSceneIdsDeep, stripLegacySystemFlags } from "./engine/migrate.ts";
 import {
-  COMBAT_SKILLS,
-  combatRound,
-  createCombat,
   injuryAfterDay,
-  injuryGradeOf,
   isHospitalSceneType,
-  makeInjury,
-  mergeInjury,
-  normalizeCombatState,
   normalizeInjury,
-  playerOf,
-  type CombatActionKind,
-  type CombatKind,
-  type CombatState,
   type InjuryState,
-} from "./engine/combat.ts";
+} from "./engine/health.ts";
+import {
+  assertSceneFunction,
+  sceneFunctionGate,
+  sceneFunctionKinds,
+  sceneFunctionsOf,
+  type SceneFunctionKind,
+} from "./engine/scene-actions.ts";
 import {
   applySleepRecovery,
   applyTimeDecay,
@@ -139,7 +130,24 @@ import {
   type LeaseState,
   type RentalListing,
 } from "./engine/rent.ts";
-import { getDistrictIndex, getScenePresence, glowOf, scheduledSceneOf } from "./engine/npc/presence.ts";
+import { getScenePresence, glowOf, makePresencePerson } from "./engine/npc/presence.ts";
+import { isRosterOrDerivedNpcId, mergedBlockAt, npcDefOf, trajectoryViewOf } from "./content/npc-roster.ts";
+import { plotDefFor, TEST_PLOT_NPC_ID } from "./content/plots.ts";
+import {
+  confirmPlotChoice as confirmPlotChoiceRule,
+  currentOverrideOf,
+  evaluatePlotTrigger,
+  initialPlotState,
+  normalizePlotState,
+  plotBriefOf,
+  plotViewOf,
+  vehicleTierOf,
+  type PlotAdvanceResult,
+  type PlotDef,
+  type PlotEvalContext,
+  type PlotState,
+  type PlotTriggerOn,
+} from "./engine/plot.ts";
 import {
   FURNITURE_ITEMS,
   GIFTS,
@@ -168,11 +176,10 @@ import {
   type OwnedHomeState,
   type RelationStage,
 } from "./engine/life-deep.ts";
-import { districtLabel, travelOptionsFrom, walkMinutes } from "./engine/movement.ts";
+import { districtLabel, walkMinutes } from "./engine/movement.ts";
 import { buildExportSummary } from "./engine/settings.ts";
-import { DISTRICTS, MAP_LANDMARKS, MAP_TILE_COUNT, districtOf, hotspotsOf, sceneCountOf } from "./content/map.ts";
 import {
-  WORLD_NODE_ID, breadcrumbOf, layoutOf, nodeOfScene, placeChildren, placeNode, uniformDisplayCoords,
+  WORLD_NODE_ID, breadcrumbOf, layoutOf, nodeOfScene, placeChildren, placeNode, resolveSceneAlias,
 } from "./content/places.ts";
 import { SEED_ASSETS } from "./content/seedAssets.ts";
 import { MAP_ASSET_MANIFEST, mapAssetFallbackKeysForNode, mapAssetKeyForNode, mapAssetKeysForNode, mapCategoryOf } from "./content/mapAssets.ts";
@@ -228,57 +235,45 @@ import {
 } from "./engine/story/aiTurn.ts";
 import {
   buildOfflineFreePages,
-  HARD_VERBS,
   memoryKindOfSocial,
   sanitizeSocial,
   SOFT_KIND_LABEL,
   validateFreeTurnResult,
-  type HardProposal,
 } from "./engine/story/freeform.ts";
 import { formatMemoriesForPrompt, validateMemorySentence } from "./engine/story/memory.ts";
 import {
-  buildChatInstructions,
   CHAT_PLAYER_TEXT_MAX,
   CHAT_REPLY_MAX_CHARS,
   CHAT_REPLY_TIMEOUT_SEC,
+  chatMemoryText,
   templateChatReply,
   validateChatReplyResult,
 } from "./engine/chat.ts";
 import {
-  runDueFollowUps,
-  scheduleCrimeFollowUps,
-  type CrimeFollowUp,
-} from "./engine/story/followups.ts";
+  BANK_ANNUAL_RATE,
+  LIBRARY_BOOKS,
+  LIBRARY_FINE_PER_DAY,
+  LIBRARY_LOAN_DAYS,
+  LIBRARY_MAX_ACTIVE,
+  activeLoans,
+  bankDeposit,
+  bankWithdraw,
+  borrowBookRule,
+  normalizeBankState,
+  normalizeLibraryState,
+  overdueFine,
+  returnBookRule,
+  settleBankInterest,
+} from "./engine/bank-library.ts";
 import {
-  advancePoliceDay,
-  assessCrime,
-  DISTRICT_POLICE,
-  getPoliceProfile,
-  type CaseFile,
-  type CaseStatus,
-  type SeverityTier,
-} from "./engine/story/police.ts";
-import {
-  WANTED_LABELS,
-  cameraEvidenceBonus,
-  checkpointToday,
-  computeWanted,
-  detentionPlan,
-  hideChance,
-  isCheckpointScene,
-  isPoliceStationScene,
-  normalizeRecord,
-  normalizeWanted,
-  policeProfileIdOf,
-  policeSquad,
-  policeVisitToday,
-  recordLicenseFactor,
-  witnessSpread,
-  type CriminalRecord,
-  type WantedState,
-} from "./engine/police-arrest.ts";
+  buildChatBrief,
+  buildTavernBrief,
+  characterCardOf,
+  fallbackCardOf,
+  plotStageBriefOf,
+  trajectoryContextOf,
+} from "./engine/story/brief.ts";
 import type {
-  CrimeDraft,
   MemoryRecord,
   NpcRuntime,
   SessionState,
@@ -305,8 +300,6 @@ function randomId(prefix: string): string {
 function tierLabel(tier: string | null | undefined): string {
   return tier ? storyTierLabel(tier) : "直接成功";
 }
-
-const HARD_VERB_SET = new Set<string>(HARD_VERBS);
 
 interface ProposalView {
   text: string;
@@ -415,8 +408,6 @@ async function syncPlayerFromState(ctx: Ctx, saveId: number, state: StoryState):
   if (elapsed > 0) {
     await rolloverIfNeeded(ctx, saveId, player, player.gameMinute, state.minute);
   }
-  // Wave 5：剧情推进时间后处理到期的受害者醒来/被发现后续
-  await runDueFollowUps(ctx, saveId, state.minute);
 }
 
 function npcConditionFlags(state: StoryState, npcId: string): Record<string, unknown> {
@@ -427,9 +418,6 @@ function npcConditionFlags(state: StoryState, npcId: string): Record<string, unk
       loc: npc.loc,
       anchorName: state.anchors[npc.loc]?.name ?? npc.loc,
       conscious: npc.condition.conscious,
-      restrained: npc.condition.restrained,
-      hidden: npc.condition.hidden,
-      wakeAtMinute: npc.condition.wakeAtMinute,
     },
   };
 }
@@ -451,12 +439,7 @@ function summarizeState(state: StoryState) {
       title: n.title,
       loc: n.loc,
       locName: state.anchors[n.loc]?.name ?? "",
-      condition: {
-        conscious: n.condition.conscious,
-        restrained: n.condition.restrained,
-        hidden: n.condition.hidden,
-        wakeAtMinute: n.condition.wakeAtMinute,
-      },
+      condition: { conscious: n.condition.conscious },
     })),
     anchors: Object.values(state.anchors).map((a) => ({
       id: a.id,
@@ -484,18 +467,171 @@ async function loadOwnedSession(
   return { session, state };
 }
 
+type SaveRow = typeof schema.saves.$inferSelect;
+type PlayerRow = typeof schema.players.$inferSelect;
+type BillRow = typeof schema.bills.$inferSelect;
+
 async function loadSaveAndPlayer(ctx: Ctx, saveId: number) {
   const db = ctx.db<typeof schema>();
   const [save] = await db.select().from(schema.saves).where(eq(schema.saves.id, saveId)).limit(1);
   if (!save) throw new Error("存档不存在。");
   const [player] = await db.select().from(schema.players).where(eq(schema.players.saveId, saveId)).limit(1);
   if (!player) throw new Error("存档里没有主角数据。");
-  return { save, player };
+  return { save, player: await migrateWorld(ctx, player) };
 }
 
-type SaveRow = typeof schema.saves.$inferSelect;
-type PlayerRow = typeof schema.players.$inferSelect;
-type BillRow = typeof schema.bills.$inferSelect;
+/**
+ * 惰性迁移（worldVersion<3 时读档执行一次，幂等）：
+ * Wave44 地点瘦身：站位/住处/flags 内嵌引用走别名表；scene_states 合并
+ * 去重；日程/记忆/进行中剧情会话现场被删则结束。住房与工作不丢。
+ * Wave49 固定名单：旧生成式 NPC 关系清零（npc_states/messages/
+ * npc_memories/story_sessions+turns/player_schedule/待处理 ai_requests），
+ * 林晓雨/苏晚晴（名单内沿用旧 id）与派生房东/室友/员工保留。
+ * 已是 v2 的存档重跑地点部分为幂等操作，只多做 NPC 清零。
+ */
+async function migrateWorld(ctx: Ctx, player: PlayerRow): Promise<PlayerRow> {
+  const flags = parseJson<Record<string, unknown>>(player.flags, {});
+  if (!needsWorldMigration(flags)) {
+    // Wave46：战斗/通缉等删除系统的遗留 flags 读档清理（幂等）
+    const hasLegacy = LEGACY_SYSTEM_FLAG_KEYS.some((k) => k in flags)
+      || (flags.equipment && typeof flags.equipment === "object"
+        && "weapon" in (flags.equipment as Record<string, unknown>));
+    if (!hasLegacy) return player;
+    const cleaned = stripLegacySystemFlags(flags);
+    const db = ctx.db<typeof schema>();
+    await db.update(schema.players).set({ flags: JSON.stringify(cleaned) }).where(eq(schema.players.id, player.id));
+    return { ...player, flags: JSON.stringify(cleaned) };
+  }
+  const db = ctx.db<typeof schema>();
+  const saveId = player.saveId;
+  const currentSceneId = SCENES[resolveSceneAlias(player.currentSceneId)]
+    ? resolveSceneAlias(player.currentSceneId)
+    : "scene_oldtown_street";
+  const homeSceneId = player.homeSceneId && SCENES[resolveSceneAlias(player.homeSceneId)]
+    ? resolveSceneAlias(player.homeSceneId)
+    : null; // 别名也救不回的死 id 置空，ensureHome 再回填，不留不可达住处
+  const nextFlags = migratePlayerFlags(flags);
+  await db.update(schema.players)
+    .set({ currentSceneId, homeSceneId, flags: JSON.stringify(nextFlags) })
+    .where(eq(schema.players.id, player.id));
+  // scene_states：别名合并去重（visited 取或、lastEnteredAt 取最大）
+  const sceneRows = await db.select().from(schema.sceneStates)
+    .where(eq(schema.sceneStates.saveId, saveId));
+  const merged = new Map<string, { visited: number; unlocked: number; lastEnteredAt: number | null }>();
+  for (const row of sceneRows) {
+    const sceneId = resolveSceneAlias(row.sceneId);
+    if (!SCENES[sceneId]) continue;
+    const prev = merged.get(sceneId);
+    merged.set(sceneId, {
+      visited: Math.max(prev?.visited ?? 0, row.visited),
+      unlocked: Math.max(prev?.unlocked ?? 0, row.unlocked),
+      lastEnteredAt: Math.max(prev?.lastEnteredAt ?? 0, row.lastEnteredAt ?? 0) || null,
+    });
+  }
+  if (sceneRows.length > 0) {
+    await db.delete(schema.sceneStates).where(eq(schema.sceneStates.saveId, saveId));
+    for (const [sceneId, v] of merged) {
+      await db.insert(schema.sceneStates).values({ saveId, sceneId, ...v });
+    }
+  }
+  // player_schedule / npc_memories：sceneId 别名化
+  const scheduleRows = await db.select().from(schema.playerSchedule)
+    .where(eq(schema.playerSchedule.saveId, saveId));
+  for (const row of scheduleRows) {
+    if (row.sceneId && resolveSceneAlias(row.sceneId) !== row.sceneId) {
+      await db.update(schema.playerSchedule)
+        .set({ sceneId: resolveSceneAlias(row.sceneId) })
+        .where(eq(schema.playerSchedule.id, row.id));
+    }
+  }
+  const memoryRows = await db.select().from(schema.npcMemories)
+    .where(eq(schema.npcMemories.saveId, saveId));
+  for (const row of memoryRows) {
+    if (resolveSceneAlias(row.sceneId) !== row.sceneId) {
+      await db.update(schema.npcMemories)
+        .set({ sceneId: resolveSceneAlias(row.sceneId) })
+        .where(eq(schema.npcMemories.id, row.id));
+    }
+  }
+  const npcRows = await db.select().from(schema.npcStates)
+    .where(eq(schema.npcStates.saveId, saveId));
+  for (const row of npcRows) {
+    const rowFlags = parseJson<Record<string, unknown>>(row.flags, {});
+    const remapped = remapSceneIdsDeep(rowFlags);
+    if (JSON.stringify(remapped) !== JSON.stringify(rowFlags)) {
+      await db.update(schema.npcStates)
+        .set({ flags: JSON.stringify(remapped) })
+        .where(eq(schema.npcStates.id, row.id));
+    }
+  }
+  // 进行中的剧情会话：现场场景被瘦身删除 → 结束会话（摘要保留）；其余别名化
+  const sessions = await db.select().from(schema.storySessions)
+    .where(and(eq(schema.storySessions.saveId, saveId), eq(schema.storySessions.status, "open")));
+  for (const session of sessions) {
+    if (resolveSceneAlias(session.sceneId) !== session.sceneId) {
+      await db.update(schema.storySessions)
+        .set({ status: "closed", endedMinute: player.gameMinute, updatedAt: nowMs() })
+        .where(eq(schema.storySessions.id, session.id));
+    }
+  }
+
+  // Wave49 NPC 关系清零：收集各表出现过的旧 npcId，非名单/非派生者全删
+  const [msgRows, sessionRowsAll, schedNpcRows] = await Promise.all([
+    db.select({ npcId: schema.messages.npcId }).from(schema.messages)
+      .where(eq(schema.messages.saveId, saveId)),
+    db.select({ id: schema.storySessions.id, npcId: schema.storySessions.npcId })
+      .from(schema.storySessions).where(eq(schema.storySessions.saveId, saveId)),
+    db.select({ npcId: schema.playerSchedule.npcId }).from(schema.playerSchedule)
+      .where(eq(schema.playerSchedule.saveId, saveId)),
+  ]);
+  const clearIds = npcIdsToClear(
+    [
+      ...npcRows.map((r) => r.npcId),
+      ...memoryRows.map((r) => r.npcId),
+      ...msgRows.map((r) => r.npcId),
+      ...sessionRowsAll.map((r) => r.npcId),
+      ...schedNpcRows.map((r) => r.npcId ?? ""),
+    ],
+    isRosterOrDerivedNpcId,
+  );
+  if (clearIds.length > 0) {
+    const clearSet = new Set(clearIds);
+    const deadSessionIds = sessionRowsAll.filter((r) => clearSet.has(r.npcId)).map((r) => r.id);
+    if (deadSessionIds.length > 0) {
+      await db.delete(schema.storyTurns).where(inArray(schema.storyTurns.sessionId, deadSessionIds));
+      await db.delete(schema.storySessions).where(inArray(schema.storySessions.id, deadSessionIds));
+    }
+    await db.delete(schema.npcStates)
+      .where(and(eq(schema.npcStates.saveId, saveId), inArray(schema.npcStates.npcId, clearIds)));
+    await db.delete(schema.messages)
+      .where(and(eq(schema.messages.saveId, saveId), inArray(schema.messages.npcId, clearIds)));
+    await db.delete(schema.npcMemories)
+      .where(and(eq(schema.npcMemories.saveId, saveId), inArray(schema.npcMemories.npcId, clearIds)));
+    await db.delete(schema.playerSchedule)
+      .where(and(eq(schema.playerSchedule.saveId, saveId), inArray(schema.playerSchedule.npcId, clearIds)));
+    // 待处理 AI 请求 payload 里带旧 npcId 的一并作废，避免回填到已删关系
+    const pendingAi = await db.select({ id: schema.aiRequests.id, payload: schema.aiRequests.payload })
+      .from(schema.aiRequests)
+      .where(and(
+        eq(schema.aiRequests.saveId, saveId),
+        inArray(schema.aiRequests.status, ["pending", "claimed"]),
+      ));
+    const deadAiIds = pendingAi
+      .filter((r) => clearIds.some((id) => r.payload.includes(id)))
+      .map((r) => r.id);
+    if (deadAiIds.length > 0) {
+      await db.delete(schema.aiRequests).where(inArray(schema.aiRequests.id, deadAiIds));
+    }
+  }
+  await db.insert(schema.eventLog).values({
+    saveId, gameMinute: player.gameMinute, type: "world_migration",
+    text: "城市已整理更新：你所在位置、住处与工作地点已自动迁移；旧住户大多搬走，固定名单的新邻居们已入住。",
+    dataJson: JSON.stringify({ worldVersion: WORLD_VERSION }),
+  });
+  ctx.invalidateQueries();
+  return { ...player, currentSceneId, homeSceneId, flags: JSON.stringify(nextFlags) };
+}
+
 
 /** 旧存档 home_scene_id 为空时回填玩家住处（Wave 1） */
 async function ensureHome(ctx: Ctx, player: PlayerRow): Promise<PlayerRow> {
@@ -565,289 +701,6 @@ async function notify(ctx: Ctx, saveId: number, kind: string, text: string, targ
   await db.insert(schema.notifications).values({ saveId, kind, target, text });
 }
 
-/** 治安日结一日的落库（settlePoliceDay 与跨天 rollover 共用） */
-async function settlePoliceForDay(ctx: Ctx, save: SaveRow, day: number, logMinute: number) {
-  const db = ctx.db<typeof schema>();
-  const rows = await db
-    .select()
-    .from(schema.policeCases)
-    .where(
-      and(
-        eq(schema.policeCases.saveId, save.id),
-        inArray(schema.policeCases.status, ["registered", "active", "taskforce"]),
-      ),
-    );
-  if (rows.length === 0) return { processed: 0, newlySolved: [] as Array<{ id: string; label: string; note: string }>, notices: [] as string[] };
-  const before = new Map(rows.map((r) => [r.id, r]));
-  const profiles = Object.fromEntries(
-    Object.keys(DISTRICT_POLICE).map((k) => [k, getPoliceProfile(k)]),
-  );
-  // 世界片区 id（downtown/liuxi）映射到警力档案（cbd/liuxicun），监控/警力按真实片区走
-  for (const d of ["downtown", "binjiang", "university", "oldtown", "anping", "linjiangtown", "liuxi"]) {
-    profiles[d] = getPoliceProfile(policeProfileIdOf(d));
-  }
-  const result = advancePoliceDay(rows.map(rowToCaseFile), profiles, save.seed, day);
-  for (const c of result.cases) {
-    const old = before.get(c.id);
-    if (!old) continue;
-    const nextSolvedAt = c.solvedAtMinute ?? null;
-    const changed =
-      old.status !== c.status ||
-      old.accepted !== (c.accepted ? 1 : 0) ||
-      old.evidence !== c.evidence ||
-      old.progress !== c.progress ||
-      old.assignedToday !== (c.assignedToday ? 1 : 0) ||
-      old.lastUpdatedMinute !== c.lastUpdatedMinute ||
-      old.solvedAtMinute !== nextSolvedAt ||
-      old.note !== c.note;
-    if (!changed) continue;
-    await db
-      .update(schema.policeCases)
-      .set({
-        status: c.status,
-        accepted: c.accepted ? 1 : 0,
-        evidence: c.evidence,
-        progress: c.progress,
-        assignedToday: c.assignedToday ? 1 : 0,
-        lastUpdatedMinute: c.lastUpdatedMinute,
-        solvedAtMinute: nextSolvedAt,
-        note: c.note,
-      })
-      .where(eq(schema.policeCases.id, c.id));
-  }
-  // Wave 5：悬案（closed）通知 + 破案通缉标记（本游戏案件嫌疑均指向玩家）
-  const notices = [...result.notices];
-  for (const c of result.cases) {
-    const old = before.get(c.id);
-    if (old && old.status !== "closed" && c.status === "closed") {
-      notices.push(`【警务通报】${c.crime.label} 线索中断，案件暂时搁置（悬案）。`);
-    }
-  }
-  if (result.newlySolved.length > 0) {
-    const [playerRow] = await db.select().from(schema.players).where(eq(schema.players.saveId, save.id)).limit(1);
-    if (playerRow) {
-      const pflags = parseJson<Record<string, unknown>>(playerRow.flags, {});
-      const prev = normalizeWanted(pflags.wanted);
-      const solvedRows = await db
-        .select()
-        .from(schema.policeCases)
-        .where(and(eq(schema.policeCases.saveId, save.id), eq(schema.policeCases.status, "solved")));
-      const wanted = computeWanted(solvedRows, day, prev?.escapes ?? 0, prev?.lastVisitDay ?? -1);
-      if (wanted) pflags.wanted = wanted;
-      else delete pflags.wanted;
-      await db.update(schema.players).set({ flags: JSON.stringify(pflags) }).where(eq(schema.players.id, playerRow.id));
-      notices.push(
-        wanted
-          ? `警方已锁定嫌疑人，你被通缉了（${WANTED_LABELS[wanted.level]}，通缉点 ${wanted.points}）。去派出所自首可减免处罚。`
-          : "警方已锁定嫌疑人。",
-      );
-    }
-  }
-  for (const notice of notices) {
-    await notify(ctx, save.id, "police", notice, "police");
-    await db.insert(schema.eventLog).values({
-      saveId: save.id,
-      gameMinute: logMinute,
-      type: "police_notice",
-      text: notice,
-      dataJson: JSON.stringify({ day }),
-    });
-  }
-  return {
-    processed: result.cases.length,
-    newlySolved: result.newlySolved.map((c) => ({ id: c.id, label: c.crime.label, note: c.note })),
-    notices,
-  };
-}
-
-
-// ---------------------------------------------------------------------------
-// Wave 16 警察上门与逮捕：通缉重算/上门调度/逮捕结算（纯口径在 engine/police-arrest.ts）
-// ---------------------------------------------------------------------------
-
-interface PoliceVisit {
-  kind: "visit" | "checkpoint";
-  day: number;
-  level: number;
-  sceneId: string;
-  sceneName: string;
-}
-
-function normalizePoliceVisit(raw: unknown): PoliceVisit | null {
-  if (!raw || typeof raw !== "object") return null;
-  const v = raw as Record<string, unknown>;
-  if (typeof v.day !== "number") return null;
-  return {
-    kind: v.kind === "checkpoint" ? "checkpoint" : "visit",
-    day: v.day,
-    level: typeof v.level === "number" ? v.level : 1,
-    sceneId: typeof v.sceneId === "string" ? v.sceneId : "",
-    sceneName: typeof v.sceneName === "string" ? v.sceneName : "",
-  };
-}
-
-function wantedView(wanted: WantedState | null, record: CriminalRecord | null, visit: PoliceVisit | null) {
-  return {
-    level: wanted?.level ?? 0,
-    label: WANTED_LABELS[wanted?.level ?? 0] ?? "无通缉",
-    points: wanted?.points ?? 0,
-    caseCount: wanted?.caseIds.length ?? 0,
-    escapes: wanted?.escapes ?? 0,
-    record: record
-      ? { count: record.count, totalDays: record.totalDays, totalFine: record.totalFine, lastDay: record.lastDay, labels: record.labels, minorWarnings: record.minorWarnings }
-      : null,
-    policeVisit: visit
-      ? { kind: visit.kind, day: visit.day, level: visit.level, sceneName: visit.sceneName }
-      : null,
-  };
-}
-
-const wantedShape = z.object({
-  level: z.number(), label: z.string(), points: z.number(), caseCount: z.number(), escapes: z.number(),
-  record: z.object({
-    count: z.number(), totalDays: z.number(), totalFine: z.number(), lastDay: z.number(),
-    labels: z.array(z.string()), minorWarnings: z.number(),
-  }).nullable(),
-  policeVisit: z.object({ kind: z.string(), day: z.number(), level: z.number(), sceneName: z.string() }).nullable(),
-});
-
-/** 每日通缉衰减重算；达阈值且种子命中则排警察上门（pendingVisit，玩家下次打开界面抉择） */
-async function schedulePoliceVisit(ctx: Ctx, save: SaveRow, day: number): Promise<string | null> {
-  const db = ctx.db<typeof schema>();
-  const [playerRow] = await db.select().from(schema.players).where(eq(schema.players.saveId, save.id)).limit(1);
-  if (!playerRow) return null;
-  const flags = parseJson<Record<string, unknown>>(playerRow.flags, {});
-  const prev = normalizeWanted(flags.wanted);
-  const solvedRows = await db
-    .select()
-    .from(schema.policeCases)
-    .where(and(eq(schema.policeCases.saveId, save.id), eq(schema.policeCases.status, "solved")));
-  const wanted = computeWanted(solvedRows, day, prev?.escapes ?? 0, prev?.lastVisitDay ?? -1);
-  let dirty = false;
-  if (wanted) {
-    if (JSON.stringify(flags.wanted) !== JSON.stringify(wanted)) { flags.wanted = wanted; dirty = true; }
-  } else if (flags.wanted) {
-    delete flags.wanted;
-    dirty = true;
-  }
-  let note: string | null = null;
-  if (wanted && !normalizePoliceVisit(flags.policeVisit) && policeVisitToday(save.seed, day, wanted)) {
-    const scene = SCENES[playerRow.currentSceneId];
-    const visit: PoliceVisit = {
-      kind: "visit", day, level: wanted.level,
-      sceneId: playerRow.currentSceneId, sceneName: scene?.name ?? "住处",
-    };
-    flags.policeVisit = visit;
-    dirty = true;
-    note = `【警察上门】民警找上门来了（${WANTED_LABELS[wanted.level]}），配合、拒捕还是躲起来，你得马上拿主意。`;
-    await notify(ctx, save.id, "police", note, "police");
-    await db.insert(schema.eventLog).values({
-      saveId: save.id, gameMinute: day * 1440, type: "police_visit", text: note,
-      dataJson: JSON.stringify({ day, level: wanted.level }),
-    });
-  }
-  if (dirty) {
-    await db.update(schema.players).set({ flags: JSON.stringify(flags) }).where(eq(schema.players.id, playerRow.id));
-  }
-  return note;
-}
-
-interface ArrestSummary {
-  days: number; fine: number; finePaid: number; debt: number;
-  reputationLoss: number; label: string; message: string;
-  gameMinute: number; timeText: string; notifications: string[];
-}
-
-/**
- * 逮捕结算：拘留天数/罚款（不足转债务账单）/声誉/案底/释放到派出所。
- * 时间推进走 commitTimeAdvance：账单照常、工资停发（缺勤不计）、创业员工代管利润减半。
- * 未成年教育训诫不拘留。
- */
-async function arrestSettlement(
-  ctx: Ctx,
-  save: SaveRow,
-  player: PlayerRow,
-  opts: { surrender?: boolean; resisted?: boolean; source: string },
-): Promise<ArrestSummary> {
-  const db = ctx.db<typeof schema>();
-  const day = dayIndex(player.gameMinute);
-  const solvedRows = await db
-    .select()
-    .from(schema.policeCases)
-    .where(and(eq(schema.policeCases.saveId, save.id), eq(schema.policeCases.status, "solved")));
-  const flags = parseJson<Record<string, unknown>>(player.flags, {});
-  const wanted = normalizeWanted(flags.wanted);
-  const totalSeverity = solvedRows.length
-    ? solvedRows.reduce((sum, r) => sum + r.severity, 0)
-    : (wanted?.points ?? 20);
-  const minor = player.age < 18;
-  const plan = detentionPlan(totalSeverity, Math.max(1, solvedRows.length), {
-    surrender: opts.surrender, resisted: opts.resisted, minor,
-  });
-  const finePaid = Math.min(player.money, plan.fine);
-  const debt = plan.fine - finePaid;
-  if (debt > 0) {
-    await db.insert(schema.bills).values({
-      saveId: save.id, kind: "fine", amount: debt, dueGameDay: day + 7, status: "pending", autoPay: 0,
-    });
-  }
-  for (const row of solvedRows) {
-    await db.update(schema.policeCases)
-      .set({ status: "closed", note: minor ? "未成年教育训诫结案" : `已逮捕结案（${plan.label}）` })
-      .where(eq(schema.policeCases.id, row.id));
-  }
-  const prevRecord = normalizeRecord(flags.record);
-  const labels = [...new Set([...(prevRecord?.labels ?? []), ...solvedRows.map((r) => r.label)])].slice(-5);
-  const record: CriminalRecord = minor
-    ? {
-        count: prevRecord?.count ?? 0, totalDays: prevRecord?.totalDays ?? 0,
-        totalFine: (prevRecord?.totalFine ?? 0) + plan.fine, lastDay: day,
-        labels: prevRecord?.labels ?? [], minorWarnings: (prevRecord?.minorWarnings ?? 0) + 1,
-      }
-    : {
-        count: (prevRecord?.count ?? 0) + 1,
-        totalDays: (prevRecord?.totalDays ?? 0) + plan.days,
-        totalFine: (prevRecord?.totalFine ?? 0) + plan.fine,
-        lastDay: day, labels, minorWarnings: prevRecord?.minorWarnings ?? 0,
-      };
-  flags.record = record;
-  delete flags.wanted;
-  delete flags.policeVisit;
-  delete flags.policeCombat;
-  if (plan.days > 0) flags.detainedUntilDay = day + plan.days;
-  const districtId = SCENES[player.currentSceneId]?.districtId ?? "oldtown";
-  const releaseScene =
-    Object.values(SCENES).find((x) => x.type === "government" && x.districtId === districtId) ??
-    Object.values(SCENES).find((x) => x.type === "government");
-  const releaseMinute = plan.days > 0
-    ? Math.max(player.gameMinute + 60, (day + plan.days) * 1440 + 9 * 60)
-    : player.gameMinute + 120;
-  const { player: fresh, rollover } = await commitTimeAdvance(ctx, save.id, player, releaseMinute, {
-    money: player.money - finePaid,
-    reputation: player.reputation - plan.reputationLoss,
-    energy: Math.max(player.energy, 60),
-    satiety: Math.max(player.satiety, 40),
-    mood: clampStat(player.mood - 12),
-    currentSceneId: releaseScene?.id ?? player.currentSceneId,
-    flags: JSON.stringify(flags),
-  });
-  const message = minor
-    ? `民警对你进行了教育训诫，通知了监护人，罚款 ¥${plan.fine}${debt > 0 ? `（现金不够，¥${debt} 转为债务账单，7 天内到钱包补缴）` : ""}，声誉 -${plan.reputationLoss}。未成年不拘留，但再犯就没这么轻了。`
-    : `${opts.surrender ? "自首" : opts.resisted ? "拒捕被制服" : "配合调查"}后${plan.label}：拘留 ${plan.days} 天，罚款 ¥${plan.fine}${debt > 0 ? `（现金不够，¥${debt} 转为债务账单，7 天内到钱包补缴）` : ""}，声誉 -${plan.reputationLoss}，案底已记录。${plan.days > 0 ? `${formatDate(day + plan.days)}上午在${releaseScene?.name ?? "派出所"}释放。拘留期间工资停发、生意由员工代管。` : ""}`;
-  await notify(ctx, save.id, "police", message, "police");
-  await db.insert(schema.eventLog).values({
-    saveId: save.id, gameMinute: fresh.gameMinute, type: "police_arrest", text: message,
-    dataJson: JSON.stringify({ source: opts.source, days: plan.days, fine: plan.fine, debt, surrender: !!opts.surrender, resisted: !!opts.resisted, minor }),
-  });
-  ctx.invalidateQueries();
-  return {
-    days: plan.days, fine: plan.fine, finePaid, debt,
-    reputationLoss: plan.reputationLoss, label: plan.label, message,
-    gameMinute: fresh.gameMinute, timeText: formatDayTime(fresh.gameMinute),
-    notifications: rollover.notifications,
-  };
-}
-
 export interface RolloverResult {
   bills: Array<{ kind: string; amount: number; paid: boolean }>;
   notifications: string[];
@@ -856,7 +709,7 @@ export interface RolloverResult {
 
 /**
  * 跨天统一入口（Wave 1）：每跨过一个 0 点，对每个新 day 依次
- * 生成账期账单并自动扣/逾期 → 逾期声誉罚 → 治安日结 → 清 talkCountToday → 写通知。
+ * 生成账期账单并自动扣/逾期 → 逾期声誉罚 → 清 talkCountToday → 写通知。
  * 调用方须先把 players 的新分钟/数值落库，这里读最新行结算钱与声誉。
  */
 async function rolloverIfNeeded(
@@ -892,7 +745,6 @@ async function rolloverIfNeeded(
       : null;
   let rentDirty = false;
   let evicted = false;
-  const detainedUntilDay = typeof workFlags0.detainedUntilDay === "number" ? workFlags0.detainedUntilDay : -1;
   // Wave 17 生活深化跨天：节日祝福/生日提醒/关系里程碑
   let relStages: Record<string, string> =
     workFlags0.relStages && typeof workFlags0.relStages === "object"
@@ -900,6 +752,9 @@ async function rolloverIfNeeded(
       : {};
   let festivalNotedDay = typeof workFlags0.festivalNotedDay === "number" ? workFlags0.festivalNotedDay : -1;
   let lifeDirty = false;
+  // Wave50 银行存款：跨天利息日结（简单利率，flags.bank，逐日结算后统一回写）
+  let bankState = normalizeBankState(workFlags0.bank);
+  let bankDirty = false;
 
   for (const day of days) {
     const billRows = await db.select().from(schema.bills).where(eq(schema.bills.saveId, saveId));
@@ -961,6 +816,22 @@ async function rolloverIfNeeded(
         out.notifications.push(text);
       }
     };
+
+    // Wave50 银行利息日结：刚过去的一天（day-1）按简单利率计息入账+流水
+    if (bankState.balance > 0 || bankState.interestCarry > 0) {
+      const settled = settleBankInterest(bankState, day - 1);
+      if (settled.interestPaid > 0) {
+        const text = `【银行】活期利息日结入账 ¥${settled.interestPaid}，存款余额 ¥${settled.state.balance}。`;
+        await notify(ctx, saveId, "bank", text, "wallet");
+        await db.insert(schema.eventLog).values({
+          saveId, gameMinute: day * 1440, type: "bank_interest", text,
+          dataJson: JSON.stringify({ day: day - 1, interest: settled.interestPaid, balance: settled.state.balance }),
+        });
+        out.notifications.push(text);
+      }
+      bankState = settled.state;
+      bankDirty = true;
+    }
 
     // 账期账单：老档房租水电话费 / 无房只话费 / 租约水电话费（房租按租约 nextRentDay 另生成）
     const ownedHome = normalizeOwnedHome(workFlags0.ownedHome);
@@ -1065,18 +936,9 @@ async function rolloverIfNeeded(
       await generateBill("insurance", CAR_INSURANCE_MONTHLY);
     }
 
-    // 治安日结
-    const police = await settlePoliceForDay(ctx, save, day, minuteAfter);
-    out.notifications.push(...police.notices);
-    // Wave 16：通缉衰减重算 + 警察上门调度（拘留期间不上门）
-    if (day > detainedUntilDay) {
-      const visitNote = await schedulePoliceVisit(ctx, save, day);
-      if (visitNote) out.notifications.push(visitNote);
-    }
-
     // Wave 14：结算刚过去的一天（prevDay）的全职缺勤与创业日结
     const prevDay = day - 1;
-    if (employment && prevDay > employment.hiredDay && isWorkDay(prevDay) && prevDay > detainedUntilDay) {
+    if (employment && prevDay > employment.hiredDay && isWorkDay(prevDay)) {
       if (employment.lastWorkDay === prevDay) {
         if (employment.absentStreak !== 0) {
           employment = { ...employment, absentStreak: 0 };
@@ -1105,12 +967,8 @@ async function rolloverIfNeeded(
     if (business && prevDay > business.startedDay) {
       const prof = professionOf(business.professionId)!;
       const r0 = businessDaySettlement(save.seed, prevDay, prof, business, skillLevelOf(workSkills, prof.skill));
-      // 拘留期间员工代管：正利润减半，亏损照旧
       const festBonus = Math.round(r0.revenue * (festivalWageFactor(prevDay) - 1) * 0.5);
-      const r1 = festBonus > 0 ? { ...r0, revenue: r0.revenue + festBonus, profit: r0.profit + festBonus } : r0;
-      const r = prevDay <= detainedUntilDay && r1.profit > 0
-        ? { ...r1, profit: Math.floor(r1.profit / 2) }
-        : r1;
+      const r = festBonus > 0 ? { ...r0, revenue: r0.revenue + festBonus, profit: r0.profit + festBonus } : r0;
       money += r.profit;
       business = {
         ...business,
@@ -1222,7 +1080,7 @@ async function rolloverIfNeeded(
     }
   }
 
-  // Wave 13 伤势自然恢复 + Wave 14 工作状态：回读最新行合并回写（防覆盖治安 wanted 等）
+  // 伤势自然恢复 + Wave 14 工作状态：回读最新行合并回写
   {
     const [freshRow] = await db.select().from(schema.players).where(eq(schema.players.id, player.id)).limit(1);
     const flags = parseJson<Record<string, unknown>>(freshRow?.flags ?? player.flags, {});
@@ -1245,6 +1103,12 @@ async function rolloverIfNeeded(
       else delete flags.lease;
       if (housingState) flags.housingState = housingState;
       if (roommateConflict) flags.roommateConflict = roommateConflict;
+      flagsDirty = true;
+    }
+    if (bankDirty) {
+      // 回读的 flags.bank 可能已被同回合存取款更新：以余额较大者为准防覆盖
+      // （rollover 发生在时间推进落库后，存取款不推进时间，正常无冲突）
+      flags.bank = bankState;
       flagsDirty = true;
     }
     const injury = normalizeInjury(flags.injury);
@@ -1271,6 +1135,11 @@ async function rolloverIfNeeded(
     }
   }
 
+  // Wave48 剧情框架：跨天触发点求值（dayStart，只评估已有剧情状态者）
+  out.notifications.push(
+    ...(await checkAllPlotTriggers(ctx, saveId, "dayStart", player.currentSceneId, minuteAfter)),
+  );
+
   // 新的一天：清当日对话计数
   await db
     .update(schema.npcStates)
@@ -1296,8 +1165,6 @@ async function commitTimeAdvance(
     .set({ ...patch, gameMinute: minuteAfter })
     .where(eq(schema.players.id, playerBefore.id));
   const rollover = await rolloverIfNeeded(ctx, saveId, playerBefore, playerBefore.gameMinute, minuteAfter);
-  // Wave 5：同日推进跨过醒来/发现时刻也要触发后续链
-  rollover.notifications.push(...(await runDueFollowUps(ctx, saveId, minuteAfter)));
   const [fresh] = await db.select().from(schema.players).where(eq(schema.players.id, playerBefore.id)).limit(1);
   return { player: fresh ?? { ...playerBefore, ...patch, gameMinute: minuteAfter }, rollover };
 }
@@ -1357,6 +1224,8 @@ function assertAccess(player: PlayerRow, target: { id: string; name: string; typ
     passes,
     homeSceneId: player.homeSceneId,
     currentSceneId: player.currentSceneId,
+    workSceneId: normalizeEmployment(flags.employment)?.sceneId
+      ?? normalizeBusiness(flags.business)?.sceneId ?? null,
   });
   if (denied) throw new Error(denied);
 }
@@ -1428,12 +1297,18 @@ async function performTravel(
       ...(plan.cost > 0 ? { delta: -plan.cost } : {}),
     }),
   });
+  // Wave48 剧情框架：进入地点触发点求值（enter）
+  rollover.notifications.push(
+    ...(await checkAllPlotTriggers(ctx, saveId, "enter", target.id, fresh.gameMinute)),
+  );
   ctx.invalidateQueries();
   return { target, fresh, rollover, vehicleAfter };
 }
 
 /** 名册补档案时猜片区（npc_states 不存片区；作者/固定角色档案自带 districtId） */
 function guessDistrictId(npcId: string, flags: Record<string, unknown>): string {
+  const rosterDef = npcDefOf(npcId);
+  if (rosterDef) return rosterDef.districtId;
   if (typeof flags.districtId === "string" && flags.districtId) return flags.districtId;
   if (/^(npc_univ|npc_uni_|npc_su$|npc_role_(conv|canteen|gate|dorm|tutor|teacher))/.test(npcId)) return "university";
   return "oldtown";
@@ -1528,46 +1403,6 @@ async function storeImageAsset(
   return row ?? (values as AssetRow);
 }
 
-function storyCaseId(baseId: string, turnId: number): string {
-  return `${baseId}__t${turnId}`;
-}
-
-function rowToCaseFile(row: typeof schema.policeCases.$inferSelect): CaseFile {
-  const crime = parseJson<CrimeDraft>(row.crimeJson, {
-    id: row.id,
-    kind: "other",
-    label: row.label,
-    districtId: row.districtId,
-    sceneId: "",
-    anchorId: "",
-    weapon: false,
-    injuries: "none",
-    stolenAmount: 0,
-    timeMinute: row.createdAtMinute,
-    notes: [],
-  });
-  const file: CaseFile = {
-    id: row.id,
-    crime,
-    districtId: row.districtId,
-    severity: row.severity,
-    tier: row.tier as SeverityTier,
-    reported: row.reported !== 0,
-    reportedBy: (row.reportedBy ?? null) as CaseFile["reportedBy"],
-    accepted: row.accepted !== 0,
-    status: row.status as CaseStatus,
-    evidence: row.evidence,
-    progress: row.progress,
-    assignedToday: row.assignedToday !== 0,
-    createdAtMinute: row.createdAtMinute,
-    lastUpdatedMinute: row.lastUpdatedMinute,
-    note: row.note,
-  };
-  if (row.solvedAtMinute !== null) file.solvedAtMinute = row.solvedAtMinute;
-  return file;
-}
-
-
 // ---------------------------------------------------------------------------
 // Wave 5 微聊：messages 表（channel='chat'）+ ai_requests purpose=chat_reply。
 // 联系方式 flag 键名以现有为准：npc_states.flags.contact_added。
@@ -1619,7 +1454,7 @@ function chatReplyRowOf(rows: MessageRow[], messageId: number): MessageRow | nul
 
 async function insertChatReply(
   ctx: Ctx,
-  input: { saveId: number; npcId: string; replyTo: number; text: string; minute: number; source: "ai" | "template"; requestId?: number },
+  input: { saveId: number; npcId: string; replyTo: number; text: string; minute: number; source: "ai" | "template"; requestId?: number; sceneId?: string },
 ): Promise<MessageRow> {
   const db = ctx.db<typeof schema>();
   const rows = await chatRowsOf(ctx, input.saveId, input.npcId);
@@ -1643,6 +1478,28 @@ async function insertChatReply(
     })
     .returning();
   if (!row) throw new Error("写入微聊回复失败。");
+  // Wave50 微聊记记忆、不记好感：回合完成写一条 npc_memories（kind=chat，
+  // importance=1 让面对面记忆在简报分层优先、微聊补位）；好感/信任数值不动，
+  // ops 提议已在 validateChatReplyResult 丢弃。重复回复走 existing 不重复记。
+  const playerMsg = rows.find((r) => r.id === input.replyTo && r.role === "player");
+  await db.insert(schema.npcMemories).values({
+    saveId: input.saveId,
+    npcId: input.npcId,
+    kind: "chat",
+    text: chatMemoryText(playerMsg?.text ?? "", input.text),
+    factsJson: JSON.stringify({
+      op: "chat",
+      source: input.source,
+      chatMessageId: input.replyTo,
+      replyMessageId: row.id,
+    }),
+    awareness: "full",
+    importance: 1,
+    day: dayIndex(input.minute),
+    minute: input.minute,
+    sceneId: input.sceneId ?? "",
+    sourceTurnId: null,
+  });
   return row;
 }
 
@@ -1680,6 +1537,7 @@ async function insertTemplateChatReply(
     text,
     minute: player.gameMinute,
     source: "template",
+    sceneId: player.currentSceneId,
   });
 }
 
@@ -1691,12 +1549,7 @@ const anchorBriefShape = z.object({
   areaId: z.string(),
   indoor: z.boolean(),
 });
-const conditionShape = z.object({
-  conscious: z.boolean(),
-  restrained: z.boolean(),
-  hidden: z.boolean(),
-  wakeAtMinute: z.number().nullable(),
-});
+const conditionShape = z.object({ conscious: z.boolean() });
 const storyStateShape = z.object({
   player: z.object({
     name: z.string(),
@@ -1764,10 +1617,7 @@ interface EquipInstanceView {
   durability: number;
   durabilityMax: number;
   bonusText: string;
-  attack: number;
-  defense: number;
   setId: string;
-  contraband: boolean;
   equipped: boolean;
   repairCost: number;
   desc: string;
@@ -1779,8 +1629,6 @@ function bonusTextOf(def: EquipmentDef): string {
     const v = def.bonus[key];
     if (v) parts.push(`${STAT_LABELS[key]} ${v > 0 ? "+" : ""}${v}`);
   }
-  if (def.attack) parts.push(`攻击 +${def.attack}`);
-  if (def.defense) parts.push(`防御 +${def.defense}`);
   return parts.join(" · ") || "无加成";
 }
 
@@ -1801,10 +1649,7 @@ function equipInstanceView(row: InventoryRow, equippedIds: Set<number>, sceneTyp
     durability,
     durabilityMax: def.durabilityMax,
     bonusText: bonusTextOf(def),
-    attack: def.attack,
-    defense: def.defense,
     setId: def.setId ?? "",
-    contraband: def.contraband === true,
     equipped: equippedIds.has(row.id),
     repairCost: canRepairAt(sceneType) ? repairCost(def, durability) : 0,
     desc: def.desc,
@@ -1822,10 +1667,7 @@ const equipInstanceShape = z.object({
   durability: z.number(),
   durabilityMax: z.number(),
   bonusText: z.string(),
-  attack: z.number(),
-  defense: z.number(),
   setId: z.string(),
-  contraband: z.boolean(),
   equipped: z.boolean(),
   repairCost: z.number(),
   desc: z.string(),
@@ -1840,10 +1682,7 @@ const fiveStatsShape = z.object({
 });
 
 const derivedShape = z.object({
-  attack: z.number(),
-  defense: z.number(),
   maxHp: z.number(),
-  initiative: z.number(),
   carryKg: z.number(),
   socialBonus: z.number(),
   moveFactor: z.number(),
@@ -1860,6 +1699,298 @@ async function ensureStats(ctx: Ctx, save: SaveRow, player: PlayerRow): Promise<
   await db.update(schema.players).set({ flags: JSON.stringify(flags) }).where(eq(schema.players.id, player.id));
   return { stats, player: { ...player, flags: JSON.stringify(flags) } };
 }
+
+
+// ---------------------------------------------------------------------------
+// Wave48 剧情框架接线：取数组装求值上下文 / 触发点求值 / 落库奖励通知。
+// 推进只能走这里的规则求值；AI 简报只注入当前阶段 brief（plotBriefOf）。
+// 正式重点剧情内容后置（PLOT_DEFS 空、525 人 plotId null），测试剧情开关默认关。
+// ---------------------------------------------------------------------------
+
+type NpcStateRow = typeof schema.npcStates.$inferSelect;
+
+function plotTestEnabledOf(player: PlayerRow): boolean {
+  return parseJson<Record<string, unknown>>(player.flags, {}).plotTestEnabled === true;
+}
+
+interface PlotRuntime {
+  def: PlotDef;
+  npcDef: NonNullable<ReturnType<typeof npcDefOf>>;
+  state: PlotState;
+  row: NpcStateRow;
+}
+
+/**
+ * 读某 NPC 的剧情运行时（无剧情挂载/未成年/普通人/未遇见返回 null）。
+ * 已遇见但状态未落库时初始化阶段 0 并落库（阶段 0 轨迹覆写随即生效）。
+ */
+async function loadPlotRuntime(
+  ctx: Ctx,
+  player: PlayerRow,
+  npcId: string,
+): Promise<PlotRuntime | null> {
+  const npcDef = npcDefOf(npcId);
+  const def = plotDefFor(npcDef, plotTestEnabledOf(player));
+  if (!def || !npcDef) return null;
+  const db = ctx.db<typeof schema>();
+  const [row] = await db
+    .select()
+    .from(schema.npcStates)
+    .where(and(eq(schema.npcStates.saveId, player.saveId), eq(schema.npcStates.npcId, npcId)))
+    .limit(1);
+  if (!row || row.met !== 1) return null;
+  const flags = parseJson<Record<string, unknown>>(row.flags, {});
+  const existing = normalizePlotState(flags.plot, def);
+  if (existing) return { def, npcDef, state: existing, row };
+  const state = initialPlotState(def, dayIndex(player.gameMinute));
+  flags.plot = state;
+  await db
+    .update(schema.npcStates)
+    .set({ flags: JSON.stringify(flags), updatedAt: nowMs() })
+    .where(eq(schema.npcStates.id, row.id));
+  return { def, npcDef, state, row: { ...row, flags: JSON.stringify(flags) } };
+}
+
+async function buildPlotEvalContext(
+  ctx: Ctx,
+  save: SaveRow,
+  player: PlayerRow,
+  runtime: PlotRuntime,
+): Promise<PlotEvalContext> {
+  const db = ctx.db<typeof schema>();
+  const { stats } = await ensureStats(ctx, save, player);
+  const invRows = await db.select().from(schema.inventory).where(eq(schema.inventory.saveId, player.saveId));
+  const inventory: Record<string, number> = {};
+  for (const r of invRows) inventory[r.itemId] = (inventory[r.itemId] ?? 0) + r.qty;
+  const vehicleRows = await db.select().from(schema.vehicles).where(eq(schema.vehicles.saveId, player.saveId));
+  const pflags = parseJson<Record<string, unknown>>(player.flags, {});
+  const plotFlags = pflags.plotFlags && typeof pflags.plotFlags === "object"
+    ? (pflags.plotFlags as Record<string, boolean>)
+    : {};
+  const npcFlags = parseJson<Record<string, unknown>>(runtime.row.flags, {});
+  return {
+    npcAge: runtime.npcDef.age,
+    playerAge: player.age,
+    adultMode: save.adultMode === 1,
+    affection: runtime.row.affection,
+    trust: runtime.row.trust,
+    familiarity: runtime.row.familiarity,
+    contactAdded: npcFlags.contact_added === true,
+    stats,
+    money: player.money,
+    inventory,
+    rentCompoundId: normalizeLease(pflags.lease)?.compoundId || null,
+    ownCompoundId: normalizeOwnedHome(pflags.ownedHome)?.compoundId || null,
+    vehicleTier: vehicleTierOf(vehicleRows.map((v) => v.kind)),
+    metCount: runtime.state.metCount,
+    flags: plotFlags,
+  };
+}
+
+/** 推进/挂抉择落库：状态写回 flags.plot，奖励落账，通知 + event_log。返回提示文案 */
+async function persistPlotAdvance(
+  ctx: Ctx,
+  player: PlayerRow,
+  runtime: PlotRuntime,
+  result: PlotAdvanceResult,
+  optionFlag?: string,
+): Promise<string | null> {
+  if (!result.changed) return null;
+  const db = ctx.db<typeof schema>();
+  const saveId = player.saveId;
+  const npcFlags = parseJson<Record<string, unknown>>(runtime.row.flags, {});
+  npcFlags.plot = result.state;
+  let affection = runtime.row.affection;
+  let trust = runtime.row.trust;
+  const rewards = result.advancedTo?.rewards;
+  if (rewards?.affection) affection = Math.max(0, Math.min(100, affection + rewards.affection));
+  if (rewards?.trust) trust = Math.max(0, Math.min(100, trust + rewards.trust));
+  await db
+    .update(schema.npcStates)
+    .set({ affection, trust, flags: JSON.stringify(npcFlags), updatedAt: nowMs() })
+    .where(eq(schema.npcStates.id, runtime.row.id));
+  const flagKeys = [rewards?.flag, optionFlag].filter((k): k is string => !!k);
+  if (flagKeys.length > 0 || rewards?.money) {
+    const [freshPlayer] = await db.select().from(schema.players).where(eq(schema.players.id, player.id)).limit(1);
+    if (freshPlayer) {
+      const pflags = parseJson<Record<string, unknown>>(freshPlayer.flags, {});
+      const plotFlags = pflags.plotFlags && typeof pflags.plotFlags === "object"
+        ? { ...(pflags.plotFlags as Record<string, boolean>) }
+        : {};
+      for (const key of flagKeys) plotFlags[key] = true;
+      pflags.plotFlags = plotFlags;
+      await db
+        .update(schema.players)
+        .set({
+          flags: JSON.stringify(pflags),
+          ...(rewards?.money ? { money: freshPlayer.money + rewards.money } : {}),
+        })
+        .where(eq(schema.players.id, player.id));
+    }
+  }
+  if (rewards?.itemId) {
+    const [invRow] = await db
+      .select()
+      .from(schema.inventory)
+      .where(and(eq(schema.inventory.saveId, saveId), eq(schema.inventory.itemId, rewards.itemId)))
+      .limit(1);
+    if (invRow) {
+      await db.update(schema.inventory).set({ qty: invRow.qty + 1 }).where(eq(schema.inventory.id, invRow.id));
+    } else {
+      await db.insert(schema.inventory).values({ saveId, itemId: rewards.itemId, qty: 1 });
+    }
+  }
+  let notice: string | null = null;
+  if (result.advancedTo) {
+    notice = `与${runtime.npcDef.name}的关系有了新进展：${result.advancedTo.title}。${result.advancedTo.clue}`;
+  } else if (result.pendingChoice) {
+    notice = `与${runtime.npcDef.name}之间有个抉择等你确认，去人物页看看。`;
+  }
+  if (notice) {
+    await notify(ctx, saveId, "plot", notice, "roster");
+    await db.insert(schema.eventLog).values({
+      saveId,
+      gameMinute: player.gameMinute,
+      type: "plot_advance",
+      text: notice,
+      dataJson: JSON.stringify({
+        npcId: runtime.npcDef.id,
+        plotId: runtime.def.id,
+        stageId: (result.advancedTo ?? result.pendingChoice)?.id ?? null,
+        pending: !!result.pendingChoice,
+      }),
+    });
+  }
+  ctx.invalidateQueries();
+  return notice;
+}
+
+export interface PlotCheckOutcome {
+  runtime: PlotRuntime | null;
+  notice: string | null;
+}
+
+/**
+ * 单个 NPC 触发点求值（meet/talk/gift）：可选先计见面次数，再查下一阶段。
+ * 无剧情挂载时零落库直接返回（正式 525 人 plotId null 恒走此路）。
+ */
+async function checkPlotTrigger(
+  ctx: Ctx,
+  saveId: number,
+  npcId: string,
+  on: PlotTriggerOn,
+  opts: { countMeet?: boolean } = {},
+): Promise<PlotCheckOutcome> {
+  const { save, player } = await loadSaveAndPlayer(ctx, saveId);
+  const runtime = await loadPlotRuntime(ctx, player, npcId);
+  if (!runtime) return { runtime: null, notice: null };
+  if (opts.countMeet) {
+    runtime.state = { ...runtime.state, metCount: runtime.state.metCount + 1 };
+    const db = ctx.db<typeof schema>();
+    const npcFlags = parseJson<Record<string, unknown>>(runtime.row.flags, {});
+    npcFlags.plot = runtime.state;
+    await db
+      .update(schema.npcStates)
+      .set({ flags: JSON.stringify(npcFlags), updatedAt: nowMs() })
+      .where(eq(schema.npcStates.id, runtime.row.id));
+    runtime.row = { ...runtime.row, flags: JSON.stringify(npcFlags) };
+  }
+  const evalCtx = await buildPlotEvalContext(ctx, save, player, runtime);
+  const result = evaluatePlotTrigger(runtime.def, runtime.state, evalCtx, {
+    on,
+    sceneId: player.currentSceneId,
+    weekday: weekdayOf(player.gameMinute),
+    minuteOfDay: minuteOfDay(player.gameMinute),
+    day: dayIndex(player.gameMinute),
+  });
+  const notice = await persistPlotAdvance(ctx, player, runtime, result);
+  if (result.changed) runtime.state = result.state;
+  return { runtime, notice };
+}
+
+/** 全存档触发点求值（enter/dayStart）：只评估已有剧情状态者（+测试目标） */
+async function checkAllPlotTriggers(
+  ctx: Ctx,
+  saveId: number,
+  on: PlotTriggerOn,
+  sceneId: string,
+  absMinute: number,
+): Promise<string[]> {
+  const { save, player } = await loadSaveAndPlayer(ctx, saveId);
+  const testEnabled = plotTestEnabledOf(player);
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.npcStates)
+    .where(and(eq(schema.npcStates.saveId, saveId), eq(schema.npcStates.met, 1)));
+  const notices: string[] = [];
+  for (const row of rows) {
+    const flags = parseJson<Record<string, unknown>>(row.flags, {});
+    if (!flags.plot && !(testEnabled && row.npcId === TEST_PLOT_NPC_ID)) continue;
+    const runtime = await loadPlotRuntime(ctx, player, row.npcId);
+    if (!runtime) continue;
+    const evalCtx = await buildPlotEvalContext(ctx, save, player, runtime);
+    const result = evaluatePlotTrigger(runtime.def, runtime.state, evalCtx, {
+      on,
+      sceneId,
+      weekday: weekdayOf(absMinute),
+      minuteOfDay: minuteOfDay(absMinute),
+      day: dayIndex(absMinute),
+    });
+    const notice = await persistPlotAdvance(ctx, player, runtime, result);
+    if (notice) notices.push(notice);
+  }
+  return notices;
+}
+
+/**
+ * 在场名单按剧情轨迹覆写调整：当前阶段覆写把人带离本场景则移除、
+ * 带到本场景则加入（与基础周轨迹合并求值，行踪显示同源）。
+ */
+async function applyPlotOverridesToPeople(
+  ctx: Ctx,
+  save: SaveRow,
+  player: PlayerRow,
+  sceneId: string,
+  absMinute: number,
+  people: ReturnType<typeof getScenePresence>["people"],
+): Promise<ReturnType<typeof getScenePresence>["people"]> {
+  const testEnabled = plotTestEnabledOf(player);
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.npcStates)
+    .where(and(eq(schema.npcStates.saveId, player.saveId), eq(schema.npcStates.met, 1)));
+  let out = people;
+  for (const row of rows) {
+    const flags = parseJson<Record<string, unknown>>(row.flags, {});
+    if (!flags.plot && !(testEnabled && row.npcId === TEST_PLOT_NPC_ID)) continue;
+    const runtime = await loadPlotRuntime(ctx, player, row.npcId);
+    if (!runtime) continue;
+    const override = currentOverrideOf(runtime.def, runtime.state);
+    if (!override || override.length === 0) continue;
+    const merged = mergedBlockAt(runtime.npcDef, override, weekdayOf(absMinute), minuteOfDay(absMinute));
+    const here = merged !== null && !merged.private && merged.sceneId === sceneId;
+    const listed = out.some((p) => p.npcId === row.npcId);
+    if (here && !listed && merged) {
+      out = [...out, makePresencePerson(save.seed, runtime.npcDef, sceneId, merged.activity)];
+    } else if (!here && listed) {
+      out = out.filter((p) => p.npcId !== row.npcId);
+    }
+  }
+  return out;
+}
+
+const plotViewShape = z.object({
+  plotId: z.string(),
+  stageTitle: z.string(),
+  clue: z.string(),
+  completed: z.boolean(),
+  pendingChoice: z.object({
+    prompt: z.string(),
+    options: z.array(z.object({ id: z.string(), label: z.string() })),
+  }).nullable(),
+}).nullable();
 
 interface EquipmentState {
   rows: InventoryRow[];
@@ -1923,7 +2054,8 @@ function injuryView(injury: InjuryState | null, player: PlayerRow) {
     energyRecoveryFactor: injury.energyRecoveryFactor,
     treatCost: injury.treatCost,
     treatMinutes: injury.treatMinutes,
-    canTreat: isHospitalSceneType(scene?.type ?? "") && player.money >= injury.treatCost,
+    canTreat: isHospitalSceneType(scene?.type ?? "") && player.money >= injury.treatCost
+      && sceneFunctionGate(scene, "heal", player.gameMinute).available,
     atHospital: isHospitalSceneType(scene?.type ?? ""),
   };
 }
@@ -1969,9 +2101,7 @@ function statusView(
     })),
     base,
     effective,
-    derived: derivedOf(effective, summary.attack, summary.defense),
-    equipAttack: summary.attack,
-    equipDefense: summary.defense,
+    derived: derivedOf(effective),
     activeSets: summary.activeSets,
     injury,
   };
@@ -1992,408 +2122,10 @@ const statusShape = z.object({
   base: fiveStatsShape,
   effective: fiveStatsShape,
   derived: derivedShape,
-  equipAttack: z.number(),
-  equipDefense: z.number(),
   activeSets: z.array(z.object({ setId: z.string(), name: z.string(), count: z.number() })),
   injury: injuryShape,
 });
 
-
-// ---------------------------------------------------------------------------
-// Wave 13 回合制战斗与伤势医疗：flags.combat 落库、结算回写治安/后续链
-// ---------------------------------------------------------------------------
-
-const combatantShape = z.object({
-  id: z.string(), name: z.string(), isPlayer: z.boolean(), age: z.number(), title: z.string(),
-  avatarId: z.string(), glow: z.enum(["green", "blue", "gold"]).nullable(),
-  /** Wave 22 形象卡：透明立绘 + 背景（主角=所选形象，敌方=立绘池/随机背景） */
-  spriteId: z.string(), bgId: z.string(),
-  stats: fiveStatsShape, attack: z.number(), defense: z.number(),
-  weaponAttack: z.number(), weaponName: z.string(), contrabandWeapon: z.boolean(),
-  maxHp: z.number(), hp: z.number(), maxEnergy: z.number(), energy: z.number(),
-  personality: z.string(), cash: z.number(), stunTurns: z.number(), bleedTurns: z.number(),
-  blocking: z.boolean(), dodging: z.boolean(), disarmed: z.boolean(), fled: z.boolean(),
-  unconscious: z.boolean(), damageDealt: z.number(), damageTaken: z.number(),
-});
-
-const combatShape = z.object({
-  id: z.string(), kind: z.string(), sceneId: z.string(), sceneName: z.string(), districtId: z.string(),
-  startedMinute: z.number(), seed: z.string(), rngState: z.number(), round: z.number(),
-  phase: z.string(), outcome: z.string(), combatants: z.array(combatantShape),
-  turnOrder: z.array(z.string()),
-  log: z.array(z.object({
-    round: z.number(), actorId: z.string(), actorName: z.string(), action: z.string(),
-    targetId: z.string(), targetName: z.string(), hit: z.boolean(), crit: z.boolean(),
-    damage: z.number(), text: z.string(),
-  })),
-  lootCash: z.number(), settled: z.boolean(), settlementText: z.string(),
-  policeNote: z.string(), injuryLabel: z.string(),
-  skills: z.array(z.object({ kind: z.string(), label: z.string(), energyCost: z.number(), desc: z.string() })),
-});
-
-function combatView(state: CombatState, flags: Record<string, unknown> = {}, seed = "") {
-  const hero = heroLookOf(flags, seed || state.seed);
-  return {
-    ...state,
-    // Wave 23：高容貌填充——敌方 avatarId 已是 sprite30_/blankcard_ 键时立绘同键；
-    // 旧战斗存档有彩光但头像为空（70+ 旧口径）按彩光档补空白卡。
-    // Wave 22：主角卡用所选形象立绘+背景（未设置默认普通人），敌方立绘由头像键推导。
-    combatants: state.combatants.map((c) => {
-      if (c.isPlayer) return { ...c, spriteId: hero.heroSpriteId, bgId: hero.heroBgId };
-      const sameKey =
-        c.avatarId.startsWith("sprite30_") ||
-        c.avatarId.startsWith("blankcard_") ||
-        c.avatarId.startsWith("ordinary_") ||
-        c.avatarId.startsWith("sprite_");
-      const spriteId = sameKey
-        ? c.avatarId
-        : c.avatarId.startsWith("av_")
-          ? `sprite_${c.avatarId.slice(3)}`
-          : c.glow
-            ? `blankcard_${c.glow === "gold" ? 90 : c.glow === "blue" ? 80 : 70}`
-            : "";
-      const avatarId = c.avatarId || spriteId;
-      return { ...c, avatarId, spriteId, bgId: bgIdOf(seed || state.seed, c.id) };
-    }),
-    skills: COMBAT_SKILLS.map((x) => ({ ...x })),
-  };
-}
-
-function npcPersonality(title: string, tags: string[]): "brave" | "normal" | "coward" {
-  if (/保安|警察|特警|军人|消防|拳击|武术/.test(title) || tags.includes("要强")) return "brave";
-  if (tags.includes("胆小")) return "coward";
-  return "normal";
-}
-
-function npcWeaponOf(seed: string, npcId: string, title: string): { weaponAttack: number; weaponName: string } {
-  if (/保安|警察|特警/.test(title)) return { weaponAttack: 9, weaponName: "安保甩棍" };
-  const roll = mix32(seed, "npc-weapon", npcId) % 100;
-  if (roll < 8) return { weaponAttack: 6, weaponName: "菜刀" };
-  if (roll < 18) return { weaponAttack: 4, weaponName: "实木短棍" };
-  return { weaponAttack: 0, weaponName: "" };
-}
-
-interface EnemySeed {
-  npcId: string; name: string; title: string; age: number; gender: string;
-  avatarId: string; glow: "green" | "blue" | "gold" | null; cash: number; tags: string[];
-  weaponAttack?: number; weaponName?: string; armorDefense?: number;
-  personality?: "brave" | "normal" | "coward";
-}
-
-async function buildAndStoreCombat(
-  ctx: Ctx,
-  save: SaveRow,
-  player: PlayerRow,
-  kind: CombatKind,
-  enemies: EnemySeed[],
-): Promise<CombatState> {
-  const flags = parseJson<Record<string, unknown>>(player.flags, {});
-  const existing = normalizeCombatState(flags.combat);
-  if (existing && existing.phase === "active") throw new Error("战斗还没结束，先打完这一场。");
-  if (enemies.length === 0) throw new Error("没有可战斗的对象。");
-  if (enemies.length > 3) throw new Error("最多同时对付 3 个人。");
-  for (const e of enemies) {
-    if (e.age < 18) throw new Error("不能对未成年人动手。");
-  }
-  const scene = SCENES[player.currentSceneId];
-  if (!scene) throw new Error("当前位置异常。");
-  const { stats, player: playerWithStats } = await ensureStats(ctx, save, player);
-  const equip = await loadEquipmentState(ctx, save.id, playerWithStats);
-  const status = statusView(stats, equip.summary);
-  const weaponRow = equip.equippedBySlot.weapon;
-  const weaponDef = weaponRow ? equipmentOf(weaponRow.itemId) : null;
-  const state = createCombat({
-    id: randomId("combat"),
-    kind,
-    sceneId: scene.id,
-    sceneName: scene.name,
-    districtId: scene.districtId,
-    startedMinute: player.gameMinute,
-    seed: `${save.seed}:combat:${player.gameMinute}:${enemies.map((e) => e.npcId).join(",")}`,
-    player: {
-      id: "player",
-      name: player.name,
-      age: 30,
-      title: "",
-      stats: status.effective,
-      weaponAttack: equip.summary.attack,
-      armorDefense: equip.summary.defense,
-      weaponName: weaponDef?.name ?? "",
-      contrabandWeapon: weaponDef?.contraband === true && equip.summary.attack > 0,
-      energy: player.energy,
-      cash: player.money,
-    },
-    enemies: enemies.map((e) => ({
-      id: e.npcId,
-      name: e.name,
-      age: e.age,
-      title: e.title,
-      avatarId: e.avatarId,
-      glow: e.glow,
-      stats: npcStatsOf(save.seed, e.npcId, e.age, e.title),
-      ...(e.weaponAttack !== undefined
-        ? { weaponAttack: e.weaponAttack, weaponName: e.weaponName ?? "" }
-        : npcWeaponOf(save.seed, e.npcId, e.title)),
-      armorDefense: e.armorDefense ?? 0,
-      personality: e.personality ?? npcPersonality(e.title, e.tags),
-      cash: e.cash,
-    })),
-  });
-  const freshFlags = parseJson<Record<string, unknown>>(playerWithStats.flags, {});
-  freshFlags.combat = state;
-  const db = ctx.db<typeof schema>();
-  await db.update(schema.players).set({ flags: JSON.stringify(freshFlags) }).where(eq(schema.players.id, player.id));
-  await db.insert(schema.eventLog).values({
-    saveId: save.id,
-    gameMinute: player.gameMinute,
-    type: "combat_start",
-    text: state.log[0]?.text ?? "冲突爆发。",
-    dataJson: JSON.stringify({ combatId: state.id, kind, enemyIds: enemies.map((e) => e.npcId) }),
-  });
-  ctx.invalidateQueries();
-  return state;
-}
-
-async function settleCombat(
-  ctx: Ctx,
-  save: SaveRow,
-  playerBefore: PlayerRow,
-  state: CombatState,
-): Promise<CombatState> {
-  if (state.settled) return state;
-  const db = ctx.db<typeof schema>();
-  const me = playerOf(state);
-  const enemies = state.combatants.filter((c) => !c.isPlayer);
-  const hpRatio = me.maxHp > 0 ? me.hp / me.maxHp : 0;
-  const defeated = state.outcome === "defeat";
-  const grade = injuryGradeOf(hpRatio, me.damageTaken, defeated);
-  const day = dayIndex(playerBefore.gameMinute);
-  const oldInjury = injuryOfPlayer(playerBefore);
-  const injury = grade === "none" ? oldInjury : mergeInjury(oldInjury, makeInjury(grade, day));
-
-  let moneyDelta = 0;
-  const notes: string[] = [];
-  if ((state.outcome === "victory" || state.outcome === "enemy_fled") && state.lootCash > 0) {
-    moneyDelta += state.lootCash;
-    notes.push(`抢到现金 ¥${state.lootCash}`);
-  }
-  if (defeated) {
-    const loss = Math.min(playerBefore.money, 50 + Math.floor(playerBefore.money * 0.1));
-    moneyDelta -= loss;
-    if (loss > 0) notes.push(`被打倒后身上少了 ¥${loss}`);
-  }
-  const outcomeText: Record<string, string> = {
-    victory: "你打赢了",
-    defeat: "你被打倒了",
-    fled: "你逃离了战斗",
-    enemy_fled: "对方逃走了",
-    draw: "双方都打不动了，各自退开",
-  };
-  state.settlementText = [outcomeText[state.outcome] ?? "战斗结束", ...notes].join("；") + "。";
-  state.injuryLabel = injury ? injury.label : "";
-  state.settled = true;
-
-  // 五维经验：力量/敏捷按回合与伤害涨
-  const { stats } = await ensureStats(ctx, save, playerBefore);
-  let nextStats = addStatExp(stats, "strength", 15 + state.round * 5 + Math.floor(me.damageDealt / 4)).state;
-  nextStats = addStatExp(nextStats, "agility", 10 + state.round * 4).state;
-
-  const flags = parseJson<Record<string, unknown>>(playerBefore.flags, {});
-  flags.stats = nextStats;
-  flags.combat = state;
-  if (injury) {
-    flags.injury = injury;
-    const labels = Array.isArray(flags.injuries) ? (flags.injuries as string[]) : [];
-    flags.injuries = [...new Set([...labels.filter((x) => x !== "轻伤" && x !== "重伤" && x !== "骨折"), injury.label])];
-  }
-  const minutes = Math.max(2, state.round * 2);
-  const decayed = applyTimeDecay({ satiety: playerBefore.satiety, energy: playerBefore.energy }, minutes);
-  const energy = Math.max(0, Math.min(decayed.energy, me.energy));
-  const health = defeated
-    ? Math.min(playerBefore.health, 18)
-    : Math.max(5, Math.round(playerBefore.health * (0.45 + 0.55 * hpRatio)));
-  const witnessCountForSpread = state.kind === "assault" || state.kind === "robbery"
-    ? Math.min(4, Math.max(0, getScenePresence(save.seed, state.sceneId, playerBefore.gameMinute).people.length - enemies.length))
-    : 0;
-  const spread = witnessSpread(witnessCountForSpread);
-  const { player: fresh, rollover } = await commitTimeAdvance(
-    ctx, save.id, playerBefore, playerBefore.gameMinute + minutes,
-    {
-      money: Math.max(0, playerBefore.money + moneyDelta),
-      reputation: playerBefore.reputation - spread.reputationLoss,
-      energy,
-      satiety: decayed.satiety,
-      health,
-      mood: clampStat(playerBefore.mood + (state.outcome === "victory" ? 4 : defeated ? -10 : -3)),
-      flags: JSON.stringify(flags),
-    },
-  );
-  void rollover;
-
-  // 装备耐久磨损：武器按回合、护甲按承受伤害
-  const equip = await loadEquipmentState(ctx, save.id, fresh);
-  for (const slot of EQUIP_SLOTS) {
-    const row = equip.equippedBySlot[slot];
-    if (!row) continue;
-    const def = equipmentOf(row.itemId);
-    if (!def) continue;
-    const meta = parseJson<Record<string, unknown>>(row.metaJson, {});
-    const durability = typeof meta.durability === "number" ? meta.durability : def.durabilityMax;
-    const wear = slot === "weapon"
-      ? state.round * 2
-      : Math.ceil(me.damageTaken / 30);
-    if (wear <= 0) continue;
-    meta.durability = Math.max(0, durability - wear);
-    await db.update(schema.inventory).set({ metaJson: JSON.stringify(meta) }).where(eq(schema.inventory.id, row.id));
-  }
-
-  // 治安链：打人/抢劫交 assessCrime，违禁武器加重（notes 标记+持械）
-  let crime: CrimeDraft | null = null;
-  let createdCaseId: string | null = null;
-  if (state.kind === "assault" || state.kind === "robbery") {
-    const presence = getScenePresence(save.seed, state.sceneId, playerBefore.gameMinute);
-    const witnessCount = Math.min(4, Math.max(0, presence.people.length - enemies.length));
-    const anyUnconscious = enemies.some((c) => c.unconscious);
-    crime = {
-      id: `combat_${state.id}`,
-      kind: state.kind,
-      label: state.kind === "robbery"
-        ? `${me.contrabandWeapon ? "持违禁武器" : me.weaponAttack > 0 ? "持械" : ""}抢劫（${state.sceneName}）`
-        : `${me.contrabandWeapon ? "持违禁武器" : me.weaponAttack > 0 ? "持械" : ""}伤人（${state.sceneName}）`,
-      districtId: state.districtId,
-      sceneId: state.sceneId,
-      anchorId: SCENES[state.sceneId]?.defaultAnchorId ?? "",
-      victimNpcId: enemies[0]?.id,
-      weapon: me.weaponAttack > 0,
-      injuries: anyUnconscious || enemies.some((c) => c.damageTaken >= 55) ? "serious" : me.damageDealt > 0 ? "light" : "none",
-      stolenAmount: Math.max(0, moneyDelta),
-      timeMinute: fresh.gameMinute,
-      witnessCount,
-      notes: [
-        ...(anyUnconscious ? ["victim_unconscious"] : []),
-        ...(me.contrabandWeapon ? ["contraband_weapon", "left_evidence"] : []),
-      ],
-    };
-    const disposition = assessCrime(crime, getPoliceProfile(policeProfileIdOf(state.districtId)), save.seed);
-    state.policeNote = disposition.note;
-    if (disposition.caseFile) {
-      const cf = disposition.caseFile;
-      let caseId = `case_${crime.id}`;
-      const [dupe] = await db.select({ id: schema.policeCases.id }).from(schema.policeCases)
-        .where(eq(schema.policeCases.id, caseId)).limit(1);
-      if (dupe) caseId = `${caseId}_${randomId("x")}`;
-      createdCaseId = caseId;
-      await db.insert(schema.policeCases).values({
-        id: caseId, saveId: save.id, districtId: cf.districtId, kind: crime.kind, label: crime.label,
-        severity: cf.severity, tier: cf.tier, status: cf.status,
-        reported: cf.reported ? 1 : 0, reportedBy: cf.reportedBy ?? null,
-        accepted: cf.accepted ? 1 : 0, evidence: Math.min(100, cf.evidence + cameraEvidenceBonus(crime.districtId)), progress: cf.progress,
-        assignedToday: cf.assignedToday ? 1 : 0, crimeJson: JSON.stringify(crime),
-        createdAtMinute: cf.createdAtMinute, lastUpdatedMinute: cf.lastUpdatedMinute,
-        solvedAtMinute: cf.solvedAtMinute ?? null, note: cf.note,
-      });
-    }
-  }
-
-  // NPC 状态回写 + 昏迷接打晕后续链（醒来/发现/报警）
-  for (const enemy of enemies) {
-    const [row] = await db.select().from(schema.npcStates)
-      .where(and(eq(schema.npcStates.saveId, save.id), eq(schema.npcStates.npcId, enemy.id))).limit(1);
-    const oldFlags = parseJson<Record<string, unknown>>(row?.flags, {});
-    const patchFlags: Record<string, unknown> = {
-      combatOutcome: state.outcome,
-      combatAtMinute: fresh.gameMinute,
-    };
-    if (enemy.unconscious) {
-      const wakeAt = fresh.gameMinute + 30 + (mix32(save.seed, "combat-wake", enemy.id, state.id) % 61);
-      patchFlags.story = {
-        ...((oldFlags.story ?? {}) as Record<string, unknown>),
-        conscious: false, wakeAtMinute: wakeAt,
-      };
-      const scheduled = scheduleCrimeFollowUps({
-        saveId: save.id, seed: save.seed, npcId: enemy.id, victimName: enemy.name,
-        sceneId: state.sceneId, anchorName: state.sceneName, districtId: state.districtId,
-        wakeAtMinute: wakeAt, hidden: false, crime, caseId: createdCaseId, nowMinute: fresh.gameMinute,
-      });
-      const existing = Array.isArray(oldFlags.followUps) ? (oldFlags.followUps as CrimeFollowUp[]) : [];
-      patchFlags.followUps = [...existing.filter((f) => !scheduled.some((n) => n.id === f.id)), ...scheduled];
-    }
-    await syncNpcState(ctx, save.id, enemy.id, { met: true, flags: patchFlags });
-    if (row) {
-      await db.update(schema.npcStates).set({
-        affection: Math.max(-100, row.affection - 15),
-        trust: Math.max(-100, row.trust - 15),
-        updatedAt: nowMs(),
-      }).where(eq(schema.npcStates.id, row.id));
-    }
-  }
-
-  // 目击传播：目击者熟人圈扩散，好感下降
-  if (witnessCountForSpread > 0) {
-    const witnesses = getScenePresence(save.seed, state.sceneId, playerBefore.gameMinute).people
-      .filter((x) => !enemies.some((e) => e.id === x.npcId))
-      .slice(0, witnessCountForSpread);
-    for (const w of witnesses) {
-      const [wrow] = await db.select().from(schema.npcStates)
-        .where(and(eq(schema.npcStates.saveId, save.id), eq(schema.npcStates.npcId, w.npcId))).limit(1);
-      if (wrow) {
-        await db.update(schema.npcStates).set({
-          affection: Math.max(-100, wrow.affection - spread.affectionLossEach),
-          updatedAt: nowMs(),
-        }).where(eq(schema.npcStates.id, wrow.id));
-      }
-    }
-    if (spread.reputationLoss > 0) {
-      await notify(ctx, save.id, "police", `刚才的事被 ${witnessCountForSpread} 个人看见了，消息在熟人圈传开，声誉 -${spread.reputationLoss}。`, "police");
-    }
-  }
-
-  // Wave 16 拒捕战斗结算：胜/逃=逃脱加重通缉，败=逮捕加刑
-  const settleFlags = parseJson<Record<string, unknown>>(fresh.flags, {});
-  if (settleFlags.policeCombat) {
-    if (state.outcome === "defeat") {
-      const arrest = await arrestSettlement(ctx, save, fresh, { resisted: true, source: "resist_combat" });
-      state.policeNote = arrest.message;
-      state.settlementText = `${state.settlementText} 拒捕失败，被民警制服带走。`;
-    } else {
-      const prev = normalizeWanted(settleFlags.wanted);
-      const solvedRows = await db.select().from(schema.policeCases)
-        .where(and(eq(schema.policeCases.saveId, save.id), eq(schema.policeCases.status, "solved")));
-      const wanted = computeWanted(solvedRows, dayIndex(fresh.gameMinute), (prev?.escapes ?? 0) + 1, dayIndex(fresh.gameMinute));
-      const f2 = parseJson<Record<string, unknown>>(
-        (await db.select().from(schema.players).where(eq(schema.players.id, fresh.id)).limit(1))[0]?.flags ?? fresh.flags, {},
-      );
-      if (wanted) f2.wanted = wanted;
-      delete f2.policeCombat;
-      delete f2.policeVisit;
-      await db.update(schema.players).set({ flags: JSON.stringify(f2) }).where(eq(schema.players.id, fresh.id));
-      state.policeNote = `你甩开了民警逃脱了，但拒捕让通缉加重（${wanted ? WANTED_LABELS[wanted.level] : ""}，通缉点 ${wanted?.points ?? 0}）。`;
-      await notify(ctx, save.id, "police", state.policeNote, "police");
-    }
-  }
-
-  // 把结算文案/治安备注写回 flags.combat（刷新后结算页一致）
-  const [latestRow] = await db.select().from(schema.players).where(eq(schema.players.id, fresh.id)).limit(1);
-  const finalFlags = parseJson<Record<string, unknown>>(latestRow?.flags ?? fresh.flags, {});
-  finalFlags.combat = state;
-  await db.update(schema.players).set({ flags: JSON.stringify(finalFlags) }).where(eq(schema.players.id, fresh.id));
-  await db.insert(schema.eventLog).values({
-    saveId: save.id,
-    gameMinute: fresh.gameMinute,
-    type: "combat_end",
-    text: `${state.settlementText}${state.policeNote ? " " + state.policeNote : ""}`,
-    dataJson: JSON.stringify({
-      combatId: state.id, kind: state.kind, outcome: state.outcome, rounds: state.round,
-      lootCash: state.lootCash, moneyDelta, injury: injury?.label ?? null,
-      contrabandWeapon: me.contrabandWeapon, caseId: createdCaseId,
-    }),
-  });
-  if (injury && grade !== "none") {
-    await notify(ctx, save.id, "health", `你受了${injury.label}，预计${formatDate(injury.recoverDay)}自然恢复；去医院可治疗（¥${injury.treatCost}）。`, "status");
-  }
-  ctx.invalidateQueries();
-  return state;
-}
 
 // ---------------------------------------------------------------------------
 // Wave 14 工作/技能/创业辅助：flags.skills/employment/business、视图组装、
@@ -2627,7 +2359,7 @@ function bossJobViews(wc: WorkContext): JobViewOut[] {
 }
 
 function isAgencyScene(sceneType: string): boolean {
-  return ["office", "office_lobby", "commercial_street", "compound_shop", "property_center"].includes(sceneType);
+  return ["office", "office_lobby", "commercial_street", "compound_shop", "residential_gate"].includes(sceneType);
 }
 
 function isUniversityScene(scene: { type: string; districtId: string; } | undefined): boolean {
@@ -2992,7 +2724,6 @@ function runInterview(
     charm: wc.stats.charm,
     statValue: statValueOf(wc, prof.skill),
     reputation: wc.player.reputation,
-    hasRecord: Boolean(wc.flags.wanted) || (normalizeRecord(wc.flags.record)?.count ?? 0) > 0,
     inviteBonus,
   });
   const roll = interviewRoll(wc.save.seed, wc.day, prof.id, channel);
@@ -3069,7 +2800,7 @@ export const Actions = {
           // Wave 15：新档初始无房，先找工作攒钱再租房（老档保留合租小屋）
           homeSceneId: null,
           housingId: null,
-          flags: JSON.stringify({ housingState: "homeless", ...defaultHeroFlags(seed) }),
+          flags: JSON.stringify({ housingState: "homeless", worldVersion: WORLD_VERSION, ...defaultHeroFlags(seed) }),
         })
         .returning();
       if (!player) throw new Error("创建主角失败。");
@@ -3148,11 +2879,11 @@ export const Actions = {
   }),
 
   getGameState: defineAction({
-    description: "读取一个存档的主角概况、当前场景、存量治安案件数，供主界面显示。Wave 1 扩展 hungry/exhausted、home、billsSummary。",
+    description: "读取一个存档的主角概况与当前场景，供主界面显示。Wave 1 扩展 hungry/exhausted、home、billsSummary。",
     request: z.object({ saveId: z.number().int().positive() }),
     response: z.object({
       save: z.object({ saveId: z.number(), name: z.string(), seed: z.string(), slot: z.number(), adultMode: z.boolean() }),
-      settings: z.object({ adultMode: z.boolean() }),
+      settings: z.object({ adultMode: z.boolean(), plotTestEnabled: z.boolean() }),
       player: z.object({
         name: z.string(),
         gender: z.string(),
@@ -3178,22 +2909,15 @@ export const Actions = {
         currentNodeId: z.string(),
         hungry: z.boolean(),
         exhausted: z.boolean(),
-        wanted: z.boolean(),
-        /** Wave 12 五维有效值（含装备加成）与派生攻击/防御 */
+        /** Wave 12 五维有效值（含装备加成） */
         stats: fiveStatsShape,
-        attack: z.number(),
-        defense: z.number(),
         injury: injuryShape,
-        inCombat: z.boolean(),
-        /** Wave 16 通缉/案底/警察上门待抉择 */
-        wantedInfo: wantedShape,
         /** Wave 22 主角形象：立绘/背景/形象名，未设置默认普通人+种子随机背景 */
         heroSpriteId: z.string(),
         heroBgId: z.string(),
         heroLabel: z.string(),
       }),
       unreadNotifications: z.number(),
-      police: z.object({ activeCases: z.number(), solvedCases: z.number() }),
       home: z.object({
         homeSceneId: z.string(),
         homeSceneName: z.string(),
@@ -3215,28 +2939,10 @@ export const Actions = {
       const status = statusView(fiveStats, equipState.summary);
       const flags = parseJson<Record<string, unknown>>(playerWithStats.flags, {});
       const injury = injuryOfPlayer(player);
-      // Wave 16 临检：通缉在身进入派出所/医院/车站场景，种子判定被认出
-      let wantedNow = normalizeWanted(flags.wanted);
-      let visitNow = normalizePoliceVisit(flags.policeVisit);
-      const curScene = SCENES[player.currentSceneId];
-      if (
-        wantedNow && !visitNow && curScene &&
-        normalizeCombatState(flags.combat)?.phase !== "active" &&
-        isCheckpointScene(curScene.type, curScene.name) &&
-        checkpointToday(save.seed, dayIndex(player.gameMinute), curScene.id, curScene.districtId, wantedNow)
-      ) {
-        visitNow = { kind: "checkpoint", day: dayIndex(player.gameMinute), level: wantedNow.level, sceneId: curScene.id, sceneName: curScene.name };
-        flags.policeVisit = visitNow;
-        await db.update(schema.players).set({ flags: JSON.stringify(flags) }).where(eq(schema.players.id, player.id));
-        await notify(ctx, save.id, "police", `【临检】在${curScene.name}被民警认出来了（${WANTED_LABELS[wantedNow.level]}），配合、拒捕还是躲起来？`, "police");
-      }
       const injuries = [...new Set([
         ...(Array.isArray(flags.injuries) ? (flags.injuries as string[]) : []),
         ...(injury ? [injury.label] : []),
       ])];
-      const policeRows = await db.select().from(schema.policeCases).where(eq(schema.policeCases.saveId, args.saveId));
-      const activeCases = policeRows.filter((r) => ["registered", "active", "taskforce"].includes(r.status)).length;
-      const solvedCases = policeRows.filter((r) => r.status === "solved").length;
       const homeSceneId = player.homeSceneId ?? "";
       const housingState = normalizeLease(flags.lease)
         ? "rented"
@@ -3249,7 +2955,7 @@ export const Actions = {
         .where(eq(schema.notifications.saveId, args.saveId));
       return {
         save: { saveId: save.id, name: save.name, seed: save.seed, slot: save.slot, adultMode: save.adultMode === 1 },
-        settings: { adultMode: save.adultMode === 1 },
+        settings: { adultMode: save.adultMode === 1, plotTestEnabled: plotTestEnabledOf(player) },
         player: {
           name: player.name,
           gender: player.gender,
@@ -3277,17 +2983,11 @@ export const Actions = {
             return n?.parentId || n?.id || WORLD_NODE_ID;
           })(),
           ...needFlags(player.satiety, player.energy),
-          wanted: Boolean(wantedNow),
-          wantedInfo: wantedView(wantedNow, normalizeRecord(flags.record), visitNow),
           stats: status.effective,
-          attack: status.derived.attack,
-          defense: status.derived.defense,
           injury: injuryView(injury, player),
-          inCombat: normalizeCombatState(flags.combat)?.phase === "active",
           ...heroLookOf(flags, save.seed),
         },
         unreadNotifications: notifRows.filter((r) => r.read === 0).length,
-        police: { activeCases, solvedCases },
         home: {
           homeSceneId,
           homeSceneName: homeSceneId ? sceneName(homeSceneId) : "暂无住所",
@@ -3332,6 +3032,8 @@ export const Actions = {
           met: z.boolean(),
           affection: z.number(),
           familiarity: z.number(),
+          /** Wave46：今天是否已给此人送过礼（送礼按钮灰色「今日已送」） */
+          giftedToday: z.boolean(),
           // Wave 14 只增：NPC 职业派生（未成年/学生为 null）
           profession: z.string().nullable(),
           professionId: z.string().nullable(),
@@ -3359,6 +3061,10 @@ export const Actions = {
         };
       }
       const presence = getScenePresence(save.seed, sceneId, player.gameMinute);
+      // Wave48：剧情阶段轨迹覆写调整在场（带离移除/带到加入）
+      presence.people = await applyPlotOverridesToPeople(
+        ctx, save, player, sceneId, player.gameMinute, presence.people,
+      );
       const stateRows = await db
         .select()
         .from(schema.npcStates)
@@ -3372,6 +3078,7 @@ export const Actions = {
           met: st ? st.met !== 0 : false,
           affection: st?.affection ?? 0,
           familiarity: st?.familiarity ?? 0,
+          giftedToday: parseJson<Record<string, unknown>>(st?.flags, {}).lastGiftDay === dayIndex(player.gameMinute),
           profession: npcProf?.profession ?? null,
           professionId: npcProf?.professionId ?? null,
           skillTitle: npcProf?.skillTitle ?? null,
@@ -3406,6 +3113,7 @@ export const Actions = {
               met: true,
               affection: 0,
               familiarity: 0,
+              giftedToday: parseJson<Record<string, unknown>>(stateByNpc.get(emp.npcId)?.flags, {}).lastGiftDay === dayIndex(player.gameMinute),
               profession: prof?.name ?? null,
               professionId: emp.professionId,
               skillTitle: prof ? skillTitleOf(prof.skill, emp.skillLevel) : null,
@@ -3444,6 +3152,7 @@ export const Actions = {
               met: true,
               affection: st?.affection ?? 5,
               familiarity: st?.familiarity ?? 10,
+              giftedToday: parseJson<Record<string, unknown>>(st?.flags, {}).lastGiftDay === dayIndex(player.gameMinute),
               profession: mate.job,
               professionId: null,
               skillTitle: null,
@@ -3457,58 +3166,11 @@ export const Actions = {
         sceneName: scene.name,
         sceneType: scene.type,
         timeText: formatDayTime(player.gameMinute),
-        capacity: presence.capacity,
+        capacity: people.length,
         candidateCount: presence.presentCandidates,
         fixedCount: presence.fixedCount,
         overflow: presence.overflow,
         people,
-      };
-    },
-  }),
-
-  listTravelOptions: defineAction({
-    description:
-      "场景页「去哪儿」快捷列表：返回从当前场景出发最近的 36 个可步行前往场景（同片区优先、耗时短的优先）与目的地总数；全量 439 个目的地经片区地图热点进入，任意场景可用 listTransportPlans 查五种交通。",
-    request: z.object({ saveId: z.number().int().positive() }),
-    response: z.object({
-      currentSceneId: z.string(),
-      currentSceneName: z.string(),
-      totalOptions: z.number(),
-      options: z.array(
-        z.object({
-          sceneId: z.string(),
-          name: z.string(),
-          districtName: z.string(),
-          minutes: z.number(),
-          sameDistrict: z.boolean(),
-          visited: z.boolean(),
-        }),
-      ),
-    }),
-    async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const current = SCENES[player.currentSceneId];
-      const rows = await db
-        .select({ sceneId: schema.sceneStates.sceneId, visited: schema.sceneStates.visited })
-        .from(schema.sceneStates)
-        .where(eq(schema.sceneStates.saveId, args.saveId));
-      const visitedSet = new Set(rows.filter((r) => r.visited !== 0).map((r) => r.sceneId));
-      const allOptions = travelOptionsFrom(player.currentSceneId);
-      const moveFactor = injuryOfPlayer(player)?.moveFactor ?? 1;
-      const options = allOptions.slice(0, 36).map((o) => ({
-        sceneId: o.sceneId,
-        name: o.name,
-        districtName: o.districtName,
-        minutes: Math.ceil(o.minutes * moveFactor),
-        sameDistrict: o.sameDistrict,
-        visited: visitedSet.has(o.sceneId),
-      }));
-      return {
-        currentSceneId: player.currentSceneId,
-        currentSceneName: current?.name ?? player.currentSceneId,
-        totalOptions: allOptions.length,
-        options,
       };
     },
   }),
@@ -4002,6 +3664,12 @@ export const Actions = {
       const source = args.source ?? (inShop ? "shop" : "bag");
       if (source === "shop" && !inShop) throw new Error("这里买不到这个。换个有售卖点的地方，或吃背包里的。");
       if (source === "bag" && !inBag) throw new Error("背包里没有这个。");
+      if (source === "shop") {
+        // Wave46 地点门控：餐饮场景走点餐岗位，超市/便利店走购物岗位（店员不在场关门）
+        const scene = SCENES[player.currentSceneId];
+        const kind: SceneFunctionKind = scene && sceneFunctionKinds(scene.type).includes("order") ? "order" : "shop";
+        assertSceneFunction(scene, kind, player.gameMinute);
+      }
       if (source === "shop" && player.money < food.price) throw new Error(`现金不够：${food.name}要 ¥${food.price}。`);
 
       const decayed = applyTimeDecay({ satiety: player.satiety, energy: player.energy }, food.minutes);
@@ -4102,7 +3770,7 @@ export const Actions = {
   }),
 
   sleep: defineAction({
-    description: "在家（租约房/老档合租小屋）或宿舍睡觉：睡到下一个 07:00，恢复精力/心情/健康，触发跨天账单与治安结算。无房用 sleepHomeless（网吧/宾馆/长椅）。",
+    description: "在家（租约房/老档合租小屋）或宿舍睡觉：睡到下一个 07:00，恢复精力/心情/健康，触发跨天账单结算。无房用 sleepHomeless（网吧/宾馆/长椅）。",
     request: z.object({ saveId: z.number().int().positive() }),
     response: z.object({
       sleptMinutes: z.number(),
@@ -4183,10 +3851,11 @@ export const Actions = {
   }),
 
   getWallet: defineAction({
-    description: "钱包：现金、账单（含逾期）、最近流水（event_log）、贷款概览。",
+    description: "钱包：现金、银行存款余额（Wave50）、账单（含逾期）、最近流水（event_log）、贷款概览。",
     request: z.object({ saveId: z.number().int().positive() }),
     response: z.object({
       money: z.number(),
+      bankBalance: z.number(),
       bills: z.array(
         z.object({
           id: z.number(),
@@ -4233,7 +3902,7 @@ export const Actions = {
         .where(
           and(
             eq(schema.eventLog.saveId, args.saveId),
-            inArray(schema.eventLog.type, ["eat", "travel", "bill_paid", "bill_overdue", "purchase", "sleep"]),
+            inArray(schema.eventLog.type, ["eat", "travel", "bill_paid", "bill_overdue", "purchase", "sleep", "bank_deposit", "bank_withdraw", "bank_interest", "library_fine"]),
           ),
         )
         .orderBy(desc(schema.eventLog.id))
@@ -4241,6 +3910,7 @@ export const Actions = {
       const loanRows = await db.select().from(schema.loans).where(eq(schema.loans.saveId, args.saveId));
       return {
         money: player.money,
+        bankBalance: normalizeBankState(parseJson<Record<string, unknown>>(player.flags, {}).bank).balance,
         bills: billRows.map(billView),
         transactions: txRows.map((r) => {
           const data = parseJson<Record<string, unknown>>(r.dataJson, {});
@@ -4326,9 +3996,13 @@ export const Actions = {
             const def = ITEMS[r.itemId];
             const food = foodOf(r.itemId);
             const equip = equipmentOf(r.itemId);
+            const meta = parseJson<Record<string, unknown>>(r.metaJson, {});
             return {
               itemId: r.itemId,
-              name: def?.name ?? food?.name ?? equip?.name ?? r.itemId,
+              // Wave50 借阅图书在背包里显示具体书名
+              name: typeof meta.title === "string" && meta.title
+                ? `《${meta.title}》`
+                : def?.name ?? food?.name ?? equip?.name ?? r.itemId,
               desc:
                 def?.desc ??
                 (food
@@ -4339,7 +4013,7 @@ export const Actions = {
               type: def?.type ?? (food ? "food" : equip ? "equipment" : "misc"),
               qty: r.qty,
               usable: !!food,
-              meta: parseJson<Record<string, unknown>>(r.metaJson, {}),
+              meta,
             };
           }),
       };
@@ -4351,7 +4025,7 @@ export const Actions = {
   // -----------------------------------------------------------------------
 
   getStatus: defineAction({
-    description: "五维状态：力量/敏捷/体质/魅力/智力（基础+装备加成+有效值+经验进度）与派生攻击/防御/生命/先手/负重/社交。老档自动补掷。",
+    description: "五维状态：力量/敏捷/体质/魅力/智力（基础+装备加成+有效值+经验进度）与派生生命/负重/社交。老档自动补掷。",
     request: z.object({ saveId: z.number().int().positive() }),
     response: statusShape,
     async handler(ctx, args) {
@@ -4364,7 +4038,7 @@ export const Actions = {
 
   getEquipment: defineAction({
     description:
-      "装备全貌：六槽位穿戴、背包装备实例（耐久/加成/维修价）、当前场景商店可买清单、拾取点与入室偷窃/锻炼可用性。",
+      "装备全貌：五槽位服饰配饰穿戴、背包装备实例（耐久/加成/维修价）、当前场景商店可买清单、锻炼可用性。",
     request: z.object({ saveId: z.number().int().positive() }),
     response: z.object({
       slots: z.array(
@@ -4384,14 +4058,11 @@ export const Actions = {
           tier: z.number(),
           price: z.number(),
           bonusText: z.string(),
-          contraband: z.boolean(),
           desc: z.string(),
         }),
       ),
       shopKinds: z.array(z.string()),
       canRepair: z.boolean(),
-      pickup: z.object({ available: z.boolean(), hint: z.string() }),
-      steal: z.object({ available: z.boolean(), hint: z.string() }),
       exercise: z.object({ available: z.boolean(), gym: z.boolean() }),
       status: statusShape,
     }),
@@ -4402,19 +4073,6 @@ export const Actions = {
       const scene = SCENES[player.currentSceneId];
       const sceneType = scene?.type ?? "";
       const equippedIds = new Set(Object.values(equip.equippedBySlot).map((r) => r!.id));
-      const flags = parseJson<Record<string, unknown>>(player.flags, {});
-      const day = dayIndex(player.gameMinute);
-
-      const loot = PICKUP_SCENE_TYPES.has(sceneType) ? pickupLootAt(save.seed, player.currentSceneId, day) : null;
-      const pickupTaken = parseJson<Record<string, number>>(JSON.stringify(flags.pickupTaken ?? {}), {});
-      const pickupAvailable = !!loot && pickupTaken[player.currentSceneId] !== loot.cycle;
-
-      const isOthersHome =
-        (sceneType === "household_door" || sceneType === "residence_interior") &&
-        player.currentSceneId !== player.homeSceneId;
-      const stolen = parseJson<Record<string, number>>(JSON.stringify(flags.stolen ?? {}), {});
-      const stealAvailable = isOthersHome && stolen[player.currentSceneId] !== day;
-
       const ex = exerciseAt(sceneType, scene?.name ?? "");
       return {
         slots: EQUIP_SLOTS.map((slot) => {
@@ -4436,23 +4094,10 @@ export const Actions = {
           tier: d.tier,
           price: d.price,
           bonusText: bonusTextOf(d),
-          contraband: d.contraband === true,
           desc: d.desc,
         })),
         shopKinds: shopKindsAtScene(sceneType),
         canRepair: canRepairAt(sceneType),
-        pickup: {
-          available: pickupAvailable,
-          hint: pickupAvailable
-            ? "附近好像有人落下了东西，翻找一下也许有收获。"
-            : PICKUP_SCENE_TYPES.has(sceneType)
-              ? "这里暂时没什么可捡的，过几天再来看看。"
-              : "",
-        },
-        steal: {
-          available: stealAvailable,
-          hint: stealAvailable ? "这是别人家，屋里有衣物装备。偷拿有被发现报警的风险。" : "",
-        },
         exercise: { available: ex.ok, gym: ex.gym },
         status: statusView(stats, equip.summary, injuryView(injuryOfPlayer(player), player)),
       };
@@ -4490,7 +4135,7 @@ export const Actions = {
     description: "卸下指定槽位的装备回背包。",
     request: z.object({
       saveId: z.number().int().positive(),
-      slot: z.enum(["head", "torso", "legs", "feet", "weapon", "accessory"]),
+      slot: z.enum(["head", "torso", "legs", "feet", "accessory"]),
     }),
     response: z.object({ ok: z.boolean(), message: z.string(), status: statusShape }),
     async handler(ctx, args) {
@@ -4517,7 +4162,7 @@ export const Actions = {
   }),
 
   buyEquipment: defineAction({
-    description: "在当前场景商店购买装备（服装店/鞋店/五金/安保用品按场景类型挂靠，片区决定最高档位），扣现金入背包。",
+    description: "在当前场景商店购买服饰配饰（服装店/鞋店/五金按场景类型挂靠，片区决定最高档位）；店员不在场关门不可买。扣现金入背包。",
     request: z.object({ saveId: z.number().int().positive(), itemId: z.string().trim().min(1).max(80) }),
     response: z.object({ ok: z.boolean(), message: z.string(), money: z.number(), inventoryId: z.number() }),
     async handler(ctx, args) {
@@ -4528,6 +4173,7 @@ export const Actions = {
       const scene = SCENES[player.currentSceneId];
       const stock = equipmentStockAt(scene?.type ?? "", scene?.districtId ?? "oldtown");
       if (!stock.some((d) => d.id === def.id)) throw new Error("这里买不到这个。去商场、商业街或对应的专卖店看看。");
+      assertSceneFunction(scene, "shop", player.gameMinute);
       if (player.money < def.price) throw new Error(`现金不够：${def.name}要 ¥${def.price}。`);
       const [row] = await db
         .insert(schema.inventory)
@@ -4549,175 +4195,6 @@ export const Actions = {
       });
       ctx.invalidateQueries();
       return { ok: true, message: `买下了${def.name}，在状态页穿上。`, money, inventoryId: row!.id };
-    },
-  }),
-
-  pickupItem: defineAction({
-    description: "拾取当前场景遗落的装备（公园长椅/垃圾桶/遗失物等拾取点，确定性刷新周期 3 天），耗时 5 分钟。",
-    request: z.object({ saveId: z.number().int().positive() }),
-    response: z.object({
-      ok: z.boolean(),
-      message: z.string(),
-      itemName: z.string(),
-      gameMinute: z.number(),
-      notifications: z.array(z.string()),
-    }),
-    async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const scene = SCENES[player.currentSceneId];
-      if (!scene || !PICKUP_SCENE_TYPES.has(scene.type)) throw new Error("这里没什么可捡的。去公园、广场、巷口看看。");
-      const day = dayIndex(player.gameMinute);
-      const loot = pickupLootAt(save.seed, player.currentSceneId, day);
-      const flags = parseJson<Record<string, unknown>>(player.flags, {});
-      const taken = parseJson<Record<string, number>>(JSON.stringify(flags.pickupTaken ?? {}), {});
-      if (!loot || taken[player.currentSceneId] === loot.cycle) throw new Error("翻了翻，暂时没什么可捡的，过几天再来。");
-      taken[player.currentSceneId] = loot.cycle;
-      flags.pickupTaken = taken;
-      const durability = Math.round(loot.item.durabilityMax * 0.6);
-      await db.insert(schema.inventory).values({
-        saveId: args.saveId,
-        itemId: loot.item.id,
-        qty: 1,
-        metaJson: JSON.stringify({ durability, source: "pickup" }),
-      });
-      const decayed = applyTimeDecay({ satiety: player.satiety, energy: player.energy }, 5);
-      const { player: fresh, rollover } = await commitTimeAdvance(ctx, args.saveId, player, player.gameMinute + 5, {
-        satiety: decayed.satiety,
-        energy: decayed.energy,
-        flags: JSON.stringify(flags),
-      });
-      await db.insert(schema.eventLog).values({
-        saveId: args.saveId,
-        gameMinute: fresh.gameMinute,
-        type: "pickup",
-        text: `在${scene.name}捡到${loot.item.name}`,
-        dataJson: JSON.stringify({ itemId: loot.item.id, sceneId: scene.id }),
-      });
-      ctx.invalidateQueries();
-      return {
-        ok: true,
-        message: `捡到了${loot.item.name}（耐久 ${durability}/${loot.item.durabilityMax}），在状态页穿上。`,
-        itemName: loot.item.name,
-        gameMinute: fresh.gameMinute,
-        notifications: rollover.notifications,
-      };
-    },
-  }),
-
-  stealEquipment: defineAction({
-    description:
-      "入室偷窃：站在他人家房门/室内时偷一件衣物装备（同场景每天一次），走现有犯罪判定+治安链，目击者可能报警建卷。",
-    request: z.object({ saveId: z.number().int().positive() }),
-    response: z.object({
-      ok: z.boolean(),
-      message: z.string(),
-      itemName: z.string(),
-      reported: z.boolean(),
-      policeNote: z.string(),
-      gameMinute: z.number(),
-      notifications: z.array(z.string()),
-    }),
-    async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const scene = SCENES[player.currentSceneId];
-      const isOthersHome =
-        scene &&
-        (scene.type === "household_door" || scene.type === "residence_interior") &&
-        player.currentSceneId !== player.homeSceneId;
-      if (!isOthersHome) throw new Error("这里不是别人家，没什么可偷的。");
-      const day = dayIndex(player.gameMinute);
-      const flags = parseJson<Record<string, unknown>>(player.flags, {});
-      const stolen = parseJson<Record<string, number>>(JSON.stringify(flags.stolen ?? {}), {});
-      if (stolen[player.currentSceneId] === day) throw new Error("这家今天已经翻过了，再待下去要出事。");
-      stolen[player.currentSceneId] = day;
-      flags.stolen = stolen;
-
-      const loot = stealLootAt(save.seed, player.currentSceneId, day);
-      await db.insert(schema.inventory).values({
-        saveId: args.saveId,
-        itemId: loot.item.id,
-        qty: 1,
-        metaJson: JSON.stringify({ durability: loot.durability, source: "stolen" }),
-      });
-      const decayed = applyTimeDecay({ satiety: player.satiety, energy: player.energy }, 10);
-      const { player: fresh, rollover } = await commitTimeAdvance(ctx, args.saveId, player, player.gameMinute + 10, {
-        satiety: decayed.satiety,
-        energy: decayed.energy,
-        flags: JSON.stringify(flags),
-      });
-
-      // 治安链：入室盗窃草稿交 assessCrime，有人报警才建卷宗（同剧情犯罪口径）
-      const crime: CrimeDraft = {
-        id: `steal_${player.currentSceneId}_${day}_${fresh.gameMinute}`,
-        kind: "burglary",
-        label: `入室盗窃（${scene.name}）`,
-        districtId: scene.districtId,
-        sceneId: scene.id,
-        anchorId: scene.defaultAnchorId,
-        weapon: false,
-        injuries: "none",
-        stolenAmount: loot.item.price,
-        timeMinute: fresh.gameMinute,
-        witnessCount: stealWitnessCount(save.seed, player.currentSceneId, player.gameMinute),
-        notes: [],
-      };
-      const disposition = assessCrime(crime, getPoliceProfile(policeProfileIdOf(scene.districtId)), save.seed);
-      if (disposition.caseFile) {
-        const cf = disposition.caseFile;
-        let caseId = `case_${crime.id}`;
-        const [dupe] = await db
-          .select({ id: schema.policeCases.id })
-          .from(schema.policeCases)
-          .where(eq(schema.policeCases.id, caseId))
-          .limit(1);
-        if (dupe) caseId = `${caseId}_${randomId("x")}`;
-        await db.insert(schema.policeCases).values({
-          id: caseId,
-          saveId: args.saveId,
-          districtId: cf.districtId,
-          kind: crime.kind,
-          label: crime.label,
-          severity: cf.severity,
-          tier: cf.tier,
-          status: cf.status,
-          reported: cf.reported ? 1 : 0,
-          reportedBy: cf.reportedBy ?? null,
-          accepted: cf.accepted ? 1 : 0,
-          evidence: cf.evidence,
-          progress: cf.progress,
-          assignedToday: cf.assignedToday ? 1 : 0,
-          crimeJson: JSON.stringify(crime),
-          createdAtMinute: cf.createdAtMinute,
-          lastUpdatedMinute: cf.lastUpdatedMinute,
-          solvedAtMinute: cf.solvedAtMinute ?? null,
-          note: cf.note,
-        });
-      }
-      await db.insert(schema.eventLog).values({
-        saveId: args.saveId,
-        gameMinute: fresh.gameMinute,
-        type: disposition.caseFile ? "police_case" : "crime_unreported",
-        text: `偷了${loot.item.name}。${disposition.note}`,
-        dataJson: JSON.stringify({
-          crimeKind: crime.kind,
-          itemId: loot.item.id,
-          reported: disposition.reported,
-          accepted: disposition.accepted,
-          status: disposition.status,
-        }),
-      });
-      ctx.invalidateQueries();
-      return {
-        ok: true,
-        message: `顺走了${loot.item.name}（耐久 ${loot.durability}/${loot.item.durabilityMax}）。`,
-        itemName: loot.item.name,
-        reported: disposition.reported,
-        policeNote: disposition.note,
-        gameMinute: fresh.gameMinute,
-        notifications: rollover.notifications,
-      };
     },
   }),
 
@@ -4818,82 +4295,8 @@ export const Actions = {
   }),
 
 
-  startCombat: defineAction({
-    description:
-      "对当前场景在场的成年 NPC 开启回合制战斗（打人/抢劫/自卫，最多 3 个对手）；未成年硬拦截。战斗状态落 flags.combat，刷新可恢复。",
-    request: z.object({
-      saveId: z.number().int().positive(),
-      kind: z.enum(["assault", "robbery", "defense"]).default("assault"),
-      npcIds: z.array(z.string().trim().min(1).max(80)).min(1).max(3),
-    }),
-    response: z.object({ combat: combatShape }),
-    async handler(ctx, args) {
-      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const presence = getScenePresence(save.seed, player.currentSceneId, player.gameMinute);
-      const enemies: EnemySeed[] = [];
-      for (const npcId of [...new Set(args.npcIds)]) {
-        const person = presence.people.find((x) => x.npcId === npcId);
-        if (!person) throw new Error("这个人不在这里，没法动手。");
-        if (person.age < 18) throw new Error("不能对未成年人动手。");
-        const profile = generateNpcProfile(save.seed, npcId, SCENES[player.currentSceneId]?.districtId ?? "oldtown");
-        enemies.push({
-          npcId, name: person.name, title: person.title, age: person.age, gender: person.gender,
-          avatarId: person.avatarId, glow: person.glow, cash: profile.cash, tags: profile.tags,
-        });
-      }
-      const state = await buildAndStoreCombat(ctx, save, player, args.kind, enemies);
-      return { combat: combatView(state, parseJson<Record<string, unknown>>(player.flags, {}), save.seed) };
-    },
-  }),
-
-  combatAction: defineAction({
-    description:
-      "战斗回合：玩家选技能（普通攻击/重击/格挡/闪避/威慑/夺械/逃跑）与目标，全体按先手行动，NPC 走 AI；结束自动结算钱物/伤势/耐久/治安链。",
-    request: z.object({
-      saveId: z.number().int().positive(),
-      action: z.enum(["attack", "heavy", "block", "dodge", "intimidate", "disarm", "flee"]),
-      targetId: z.string().trim().min(1).max(80).optional(),
-    }),
-    response: z.object({ combat: combatShape, notifications: z.array(z.string()) }),
-    async handler(ctx, args) {
-      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const flags = parseJson<Record<string, unknown>>(player.flags, {});
-      const current = normalizeCombatState(flags.combat);
-      if (!current) throw new Error("现在没有进行中的战斗。");
-      if (current.phase !== "active") return { combat: combatView(current, flags, save.seed), notifications: [] };
-      const next = combatRound(current, {
-        action: args.action as CombatActionKind,
-        targetId: args.targetId,
-      });
-      if (next.phase === "finished") {
-        const settled = await settleCombat(ctx, save, player, next);
-        const notes = [settled.settlementText];
-        if (settled.policeNote) notes.push(settled.policeNote);
-        if (settled.injuryLabel) notes.push(`你受了${settled.injuryLabel}，去医院可以治疗。`);
-        return { combat: combatView(settled, flags, save.seed), notifications: notes };
-      }
-      flags.combat = next;
-      const db = ctx.db<typeof schema>();
-      await db.update(schema.players).set({ flags: JSON.stringify(flags) }).where(eq(schema.players.id, player.id));
-      ctx.invalidateQueries();
-      return { combat: combatView(next, flags, save.seed), notifications: [] };
-    },
-  }),
-
-  getCombatState: defineAction({
-    description: "读取当前/最近一场战斗状态（刷新恢复战斗舞台与结算页）；无战斗返回 null。",
-    request: z.object({ saveId: z.number().int().positive() }),
-    response: z.object({ combat: combatShape.nullable() }),
-    async handler(ctx, args) {
-      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const flags = parseJson<Record<string, unknown>>(player.flags, {});
-      const state = normalizeCombatState(flags.combat);
-      return { combat: state ? combatView(state, flags, save.seed) : null };
-    },
-  }),
-
   treatInjury: defineAction({
-    description: "在医院治疗伤势：按伤级收费并推进时间，治愈后工作/移动/精力恢复惩罚解除。",
+    description: "在医院治疗伤势（地点功能·看病）：医生在场才可治，按伤级收费并推进时间，治愈后惩罚解除。",
     request: z.object({ saveId: z.number().int().positive() }),
     response: z.object({
       ok: z.boolean(), message: z.string(), money: z.number(), health: z.number(),
@@ -4904,6 +4307,7 @@ export const Actions = {
       const { player } = await loadSaveAndPlayer(ctx, args.saveId);
       const scene = SCENES[player.currentSceneId];
       if (!isHospitalSceneType(scene?.type ?? "")) throw new Error("这里不能治伤，去医院或社区卫生服务中心。");
+      assertSceneFunction(scene, "heal", player.gameMinute);
       const injury = injuryOfPlayer(player);
       if (!injury) throw new Error("你现在没有需要治疗的伤势。");
       if (player.money < injury.treatCost) throw new Error(`现金不够：治疗${injury.label}要 ¥${injury.treatCost}。`);
@@ -4936,156 +4340,6 @@ export const Actions = {
         money: fresh.money, health: fresh.health,
         gameMinute: fresh.gameMinute, timeText: formatDayTime(fresh.gameMinute),
         notifications: rollover.notifications,
-      };
-    },
-  }),
-
-  getWanted: defineAction({
-    description: "通缉与案底：通缉等级/点数/已破未捕案件数/拒捕次数、案底记录、警察上门待抉择、当前场景能否自首。",
-    request: z.object({ saveId: z.number().int().positive() }),
-    response: z.object({
-      wantedInfo: wantedShape,
-      canSurrender: z.boolean(),
-      surrenderHint: z.string(),
-    }),
-    async handler(ctx, args) {
-      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const flags = parseJson<Record<string, unknown>>(player.flags, {});
-      const wanted = normalizeWanted(flags.wanted);
-      const scene = SCENES[player.currentSceneId];
-      const atStation = scene ? isPoliceStationScene(scene.type, scene.name) : false;
-      return {
-        wantedInfo: wantedView(wanted, normalizeRecord(flags.record), normalizePoliceVisit(flags.policeVisit)),
-        canSurrender: Boolean(wanted) && atStation,
-        surrenderHint: !wanted
-          ? "你现在没有通缉在身。"
-          : atStation
-            ? "在这里自首，拘留与罚款减免 40%。"
-            : "去派出所/政务大厅自首，拘留与罚款减免 40%。",
-      };
-    },
-  }),
-
-  respondPoliceVisit: defineAction({
-    description:
-      "回应警察上门/临检：comply 配合逮捕结算；hide 躲藏判定（敏捷+场景，成功暂避、失败被抓）；resist 拒捕进回合制战斗（民警警棍+防刺背心，胜逃脱加重通缉、败逮捕加刑）。",
-    request: z.object({
-      saveId: z.number().int().positive(),
-      choice: z.enum(["comply", "hide", "resist"]),
-    }),
-    response: z.object({
-      message: z.string(),
-      combat: combatShape.nullable(),
-      arrest: z.object({
-        days: z.number(), fine: z.number(), debt: z.number(), label: z.string(),
-        gameMinute: z.number(), timeText: z.string(),
-      }).nullable(),
-      wantedInfo: wantedShape,
-      notifications: z.array(z.string()),
-    }),
-    async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const flags = parseJson<Record<string, unknown>>(player.flags, {});
-      const visit = normalizePoliceVisit(flags.policeVisit);
-      const wanted = normalizeWanted(flags.wanted);
-      if (!visit || !wanted) throw new Error("现在没有警察找上门。");
-      const day = dayIndex(player.gameMinute);
-      if (args.choice === "comply") {
-        const arrest = await arrestSettlement(ctx, save, player, { source: visit.kind });
-        const freshFlags = parseJson<Record<string, unknown>>(
-          (await db.select().from(schema.players).where(eq(schema.players.id, player.id)).limit(1))[0]?.flags ?? "{}", {},
-        );
-        return {
-          message: arrest.message, combat: null,
-          arrest: { days: arrest.days, fine: arrest.fine, debt: arrest.debt, label: arrest.label, gameMinute: arrest.gameMinute, timeText: arrest.timeText },
-          wantedInfo: wantedView(normalizeWanted(freshFlags.wanted), normalizeRecord(freshFlags.record), null),
-          notifications: arrest.notifications,
-        };
-      }
-      if (args.choice === "hide") {
-        const scene = SCENES[player.currentSceneId];
-        const indoor = Boolean(scene && /interior|door|dormitory|classroom|canteen|office|hospital|mall|store|government/.test(scene.type));
-        const atHome = player.currentSceneId === player.homeSceneId;
-        const chance = hideChance(player.agility, wanted.level, indoor, atHome);
-        const roll = seededRandom(save.seed, "police-hide", day, player.currentSceneId, visit.kind);
-        if (roll < chance) {
-          flags.wanted = { ...wanted, lastVisitDay: day };
-          delete flags.policeVisit;
-          const decayed = applyTimeDecay({ satiety: player.satiety, energy: player.energy }, 30);
-          const { rollover } = await commitTimeAdvance(ctx, save.id, player, player.gameMinute + 30, {
-            satiety: decayed.satiety, energy: Math.max(0, decayed.energy - 5),
-            flags: JSON.stringify(flags),
-          });
-          const message = "你屏住呼吸躲了起来，民警敲了半天门没人应，留下一张传唤单走了。通缉还在，躲得了一时躲不了一世。";
-          await notify(ctx, save.id, "police", message, "police");
-          ctx.invalidateQueries();
-          return {
-            message, combat: null, arrest: null,
-            wantedInfo: wantedView(normalizeWanted(flags.wanted), normalizeRecord(flags.record), null),
-            notifications: rollover.notifications,
-          };
-        }
-        const arrest = await arrestSettlement(ctx, save, player, { source: "hide_failed" });
-        return {
-          message: `躲藏失败，被民警当场按住。${arrest.message}`, combat: null,
-          arrest: { days: arrest.days, fine: arrest.fine, debt: arrest.debt, label: arrest.label, gameMinute: arrest.gameMinute, timeText: arrest.timeText },
-          wantedInfo: wantedView(null, normalizeRecord(parseJson<Record<string, unknown>>(
-            (await db.select().from(schema.players).where(eq(schema.players.id, player.id)).limit(1))[0]?.flags ?? "{}", {},
-          ).record), null),
-          notifications: arrest.notifications,
-        };
-      }
-      // resist：拒捕战斗
-      flags.policeCombat = true;
-      delete flags.policeVisit;
-      await db.update(schema.players).set({ flags: JSON.stringify(flags) }).where(eq(schema.players.id, player.id));
-      const enemies: EnemySeed[] = policeSquad(wanted.level).map((cop, i) => ({
-        npcId: `police_cop_${i}`, name: cop.name, title: cop.title, age: 30 + i * 4,
-        gender: "male", avatarId: "", glow: null, cash: 0, tags: [],
-        weaponAttack: cop.weaponAttack, weaponName: cop.weaponName,
-        armorDefense: cop.armorDefense, personality: "brave" as const,
-      }));
-      const state = await buildAndStoreCombat(ctx, save, { ...player, flags: JSON.stringify(flags) }, "defense", enemies);
-      return {
-        message: "你推开民警夺路而逃，冲突爆发——打赢或逃掉能暂时脱身，被制服则逮捕加刑。",
-        combat: combatView(state, flags, save.seed), arrest: null,
-        wantedInfo: wantedView(wanted, normalizeRecord(flags.record), null),
-        notifications: [],
-      };
-    },
-  }),
-
-  surrender: defineAction({
-    description: "在派出所/政务大厅自首：拘留与罚款减免 40%，案底照记；无通缉或不在派出所场景拒绝。",
-    request: z.object({ saveId: z.number().int().positive() }),
-    response: z.object({
-      message: z.string(),
-      arrest: z.object({
-        days: z.number(), fine: z.number(), debt: z.number(), label: z.string(),
-        gameMinute: z.number(), timeText: z.string(),
-      }),
-      wantedInfo: wantedShape,
-      notifications: z.array(z.string()),
-    }),
-    async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const flags = parseJson<Record<string, unknown>>(player.flags, {});
-      if (!normalizeWanted(flags.wanted)) throw new Error("你现在没有通缉在身，不用自首。");
-      const scene = SCENES[player.currentSceneId];
-      if (!scene || !isPoliceStationScene(scene.type, scene.name)) {
-        throw new Error("自首要去派出所或政务大厅，地图上找政府/政务类地点。");
-      }
-      const arrest = await arrestSettlement(ctx, save, player, { surrender: true, source: "surrender" });
-      const freshFlags = parseJson<Record<string, unknown>>(
-        (await db.select().from(schema.players).where(eq(schema.players.id, player.id)).limit(1))[0]?.flags ?? "{}", {},
-      );
-      return {
-        message: arrest.message,
-        arrest: { days: arrest.days, fine: arrest.fine, debt: arrest.debt, label: arrest.label, gameMinute: arrest.gameMinute, timeText: arrest.timeText },
-        wantedInfo: wantedView(null, normalizeRecord(freshFlags.record), null),
-        notifications: arrest.notifications,
       };
     },
   }),
@@ -5272,120 +4526,6 @@ export const Actions = {
       return { total: scenes.length, scenes: scenes.slice(0, 50) };
     },
   }),
-
-  // -----------------------------------------------------------------------
-  // 地图（Wave 3）：城市大地图 + 片区热点；前往复用 listTransportPlans/travelWith
-  // -----------------------------------------------------------------------
-
-  getCityMap: defineAction({
-    description: "城市大地图：7 片区徽标（坐标/颜色/是否开放/场景数/玩家所在片区）+ 2 地标，拼图 9 块。",
-    request: z.object({ saveId: z.number().int().positive() }),
-    response: z.object({
-      districts: z.array(
-        z.object({
-          id: z.string(),
-          name: z.string(),
-          x: z.number(),
-          y: z.number(),
-          color: z.string(),
-          tile: z.number(),
-          available: z.boolean(),
-          sceneCount: z.number(),
-          current: z.boolean(),
-        }),
-      ),
-      landmarks: z.array(z.object({ name: z.string(), x: z.number(), y: z.number() })),
-      playerDistrictId: z.string(),
-      tileCount: z.number(),
-    }),
-    async handler(ctx, args) {
-      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const playerDistrictId = SCENES[player.currentSceneId]?.districtId ?? "oldtown";
-      return {
-        districts: DISTRICTS.map((d) => ({
-          id: d.id,
-          name: d.name,
-          x: d.x,
-          y: d.y,
-          color: d.color,
-          tile: d.tile,
-          available: d.available,
-          sceneCount: sceneCountOf(d.id),
-          current: d.id === playerDistrictId,
-        })),
-        landmarks: MAP_LANDMARKS.map((l) => ({ ...l })),
-        playerDistrictId,
-        tileCount: MAP_TILE_COUNT,
-      };
-    },
-  }),
-
-  getDistrictMap: defineAction({
-    description: "片区地图：七片区全部开放，返回该片区全部场景热点（坐标/类型/主要热点标记/是否到访/是否当前所在），前端默认只显示主要热点并可按类型筛选。",
-    request: z.object({
-      saveId: z.number().int().positive(),
-      districtId: z.string().trim().min(1).max(40),
-    }),
-    response: z.object({
-      district: z.object({
-        id: z.string(),
-        name: z.string(),
-        color: z.string(),
-        available: z.boolean(),
-      }),
-      hotspots: z.array(
-        z.object({
-          sceneId: z.string(),
-          name: z.string(),
-          x: z.number(),
-          y: z.number(),
-          type: z.string(),
-          major: z.boolean(),
-          visited: z.boolean(),
-          current: z.boolean(),
-        }),
-      ),
-    }),
-    async handler(ctx, args) {
-      const district = districtOf(args.districtId);
-      if (!district) throw new Error("片区不存在。");
-      const db = ctx.db<typeof schema>();
-      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
-      if (!district.available) {
-        return {
-          district: { id: district.id, name: district.name, color: district.color, available: false },
-          hotspots: [],
-        };
-      }
-      const rows = await db
-        .select({ sceneId: schema.sceneStates.sceneId, visited: schema.sceneStates.visited })
-        .from(schema.sceneStates)
-        .where(eq(schema.sceneStates.saveId, args.saveId));
-      const visitedSet = new Set(rows.filter((r) => r.visited !== 0).map((r) => r.sceneId));
-      const rawHotspots = hotspotsOf(district.id).filter((h) => SCENES[h.sceneId]);
-      const display = uniformDisplayCoords(`district:${district.id}`, rawHotspots.map((h) => h.sceneId));
-      const hotspots = rawHotspots
-        .map((h) => {
-          const scene = SCENES[h.sceneId]!;
-          const d = display.get(h.sceneId);
-          return {
-            sceneId: scene.id,
-            name: scene.name,
-            x: d?.x ?? h.x,
-            y: d?.y ?? h.y,
-            type: scene.type,
-            major: h.major,
-            visited: visitedSet.has(scene.id) || scene.id === player.currentSceneId,
-            current: scene.id === player.currentSceneId,
-          };
-        });
-      return {
-        district: { id: district.id, name: district.name, color: district.color, available: true },
-        hotspots,
-      };
-    },
-  }),
-
 
   // 地图层级（Wave 9）：任意节点子热点/父节点/面包屑/布局，逐层可进可退至房门
   getMapNode: defineAction({
@@ -5622,6 +4762,8 @@ export const Actions = {
         flags: { story: { startedAtMinute: state.minute, lastSessionId: sessionId } },
         talkDay: dayIndex(state.minute) + 1,
       });
+      // Wave48 剧情框架：见面触发点（新建会话计一次见面，复用会话不重复计）
+      await checkPlotTrigger(ctx, args.saveId, profile.id, "meet", { countMeet: true });
       await db.insert(schema.eventLog).values({
         saveId: args.saveId,
         gameMinute: state.minute,
@@ -5739,13 +4881,13 @@ export const Actions = {
 
   inputStoryTurn: defineAction({
     description:
-      "自由扮演主入口：玩家随便输入一句话。命中本地硬动作（威胁/打人/抢钱/翻找/跟随/控制/藏匿/搬动/递物/用物）→ 直接返回行动确认卡（秒出、不建回合）；其余一切输入一律建回合并入队 AI 自由演出（AI 理解并写 1–5 页 + social/hard 提议），AI 离线时用兜底短页而不是“没听明白”。",
+      "自由扮演主入口（Wave47 酒馆式对话）：玩家随便输入，服务端发送时组装简报（角色卡/关系网/轨迹语境/记忆分层/玩家意图，末尾只加正文 600–900 字要求）并入队 AI 长剧情演出 + social 提议钳制落账；冲突只走对话文字、无战斗结算。自有 API 直连优先（claimAiJob 认领）、Muse 队列兜底。AI 离线时用兜底短页而不是“没听明白”。",
     request: z.object({
       sessionId: z.string().trim().min(1).max(80),
-      text: z.string().trim().min(1).max(500),
+      text: z.string().trim().min(1).max(1000),
     }),
     response: z.object({
-      mode: z.enum(["hard_confirm", "ai_pending"]),
+      mode: z.enum(["ai_pending"]),
       sessionId: z.string(),
       turnId: z.number().nullable(),
       turnNo: z.number().nullable(),
@@ -5767,38 +4909,7 @@ export const Actions = {
       const suggestions = buildSuggestions(state);
       const { player } = await loadSaveAndPlayer(ctx, session.saveId);
 
-      // 1) 本地硬动作 → 秒出确认卡（不建回合、不消耗 AI）
-      const parsed = parseIntent(args.text, state);
-      if (parsed.ok && parsed.intent && HARD_VERB_SET.has(parsed.intent.verb)) {
-        const preview = previewAction(state, parsed.intent);
-        if (preview.legal) {
-          const nextState: SessionState = {
-            ...state,
-            pending: { text: args.text, intent: parsed.intent, proposedAtMinute: state.minute },
-          };
-          await db
-            .update(schema.storySessions)
-            .set({ stateJson: JSON.stringify(nextState), updatedAt: nowMs() })
-            .where(eq(schema.storySessions.id, args.sessionId));
-          return {
-            mode: "hard_confirm" as const,
-            sessionId: args.sessionId,
-            turnId: null,
-            turnNo: null,
-            playerText: args.text,
-            pages: [],
-            pagesSource: "template",
-            aiRequestId: null,
-            timeoutSec: STORY_TURN_TIMEOUT_SEC,
-            timeText: formatDayTime(state.minute),
-            minute: state.minute,
-            pendingAction: proposalOf(args.text, parsed.intent, preview),
-            suggestions,
-          };
-        }
-      }
-
-      // 2) 其余输入一律交给 AI 自由演出
+      // 一律交给 AI 自由演出
       const npc = state.npcs[session.npcId] ?? Object.values(state.npcs)[0];
       if (!npc) throw new Error("这段剧情里找不到对方。");
       const [lastTurn] = await db
@@ -5831,6 +4942,9 @@ export const Actions = {
         .returning();
       if (!turnRow) throw new Error("写入剧情回合失败。");
 
+      // Wave48 剧情框架：对话触发点预检（条件已达标先规则推进，再注入新阶段
+      // brief；AI 只能演当前阶段，不能自行推进或提前演出后续阶段）
+      const plotCheck = await checkPlotTrigger(ctx, session.saveId, npc.id, "talk");
       const [stateRow] = await db
         .select()
         .from(schema.npcStates)
@@ -5843,22 +4957,31 @@ export const Actions = {
         familiarity: stateRow?.familiarity ?? 0,
         contactAdded: flagsObj.contact_added === true,
       };
+      // Wave47 记忆分层：最近 2 回合原文 + 此前回合（3–7）摘要，发送时组装不等异步维护
       const recentRows = await db
         .select()
         .from(schema.storyTurns)
         .where(eq(schema.storyTurns.sessionId, args.sessionId))
         .orderBy(desc(schema.storyTurns.turnNo))
-        .limit(4);
-      const recentTurns = recentRows
+        .limit(8);
+      const pastTurns = recentRows
         .filter((t) => t.id !== turnRow.id)
         .reverse()
         .map((t) => {
           const aiP = parseJson<string[]>(t.aiPagesJson, []);
           const tp = parseJson<string[]>(t.templatePagesJson, []);
           const arr = t.pagesSource === "ai" && aiP.length > 0 ? aiP : tp;
-          const last = arr[arr.length - 1] ?? "";
-          return { player: t.playerText.slice(0, 120), npc: last.slice(0, 90) };
+          return { playerText: t.playerText, bodyText: arr.join("\n") };
         });
+      const recentTurnsFull = pastTurns.slice(-2);
+      const earlierSummary = pastTurns
+        .slice(0, -2)
+        .slice(-5)
+        .map((t) => `玩家意图「${t.playerText.slice(0, 60)}」→ ${t.bodyText.replace(/\s+/g, " ").slice(0, 90)}`);
+      const recentTurns = recentTurnsFull.map((t) => ({
+        player: t.playerText.slice(0, 120),
+        npc: t.bodyText.slice(-90),
+      }));
       const memRows = await db
         .select()
         .from(schema.npcMemories)
@@ -5879,6 +5002,67 @@ export const Actions = {
         .map((o) => o.name)
         .slice(0, 6);
       const curAnchor = state.anchors[state.player.loc];
+      const curSceneName = sceneName(curAnchor?.sceneId ?? session.sceneId);
+      const curAnchorName = curAnchor?.name ?? anchorName(state.player.loc);
+      // Wave47 简报组装：角色卡（名单全文/名单外兜底）+ 剧情接口 + 关系 + 轨迹语境 + 记忆分层 + 意图
+      const def = npcDefOf(npc.id);
+      const card = def ? characterCardOf(def) : fallbackCardOf(npc);
+      const plotRuntime = plotCheck.runtime;
+      const plotBrief = plotStageBriefOf(
+        def,
+        plotRuntime ? plotBriefOf(plotRuntime.def, plotRuntime.state) : null,
+      );
+      const relationDefs = def
+        ? def.relations.map((r) => npcDefOf(r.npcId)).filter((d): d is NonNullable<typeof d> => d !== null)
+        : [];
+      const trajectory = trajectoryContextOf(
+        def,
+        state.minute,
+        relationDefs,
+        plotRuntime ? currentOverrideOf(plotRuntime.def, plotRuntime.state) : undefined,
+      );
+      const nearbyPeople = Object.values(state.npcs)
+        .filter((n) => n.id !== npc.id && n.loc === state.player.loc)
+        .map((n) => n.name)
+        .slice(0, 6);
+      const playerFlags = parseJson<Record<string, unknown>>(player.flags, {});
+      const employment = parseJson<{ professionId?: string }>(
+        typeof playerFlags.employment === "string" ? playerFlags.employment : JSON.stringify(playerFlags.employment ?? {}),
+        {},
+      );
+      const vehicleRows = await db
+        .select({ name: schema.vehicles.name })
+        .from(schema.vehicles)
+        .where(eq(schema.vehicles.saveId, session.saveId))
+        .limit(2);
+      const playerSummary = [
+        player.background ? `背景：${player.background}` : "",
+        player.homeSceneId ? `住在${sceneName(player.homeSceneId)}一带` : "暂无固定住处",
+        employment.professionId ? `职业：${professionOf(employment.professionId)?.name ?? employment.professionId}` : "",
+        vehicleRows.length > 0 ? `有车：${vehicleRows.map((v) => v.name).join("、")}` : "",
+      ].filter(Boolean);
+      const brief = buildTavernBrief({
+        card,
+        plotBrief,
+        relation: {
+          ...relation,
+          giftedToday: flagsObj.lastGiftDay === dayIndex(state.minute),
+          lastTalkDay: stateRow?.lastTalkDay ?? null,
+        },
+        absMinute: state.minute,
+        sceneName: curSceneName,
+        anchorName: curAnchorName,
+        trajectory,
+        nearbyPeople,
+        nearbyThings: nearby,
+        playerName: player.name,
+        playerSummary,
+        recentTurns: recentTurnsFull,
+        earlierSummary,
+        longMemories: formatMemoriesForPrompt(memoryRecords, 8),
+        stageSummary: plotBrief?.stageSummary ?? null,
+        playerText: args.text,
+      });
       const payload = buildFreeTurnPayload({
         saveId: session.saveId,
         sessionId: args.sessionId,
@@ -5887,13 +5071,17 @@ export const Actions = {
         playerName: player.name,
         npc,
         relationship: relation,
-        sceneName: sceneName(curAnchor?.sceneId ?? session.sceneId),
-        anchorName: curAnchor?.name ?? anchorName(state.player.loc),
+        sceneName: curSceneName,
+        anchorName: curAnchorName,
         timeText: formatDayTime(state.minute),
         nearby,
-        memories: formatMemoriesForPrompt(memoryRecords, 5),
+        memories: formatMemoriesForPrompt(memoryRecords, 8),
         recentTurns,
         playerText: args.text,
+        brief,
+        card,
+        plotBrief,
+        trajectory,
       });
       const idempotencyKey = `story_turn:${args.sessionId}:${turnNo}`;
       let aiRequestId: number | null = null;
@@ -5960,10 +5148,11 @@ export const Actions = {
 
   claimAiJob: defineAction({
     description:
-      "页面启用自有 API 时认领某回合的 AI 任务：仅当请求仍为 pending 时原子认领并返回 payload/instructions；页面直连自有 API 后用 submitAiResult 写回。走 Muse 钩子时无需调用。",
+      "页面启用自有 API 时认领 AI 任务（自有 API 直连优先）：面对面传 sessionId+turnId，微聊传 requestId；仅当请求仍为 pending 时原子认领并返回 payload/instructions，页面直连自有 API（key 只存浏览器 localStorage，不经服务端）后用 submitAiResult 写回，失败 releaseAiJob 交回 Muse 队列兜底。走 Muse 钩子时无需调用。",
     request: z.object({
-      sessionId: z.string().trim().min(1).max(80),
-      turnId: z.number().int().positive(),
+      sessionId: z.string().trim().min(1).max(80).optional(),
+      turnId: z.number().int().positive().optional(),
+      requestId: z.number().int().positive().optional(),
     }),
     response: z.object({
       available: z.boolean(),
@@ -5975,18 +5164,37 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      const [turn] = await db
-        .select()
-        .from(schema.storyTurns)
-        .where(and(eq(schema.storyTurns.id, args.turnId), eq(schema.storyTurns.sessionId, args.sessionId)))
-        .limit(1);
-      if (!turn) return { available: false, status: "no_turn", requestId: null, idempotencyKey: null };
-      const key = `story_turn:${args.sessionId}:${turn.turnNo}`;
-      const [req] = await db
-        .select()
-        .from(schema.aiRequests)
-        .where(eq(schema.aiRequests.idempotencyKey, key))
-        .limit(1);
+      let key: string;
+      let req: typeof schema.aiRequests.$inferSelect | undefined;
+      if (args.requestId !== undefined) {
+        // 微聊直连：按 requestId 认领（只认 chat_reply，避免越权认领其他队列任务）
+        [req] = await db
+          .select()
+          .from(schema.aiRequests)
+          .where(eq(schema.aiRequests.id, args.requestId))
+          .limit(1);
+        if (!req) return { available: false, status: "none", requestId: null, idempotencyKey: null };
+        const reqPayload = parseJson<Record<string, unknown>>(req.payload, {});
+        if (reqPayload.purpose !== "chat_reply") {
+          return { available: false, status: "not_chat", requestId: req.id, idempotencyKey: req.idempotencyKey };
+        }
+        key = req.idempotencyKey ?? "";
+      } else if (args.sessionId && args.turnId !== undefined) {
+        const [turn] = await db
+          .select()
+          .from(schema.storyTurns)
+          .where(and(eq(schema.storyTurns.id, args.turnId), eq(schema.storyTurns.sessionId, args.sessionId)))
+          .limit(1);
+        if (!turn) return { available: false, status: "no_turn", requestId: null, idempotencyKey: null };
+        key = `story_turn:${args.sessionId}:${turn.turnNo}`;
+        [req] = await db
+          .select()
+          .from(schema.aiRequests)
+          .where(eq(schema.aiRequests.idempotencyKey, key))
+          .limit(1);
+      } else {
+        return { available: false, status: "bad_args", requestId: null, idempotencyKey: null };
+      }
       if (!req) return { available: false, status: "none", requestId: null, idempotencyKey: null };
       if (req.status !== "pending") {
         return { available: false, status: req.status, requestId: req.id, idempotencyKey: key };
@@ -6134,8 +5342,6 @@ export const Actions = {
       location: z
         .object({ sceneId: z.string(), sceneName: z.string(), anchorId: z.string(), anchorName: z.string() })
         .optional(),
-      police: z.object({ reported: z.boolean(), accepted: z.boolean(), note: z.string() }).optional(),
-      combat: combatShape.nullable().optional(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -6146,43 +5352,6 @@ export const Actions = {
       const { save, player } = await loadSaveAndPlayer(ctx, session.saveId);
       const pending = state.pending;
       const intent: StoryIntent = pending.intent;
-
-      // Wave 13：剧情硬行动「动手/抢钱」改走回合制战斗，不再一次判定
-      if (intent.verb === "strike" || intent.verb === "take") {
-        const targetNpc = state.npcs[intent.targetNpcId ?? session.npcId];
-        if (targetNpc && targetNpc.condition.conscious) {
-          if (targetNpc.age < 18) {
-            const cleared: SessionState = { ...state };
-            delete cleared.pending;
-            await db.update(schema.storySessions)
-              .set({ stateJson: JSON.stringify(cleared), updatedAt: nowMs() })
-              .where(eq(schema.storySessions.id, args.sessionId));
-            return { legal: false, reason: "不能对未成年人动手。", deltas: [], pages: [], combat: null };
-          }
-          const cleared: SessionState = { ...state };
-          delete cleared.pending;
-          await db.update(schema.storySessions)
-            .set({ stateJson: JSON.stringify(cleared), updatedAt: nowMs() })
-            .where(eq(schema.storySessions.id, args.sessionId));
-          const combat = await buildAndStoreCombat(
-            ctx, save, player,
-            intent.verb === "take" ? "robbery" : "assault",
-            [{
-              npcId: targetNpc.id, name: targetNpc.name, title: targetNpc.title, age: targetNpc.age,
-              gender: targetNpc.gender,
-              avatarId: avatarIdOf(save.seed, targetNpc.id, targetNpc.gender, targetNpc.age, targetNpc.appearanceScore ?? 0),
-              glow: glowOf(targetNpc.gender, targetNpc.age, targetNpc.appearanceScore ?? 0),
-              cash: targetNpc.cash, tags: targetNpc.tags,
-            }],
-          );
-          return {
-            legal: true,
-            deltas: ["冲突爆发，进入回合制战斗"],
-            pages: [`气氛骤然绷紧——${targetNpc.name}后退半步，摆出了戒备的姿势。接下来靠拳脚说话。`],
-            combat: combatView(combat, parseJson<Record<string, unknown>>(player.flags, {}), save.seed),
-          };
-        }
-      }
 
       const [lastTurn] = await db
         .select({ turnNo: schema.storyTurns.turnNo })
@@ -6264,105 +5433,6 @@ export const Actions = {
         if (rowId !== undefined && mem.importance > bestImportance) {
           bestImportance = mem.importance;
           memoryPrimaryId = rowId;
-        }
-      }
-
-      // 3) 治安：犯罪草稿交 assessCrime（弱警力规则），有人报警才建卷宗
-      let policeInfo: { reported: boolean; accepted: boolean; note: string } | undefined;
-      let createdCaseId: string | null = null;
-      if (resolution.crime) {
-        const profile = getPoliceProfile(resolution.crime.districtId);
-        const disposition = assessCrime(resolution.crime, profile, save.seed);
-        policeInfo = {
-          reported: disposition.reported,
-          accepted: disposition.accepted,
-          note: disposition.note,
-        };
-        if (disposition.caseFile) {
-          const cf = disposition.caseFile;
-          let caseId = storyCaseId(cf.id, turnRow.id);
-          const [dupe] = await db
-            .select({ id: schema.policeCases.id })
-            .from(schema.policeCases)
-            .where(eq(schema.policeCases.id, caseId))
-            .limit(1);
-          if (dupe) caseId = `${caseId}_${randomId("x")}`;
-          createdCaseId = caseId;
-          await db.insert(schema.policeCases).values({
-            id: caseId,
-            saveId: session.saveId,
-            districtId: cf.districtId,
-            kind: resolution.crime.kind,
-            label: resolution.crime.label,
-            severity: cf.severity,
-            tier: cf.tier,
-            status: cf.status,
-            reported: cf.reported ? 1 : 0,
-            reportedBy: cf.reportedBy ?? null,
-            accepted: cf.accepted ? 1 : 0,
-            evidence: cf.evidence,
-            progress: cf.progress,
-            assignedToday: cf.assignedToday ? 1 : 0,
-            crimeJson: JSON.stringify(resolution.crime),
-            createdAtMinute: cf.createdAtMinute,
-            lastUpdatedMinute: cf.lastUpdatedMinute,
-            solvedAtMinute: cf.solvedAtMinute ?? null,
-            note: cf.note,
-          });
-        }
-        await db.insert(schema.eventLog).values({
-          saveId: session.saveId,
-          gameMinute: nextState.minute,
-          type: disposition.caseFile ? "police_case" : "crime_unreported",
-          text: disposition.note,
-          dataJson: JSON.stringify({
-            crimeKind: resolution.crime.kind,
-            label: resolution.crime.label,
-            reported: disposition.reported,
-            accepted: disposition.accepted,
-            status: disposition.status,
-            caseId: disposition.caseFile?.id ?? null,
-          }),
-        });
-      }
-
-      // 3.5) Wave 5 犯罪后续链排程：受害者昏迷/被藏匿 → 醒来/被发现事项记入 flags.followUps
-      {
-        const victimId = resolution.crime?.victimNpcId ?? session.npcId;
-        const victim = nextState.npcs[victimId];
-        if (victim && (victim.condition.wakeAtMinute !== null || victim.condition.hidden)) {
-          const anchor = nextState.anchors[victim.loc];
-          const scheduled = scheduleCrimeFollowUps({
-            saveId: session.saveId,
-            seed: save.seed,
-            npcId: victim.id,
-            victimName: victim.name,
-            sceneId: anchor?.sceneId ?? nextSceneId,
-            anchorName: anchor?.name ?? "",
-            districtId: resolution.crime?.districtId ?? session.districtId,
-            wakeAtMinute: victim.condition.wakeAtMinute,
-            hidden: victim.condition.hidden,
-            crime: resolution.crime ?? null,
-            caseId: createdCaseId,
-            nowMinute: nextState.minute,
-          });
-          if (scheduled.length > 0) {
-            const [stateRow] = await db
-              .select()
-              .from(schema.npcStates)
-              .where(and(eq(schema.npcStates.saveId, session.saveId), eq(schema.npcStates.npcId, victim.id)))
-              .limit(1);
-            const oldFlags = parseJson<Record<string, unknown>>(stateRow?.flags, {});
-            const existing = Array.isArray(oldFlags.followUps) ? (oldFlags.followUps as CrimeFollowUp[]) : [];
-            const merged = [
-              ...existing.filter((f) => !scheduled.some((n) => n.id === f.id)),
-              ...scheduled,
-            ];
-            await syncNpcState(ctx, session.saveId, victim.id, {
-              met: true,
-              flags: { followUps: merged },
-            });
-          }
         }
       }
 
@@ -6493,7 +5563,6 @@ export const Actions = {
           anchorId: nextState.player.loc,
           anchorName: anchorName(nextState.player.loc),
         },
-        police: policeInfo,
       };
     },
   }),
@@ -6525,6 +5594,7 @@ export const Actions = {
       freeTurn: z.boolean(),
       pendingAction: proposalShape.nullable(),
       notice: z.string().nullable(),
+      suggestions: z.array(z.string()),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -6611,7 +5681,10 @@ export const Actions = {
         }
       }
 
-      return { ...base, status, pages, expired, aiFailed, waitedSec, freeTurn, pendingAction, notice };
+      const suggestions = Array.isArray(parsedTurn.suggestions)
+        ? parsedTurn.suggestions.filter((s): s is string => typeof s === "string").slice(0, 3)
+        : [];
+      return { ...base, status, pages, expired, aiFailed, waitedSec, freeTurn, pendingAction, notice, suggestions };
     },
   }),
 
@@ -6630,8 +5703,6 @@ export const Actions = {
         id: z.string(),
         name: z.string(),
         conscious: z.boolean(),
-        restrained: z.boolean(),
-        hidden: z.boolean(),
         locName: z.string(),
       }),
     }),
@@ -6654,8 +5725,6 @@ export const Actions = {
             id: npc?.id ?? session.npcId,
             name: npc?.name ?? "",
             conscious: npc?.condition.conscious ?? true,
-            restrained: npc?.condition.restrained ?? false,
-            hidden: npc?.condition.hidden ?? false,
             locName: npc ? (state.anchors[npc.loc]?.name ?? npc.loc) : "",
           },
         };
@@ -6713,8 +5782,6 @@ export const Actions = {
           id: npc?.id ?? session.npcId,
           name: npc?.name ?? "",
           conscious: npc?.condition.conscious ?? true,
-          restrained: npc?.condition.restrained ?? false,
-          hidden: npc?.condition.hidden ?? false,
           locName: npc ? (state.anchors[npc.loc]?.name ?? npc.loc) : "",
         },
       };
@@ -6936,6 +6003,22 @@ export const Actions = {
       }
       const payload = parseJson<Record<string, unknown>>(req.payload, {});
       const fail = async (error: string) => {
+        // Wave47：校验失败首次回 pending 重排一次（直连结果不合格真交回 Muse 队列兜底），
+        // 第二次才 failed，避免钩子反复提交同一坏结果死循环
+        const attempts = typeof payload.attempts === "number" ? payload.attempts : 0;
+        if (attempts < 1 && (payload.purpose === "free_turn" || payload.purpose === "chat_reply")) {
+          await db
+            .update(schema.aiRequests)
+            .set({
+              status: "pending",
+              claimedAt: null,
+              error,
+              payload: JSON.stringify({ ...payload, attempts: attempts + 1 }),
+            })
+            .where(eq(schema.aiRequests.id, req.id));
+          ctx.invalidateQueries();
+          return { accepted: false, requestId: req.id, error: `${error}（已交回 Muse 队列重试）` };
+        }
         await db
           .update(schema.aiRequests)
           .set({ status: "failed", error, doneAt: nowMs() })
@@ -7000,7 +6083,11 @@ export const Actions = {
       }
 
       if (payload.purpose === "free_turn") {
-        const validated = validateFreeTurnResult(args.result);
+        const payloadNpcAge =
+          payload.npc && typeof payload.npc === "object" && typeof (payload.npc as { age?: unknown }).age === "number"
+            ? ((payload.npc as { age: number }).age)
+            : 99;
+        const validated = validateFreeTurnResult(args.result, payloadNpcAge);
         if (!validated.ok) return fail(validated.error ?? "AI 自由回合结果不合法");
         const sessionId = typeof payload.sessionId === "string" ? payload.sessionId : "";
         const turnId = typeof payload.turnId === "number" ? payload.turnId : null;
@@ -7030,46 +6117,7 @@ export const Actions = {
         let pendingForTurn: number | null = null;
         const appliedMeta: Record<string, unknown> = {};
 
-        if (validated.ops?.hard) {
-          const h: HardProposal = validated.ops.hard;
-          const intent: StoryIntent = { verb: h.verb, raw: turnRow.playerText, targetNpcId: npcState.id };
-          if (h.weapon) {
-            const tool = Object.values(state.objects).find(
-              (o) => o.carriedBy === "player" && o.tags.includes("武器"),
-            );
-            if (tool) intent.toolObjectId = tool.id;
-          }
-          if (h.destAnchorId && state.anchors[h.destAnchorId]) intent.destAnchorId = h.destAnchorId;
-          const preview = previewAction(state, intent);
-          if (preview.legal) {
-            state.pending = {
-              text: turnRow.playerText,
-              intent,
-              proposedAtMinute: state.minute,
-              sourceTurnId: turnRow.id,
-            };
-            pendingForTurn = turnRow.id;
-            await db
-              .update(schema.storySessions)
-              .set({ stateJson: JSON.stringify(state), updatedAt: nowMs() })
-              .where(eq(schema.storySessions.id, sessionRow.id));
-            notice = `需要你确认：${preview.summary ?? h.note ?? "这个行动"}`;
-          } else {
-            notice = preview.reason ?? "这个行动现在做不了。";
-          }
-          appliedMeta.hard = {
-            verb: h.verb,
-            legal: preview.legal,
-            summary: preview.summary ?? "",
-            chance: preview.chance ?? null,
-            reason: preview.reason ?? null,
-          };
-          if (pages.length === 0) {
-            pages = preview.legal
-              ? [`（你正要有所动作，${npcState.name}下意识地绷紧了身体，目光落在你的手上。）`]
-              : [`（${npcState.name}看了看你，似乎没太明白你想做什么。）`];
-          }
-        } else if (validated.ops?.social) {
+        if (validated.ops?.social) {
           const [stateRow] = await db
             .select()
             .from(schema.npcStates)
@@ -7218,6 +6266,8 @@ export const Actions = {
           appliedMeta.plain = true;
         }
 
+        // Wave48 剧情框架：对话回合落账后触发点求值（talk，好感等已落账）
+        await checkPlotTrigger(ctx, sessionRow.saveId, npcState.id, "talk");
         const prevParsed = parseJson<Record<string, unknown>>(turnRow.parsedJson, {});
         await db
           .update(schema.storyTurns)
@@ -7233,6 +6283,7 @@ export const Actions = {
               notice,
               applied: appliedMeta,
               pendingSourceTurnId: pendingForTurn,
+              suggestions: validated.suggestions ?? [],
             }),
           })
           .where(eq(schema.storyTurns.id, turnRow.id));
@@ -7255,6 +6306,7 @@ export const Actions = {
           minute: playerRow?.gameMinute ?? (typeof payload.minute === "number" ? payload.minute : 0),
           source: "ai",
           requestId: req.id,
+          sceneId: playerRow?.currentSceneId ?? "",
         });
         return succeed({ reply: row.text, messageId: row.id }, {});
       }
@@ -7966,7 +7018,7 @@ export const Actions = {
 
   sendChatMessage: defineAction({
     description:
-      "发一条微聊：须已加联系方式；写入玩家消息并入队 AI 回复（kind=narration、purpose=chat_reply、≤200 字、45 秒超时模板兜底）。",
+      "发一条微聊：须已加联系方式；服务端组装短版简报（角色卡/关系/轨迹语境/记忆）并入队 AI 回复（kind=narration、purpose=chat_reply、≤200 字、45 秒超时模板兜底）；自有 API 可用 claimAiJob(requestId) 直连优先，Muse 队列兜底。Wave50：微聊记记忆（回合完成写 npc_memories、简报分层可见）、不记好感（好感/信任不变，ops 提议丢弃）。",
     request: z.object({
       saveId: z.number().int().positive(),
       npcId: z.string().trim().min(1).max(80),
@@ -8012,20 +7064,28 @@ export const Actions = {
         role: (m.role === "player" ? "player" : "npc") as "player" | "npc",
         text: m.text,
       }));
-      const instructions = buildChatInstructions({
-        name: profile.name,
-        title: profile.title,
-        age: profile.age,
-        gender: profile.gender,
-        tags: profile.tags,
-        affection: stateRow?.affection ?? 0,
-        trust: stateRow?.trust ?? 0,
-        familiarity: stateRow?.familiarity ?? 0,
-        memorySummary,
+      // Wave47 微聊短版简报：与面对面共用组装器（角色卡+关系+轨迹语境+记忆）
+      const chatDef = npcDefOf(args.npcId);
+      const chatCard = chatDef
+        ? characterCardOf(chatDef)
+        : fallbackCardOf({ id: profile.id, name: profile.name, age: profile.age, gender: profile.gender, title: profile.title, tags: profile.tags });
+      const instructions = buildChatBrief({
+        card: chatCard,
+        relation: {
+          affection: stateRow?.affection ?? 0,
+          trust: stateRow?.trust ?? 0,
+          familiarity: stateRow?.familiarity ?? 0,
+          contactAdded: true,
+          giftedToday: flags.lastGiftDay === dayIndex(player.gameMinute),
+          lastTalkDay: stateRow?.lastTalkDay ?? null,
+        },
+        absMinute: player.gameMinute,
+        trajectory: trajectoryContextOf(chatDef, player.gameMinute),
+        longMemories: memoryRows.map((r) => r.text),
         history: recent,
-        playerText: args.text,
         playerName: player.name,
-        timeText: formatDayTime(player.gameMinute),
+        playerText: args.text,
+        maxReplyChars: CHAT_REPLY_MAX_CHARS,
       });
       const payload = {
         purpose: "chat_reply",
@@ -8051,6 +7111,8 @@ export const Actions = {
         memorySummary,
         history: recent,
         playerText: args.text,
+        card: chatCard,
+        trajectory: trajectoryContextOf(chatDef, player.gameMinute),
         limits: { maxChars: CHAT_REPLY_MAX_CHARS, timeoutSec: CHAT_REPLY_TIMEOUT_SEC },
         instructions,
       };
@@ -8180,15 +7242,28 @@ export const Actions = {
     request: z.object({
       saveId: z.number().int().positive(),
       adultMode: z.boolean().optional(),
+      /** Wave48 测试剧情开关（默认关；正式重点剧情内容后置） */
+      plotTestEnabled: z.boolean().optional(),
     }),
     response: z.object({
       saveId: z.number(),
-      settings: z.object({ adultMode: z.boolean() }),
+      settings: z.object({ adultMode: z.boolean(), plotTestEnabled: z.boolean() }),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      const { save } = await loadSaveAndPlayer(ctx, args.saveId);
+      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
       let adultMode = save.adultMode === 1;
+      let plotTestEnabled = plotTestEnabledOf(player);
+      if (args.plotTestEnabled !== undefined) {
+        plotTestEnabled = args.plotTestEnabled;
+        const db = ctx.db<typeof schema>();
+        const flags = parseJson<Record<string, unknown>>(player.flags, {});
+        flags.plotTestEnabled = plotTestEnabled;
+        await db.update(schema.players)
+          .set({ flags: JSON.stringify(flags) })
+          .where(eq(schema.players.id, player.id));
+        ctx.invalidateQueries();
+      }
       if (args.adultMode !== undefined) {
         adultMode = args.adultMode;
         await db
@@ -8197,7 +7272,7 @@ export const Actions = {
           .where(eq(schema.saves.id, args.saveId));
         ctx.invalidateQueries();
       }
-      return { saveId: args.saveId, settings: { adultMode } };
+      return { saveId: args.saveId, settings: { adultMode, plotTestEnabled } };
     },
   }),
 
@@ -8236,7 +7311,6 @@ export const Actions = {
       const scoped = [
         ["ai_effect_ledger", schema.aiEffectLedger],
         ["npc_memories", schema.npcMemories],
-        ["police_cases", schema.policeCases],
         ["notifications", schema.notifications],
         ["event_log", schema.eventLog],
         ["bills", schema.bills],
@@ -8291,7 +7365,6 @@ export const Actions = {
           mood: z.number(),
           health: z.number(),
           reputation: z.number(),
-          wanted: z.boolean(),
         }),
         progress: z.object({
           gameMinute: z.number(),
@@ -8317,7 +7390,6 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const flags = parseJson<Record<string, unknown>>(player.flags, {});
       const npcRows = await db.select().from(schema.npcStates).where(eq(schema.npcStates.saveId, args.saveId));
       const metRows = npcRows.filter((r) => r.met === 1);
       const contactCount = metRows.filter(
@@ -8371,7 +7443,6 @@ export const Actions = {
           activeLoanCount: activeLoans.length,
           loanRemaining: activeLoans.reduce((sum, l) => sum + l.remaining, 0),
           inventoryKinds: invRows.length,
-          wanted: Boolean(flags.wanted),
         },
         nowMs(),
       );
@@ -9143,10 +8214,9 @@ export const Actions = {
         scene && professionMatchesSceneType(prof, scene.type)
           ? { sceneId: scene.id, districtId: scene.districtId }
           : sceneForProfession(wc.save.seed, prof, `biz-${wc.day}`);
-      const licenseFactor = recordLicenseFactor(normalizeRecord(wc.flags.record));
-      const startupCost = Math.ceil(project.startupCost * licenseFactor);
+      const startupCost = project.startupCost;
       if (wc.player.money < startupCost) {
-        throw new Error(`现金不够：启动金 ¥${startupCost}${licenseFactor > 1 ? `（含案底证照上浮 ${Math.round((licenseFactor - 1) * 100)}%）` : ""}，你只有 ¥${wc.player.money}。`);
+        throw new Error(`现金不够：启动金 ¥${startupCost}，你只有 ¥${wc.player.money}。`);
       }
       const money = wc.player.money - startupCost;
       if (project.requirements.some((r) => r.key === "office")) wc.flags.businessOffice = true;
@@ -9355,6 +8425,7 @@ export const Actions = {
       if (!scene || !def.shopSceneTypes.includes(scene.type)) {
         throw new Error(`这里买不到${def.name}。${def.hint}`);
       }
+      assertSceneFunction(scene, "shop", wc.player.gameMinute);
       if (wc.player.money < def.price) throw new Error(`现金不够：${def.name}要 ¥${def.price}。`);
       const db = ctx.db<typeof schema>();
       await db.insert(schema.inventory).values({
@@ -9478,31 +8549,6 @@ export const Actions = {
 
   // -----------------------------------------------------------------------
   // 治安日结：每日推进侦办（弱警力规则：小案不查，大案才占名额）
-  // -----------------------------------------------------------------------
-
-  settlePoliceDay: defineAction({
-    description:
-      "每日治安结算：对已受理/侦办中的案件按片区警力名额推进（专案组必办、普通案件按名额轮转、超窗口成悬案）；破案写入通知。跨天时 rollover 也会自动调用同一逻辑。",
-    request: z.object({
-      saveId: z.number().int().positive(),
-      day: z.number().int().min(0).optional(),
-    }),
-    response: z.object({
-      day: z.number(),
-      processed: z.number(),
-      newlySolved: z.array(z.object({ id: z.string(), label: z.string(), note: z.string() })),
-      notices: z.array(z.string()),
-    }),
-    async handler(ctx, args) {
-      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const day = args.day ?? dayIndex(player.gameMinute);
-      const result = await settlePoliceForDay(ctx, save, day, player.gameMinute);
-      ctx.invalidateQueries();
-      return { day, ...result };
-    },
-  }),
-  // -----------------------------------------------------------------------
-  // Wave 15 租房与安家
   // -----------------------------------------------------------------------
 
   getRentals: defineAction({
@@ -10261,12 +9307,19 @@ export const Actions = {
       glow: z.enum(["green", "blue", "gold"]).nullable(),
       affection: z.number(), trust: z.number(), stageLabel: z.string(),
       contactAdded: z.boolean(), birthdayInDays: z.number(),
+      giftedToday: z.boolean(),
       profession: z.string().nullable(), skillTitle: z.string().nullable(), skillLevel: z.number().nullable(),
       homeLabel: z.string(), knownClues: z.array(z.string()),
       nowSceneName: z.string().nullable(),
       schedule: z.array(z.object({ timeLabel: z.string(), sceneName: z.string() })),
+      trajectory: z.array(z.object({
+        fromLabel: z.string(), toLabel: z.string(), sceneId: z.string(),
+        sceneName: z.string(), current: z.boolean(),
+      })).nullable(),
       hangouts: z.array(z.string()),
       memories: z.array(z.object({ minute: z.number(), text: z.string() })),
+      /** Wave48 剧情框架：阶段名+模糊线索+待确认抉择（无剧情/未成年为 null） */
+      plot: plotViewShape,
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -10280,29 +9333,23 @@ export const Actions = {
       const known = parseJson<unknown[]>(row.knownInfo, []).filter((v): v is string => typeof v === "string");
       const npcProf = npcProfessionOf(save.seed, args.npcId, districtId, profile.age, profile.title);
       const day = dayIndex(player.gameMinute);
-      const weekend = isWeekend(player.gameMinute);
-      // 作息推导：片区居民索引命中时按日程模板采样各时段场景；未命中（固定岗位等）用身份兜底
-      const light = getDistrictIndex(save.seed, districtId).residents.get(args.npcId) ?? null;
-      const sceneNameOf = (sceneId: string | null) => (sceneId ? SCENES[sceneId]?.name ?? null : null);
-      const schedule: Array<{ timeLabel: string; sceneName: string }> = [];
-      let nowSceneName: string | null = null;
-      if (light) {
-        nowSceneName = sceneNameOf(scheduledSceneOf(light, day, minuteOfDay(player.gameMinute), weekend, save.seed, districtId));
-        for (const hour of [7, 9, 12, 15, 18, 21]) {
-          const name = sceneNameOf(scheduledSceneOf(light, day, hour * 60, weekend, save.seed, districtId));
-          if (name && schedule[schedule.length - 1]?.sceneName !== name) {
-            schedule.push({ timeLabel: `${String(hour).padStart(2, "0")}:00`, sceneName: name });
-          }
-        }
-      }
-      if (schedule.length === 0) {
-        schedule.push(
-          { timeLabel: "白天", sceneName: profile.title },
-          { timeLabel: "晚上", sceneName: profile.homeLabel },
-        );
-      }
-      const hangouts = light
-        ? [...new Set(light.hangoutSceneIds.map((id) => sceneNameOf(id)).filter((v): v is string => !!v))]
+      // Wave45 行踪：仅重点 NPC（18-30岁女性容貌70+）已遇见时显示时段+地点；
+      // 普通人无行踪（trajectory=null，schedule 空，nowSceneName 不暴露）。
+      const rosterDef = npcDefOf(args.npcId);
+      const plotRuntime = await loadPlotRuntime(ctx, player, args.npcId);
+      const trajectory = rosterDef
+        ? trajectoryViewOf(
+            rosterDef, true, weekdayOf(player.gameMinute), minuteOfDay(player.gameMinute),
+            plotRuntime ? currentOverrideOf(plotRuntime.def, plotRuntime.state) : undefined,
+          )
+        : null;
+      const schedule = (trajectory ?? []).map((row) => ({
+        timeLabel: `${row.fromLabel}-${row.toLabel}`,
+        sceneName: row.sceneName,
+      }));
+      const nowSceneName = trajectory?.find((row) => row.current)?.sceneName ?? null;
+      const hangouts = rosterDef
+        ? [...new Set(rosterDef.hangoutSceneIds.map((id) => SCENES[id]?.name).filter((v): v is string => !!v))]
         : [];
       const memoryRows = await db.select().from(schema.npcMemories)
         .where(and(eq(schema.npcMemories.saveId, args.saveId), eq(schema.npcMemories.npcId, args.npcId)))
@@ -10318,6 +9365,7 @@ export const Actions = {
         stageLabel: STAGE_LABELS[relationStageOf(row.affection, profile.age)],
         contactAdded: flags.contact_added === true,
         birthdayInDays: daysUntilBirthday(save.seed, args.npcId, day),
+        giftedToday: flags.lastGiftDay === day,
         profession: npcProf?.profession ?? null,
         skillTitle: npcProf?.skillTitle ?? null,
         skillLevel: npcProf?.skillLevel ?? null,
@@ -10325,129 +9373,454 @@ export const Actions = {
         knownClues: known.length > 0 ? known.slice(0, 4) : [`身份：${profile.title}`, `住处线索：${profile.homeLabel}`],
         nowSceneName,
         schedule,
+        trajectory,
         hangouts,
         memories: memoryRows.map((m) => ({ minute: m.minute, text: m.text })),
+        plot: plotRuntime ? plotViewOf(plotRuntime.def, plotRuntime.state) : null,
       };
     },
   }),
 
-  getNpcInteractions: defineAction({
+  getPersonPage: defineAction({
     description:
-      "人物交互菜单（Wave 39）：按身份分类表（标题/职业技能）返回专属交互 + 通用交互（聊天/打听/送礼/冲突）。NPC 须在当前场景。",
+      "人物页（Wave46）：人物交互只剩对话+送礼。返回基本信息、是否已认识、今日是否已送礼（送礼按钮灰色「今日已送」）与重点人物行踪。NPC 须在当前场景。",
     request: z.object({
       saveId: z.number().int().positive(),
       npcId: z.string().trim().min(1).max(80),
     }),
     response: z.object({
       npcId: z.string(), name: z.string(), title: z.string(), age: z.number(),
-      category: z.string(), categoryLabel: z.string(),
-      actions: z.array(z.object({ id: z.string(), label: z.string(), kind: z.string(), desc: z.string() })),
-    }),
-    async handler(ctx, args) {
-      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const scene = SCENES[player.currentSceneId];
-      const presence = getScenePresence(save.seed, player.currentSceneId, player.gameMinute);
-      const person = presence.people.find((x) => x.npcId === args.npcId);
-      if (!person) throw new Error("这个人不在这里。");
-      const npcProf = npcProfessionOf(save.seed, args.npcId, scene?.districtId ?? "oldtown", person.age, person.title);
-      const cat = categoryOfTitle(person.title)
-        ?? (npcProf ? categoryOfSkill((professionOf(npcProf.professionId ?? "")?.skill) ?? "") : null);
-      const actions = [
-        { id: "chat", label: "聊天", kind: "chat", desc: "面对面聊聊" },
-        ...(cat?.actions ?? []),
-        { id: "ask_news", label: "打听消息", kind: "info", desc: "打听附近的新鲜事" },
-        { id: "gift", label: "当面送礼", kind: "gift", desc: "从背包选礼物送出" },
-        ...(person.age >= 18 ? [{ id: "conflict", label: "冲突…", kind: "conflict", desc: "挑衅、动手或抢劫" }] : []),
-      ];
-      return {
-        npcId: args.npcId, name: person.name, title: person.title, age: person.age,
-        category: cat?.id ?? "generic", categoryLabel: cat?.label ?? "路人",
-        actions,
-      };
-    },
-  }),
-
-  npcInteract: defineAction({
-    description:
-      "执行人物专属交互（Wave 39）：register 登记发当日通行证 / heal 看病治疗 / consult 请教咨询 / info 打听消息。购物点餐走 getSceneShop 格子界面，聊天送礼冲突走既有入口。",
-    request: z.object({
-      saveId: z.number().int().positive(),
-      npcId: z.string().trim().min(1).max(80),
-      interactionId: z.string().trim().min(1).max(40),
-    }),
-    response: z.object({
-      message: z.string(),
-      money: z.number(),
-      health: z.number(),
-      passLabel: z.string().nullable(),
+      met: z.boolean(), giftedToday: z.boolean(),
+      trajectory: z.array(z.object({
+        fromLabel: z.string(), toLabel: z.string(), sceneId: z.string(),
+        sceneName: z.string(), current: z.boolean(),
+      })).nullable(),
+      /** Wave48 剧情框架：阶段名+模糊线索+待确认抉择（无剧情/未成年/未遇见为 null） */
+      plot: plotViewShape,
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
-      const scene = SCENES[player.currentSceneId];
       const presence = getScenePresence(save.seed, player.currentSceneId, player.gameMinute);
+      presence.people = await applyPlotOverridesToPeople(
+        ctx, save, player, player.currentSceneId, player.gameMinute, presence.people,
+      );
       const person = presence.people.find((x) => x.npcId === args.npcId);
       if (!person) throw new Error("这个人不在这里。");
+      const [metRow] = await db.select().from(schema.npcStates)
+        .where(and(eq(schema.npcStates.saveId, args.saveId), eq(schema.npcStates.npcId, args.npcId))).limit(1);
+      const rosterDef = npcDefOf(args.npcId);
+      const plotRuntime = metRow?.met === 1 ? await loadPlotRuntime(ctx, player, args.npcId) : null;
+      const trajectory = rosterDef
+        ? trajectoryViewOf(
+            rosterDef, metRow?.met === 1, weekdayOf(player.gameMinute), minuteOfDay(player.gameMinute),
+            plotRuntime ? currentOverrideOf(plotRuntime.def, plotRuntime.state) : undefined,
+          )
+        : null;
+      return {
+        npcId: args.npcId, name: person.name, title: person.title, age: person.age,
+        met: metRow?.met === 1,
+        giftedToday: parseJson<Record<string, unknown>>(metRow?.flags, {}).lastGiftDay === dayIndex(player.gameMinute),
+        trajectory,
+        plot: plotRuntime ? plotViewOf(plotRuntime.def, plotRuntime.state) : null,
+      };
+    },
+  }),
+
+  getSceneActions: defineAction({
+    description:
+      "地点功能按钮（Wave46+Wave50）：当前场景提供的购物/点餐/看病/登记/存取款/借书，逐项返回可用性——营业时段内且岗位 NPC 在场才可用（店员不在场关门、医生不在场挂不了号、保安不在场登记不了、柜员不在场办不了存取款、馆员不在场借不了书）；名单未配岗位的场景按无人值守自助可用。",
+    request: z.object({ saveId: z.number().int().positive() }),
+    response: z.object({
+      sceneId: z.string(),
+      sceneName: z.string(),
+      actions: z.array(z.object({
+        kind: z.enum(["shop", "order", "heal", "register", "bank", "library"]),
+        label: z.string(),
+        available: z.boolean(),
+        reason: z.string(),
+        staffName: z.string().nullable(),
+      })),
+    }),
+    async handler(ctx, args) {
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const scene = SCENES[player.currentSceneId];
+      return {
+        sceneId: player.currentSceneId,
+        sceneName: scene?.name ?? "",
+        actions: sceneFunctionsOf(scene, player.gameMinute),
+      };
+    },
+  }),
+
+  registerAtScene: defineAction({
+    description:
+      "地点登记（Wave46）：在小区/校门/写字楼大堂/厂区/物流园门口登记，保安/门卫/前台在场才可登记，发放当日通行证。",
+    request: z.object({ saveId: z.number().int().positive() }),
+    response: z.object({ message: z.string(), passLabel: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const scene = SCENES[player.currentSceneId];
+      assertSceneFunction(scene, "register", player.gameMinute);
+      const rule = scene ? ACCESS_RULES[scene.type] : undefined;
+      const scope: PassScope | undefined = rule?.gateScope ?? rule?.scope;
+      if (!scope || !scene) throw new Error("这里不用登记。");
       const flags = parseJson<Record<string, unknown>>(player.flags, {});
-      let message = "";
-      let money = player.money;
-      let health = player.health;
-      let passLabel: string | null = null;
-      if (args.interactionId === "register") {
-        const rule = scene ? ACCESS_RULES[scene.type] : undefined;
-        const scope: PassScope | undefined = rule?.gateScope ?? rule?.scope;
-        if (!scope || !scene) throw new Error("这里不用登记。");
-        const passes = parseJson<Record<string, number>>(JSON.stringify(flags.accessPasses ?? {}), {});
-        passes[passKey(scope, scene.districtId)] = dayIndex(player.gameMinute);
-        flags.accessPasses = passes;
-        passLabel = PASS_SCOPE_LABELS[scope];
-        message = `${person.name}登记了你的来意，${passLabel}已生效（今天有效）。`;
-      } else if (args.interactionId === "heal") {
-        const injury = injuryOfPlayer(player);
-        if (injury) {
-          if (player.money < injury.treatCost) throw new Error(`治疗费 ¥${injury.treatCost}，现金不够。`);
-          money = player.money - injury.treatCost;
-          health = Math.min(100, player.health + 30);
-          delete flags.injury;
-          message = `${person.name}处理了你的${injury.label}，花费 ¥${injury.treatCost}，伤势痊愈。`;
-        } else if (player.health < 100) {
-          const cost = Math.min(200, Math.max(30, (100 - player.health) * 2));
-          if (player.money < cost) throw new Error(`诊疗费 ¥${cost}，现金不够。`);
-          money = player.money - cost;
-          health = 100;
-          message = `${person.name}给你开了药调理，花费 ¥${cost}，健康恢复。`;
-        } else {
-          message = `${person.name}看了看：你身体没什么问题，不用花钱。`;
-        }
-      } else if (args.interactionId === "consult" || args.interactionId === "ask_study" || args.interactionId === "borrow"
-        || args.interactionId === "gov_consult" || args.interactionId === "bank_consult" || args.interactionId === "property_consult"
-        || args.interactionId === "health_consult" || args.interactionId === "train_consult") {
-        const gain = 1 + (mix32(save.seed, "consult", args.npcId, dayIndex(player.gameMinute)) % 2);
-        const knowledge = Math.min(100, player.knowledge + gain);
-        await db.update(schema.players).set({ knowledge }).where(eq(schema.players.id, player.id));
-        message = `向${person.name}请教了一番，收获不少（知识 +${gain}）。`;
-        ctx.invalidateQueries();
-        return { message, money, health, passLabel };
-      } else {
-        const tips = [
-          "最近附近新开了几家店，生意不错。",
-          "听说这片房租又涨了，租房得趁早。",
-          "周末广场有活动，人会很多。",
-          "这条街晚上巡逻的保安多了，安全些。",
-          "有人在招兼职，留意店门口的告示。",
-        ];
-        const tip = tips[mix32(save.seed, "tip", args.npcId, dayIndex(player.gameMinute)) % tips.length];
-        message = `${person.name}说：${tip}`;
-      }
+      const passes = parseJson<Record<string, number>>(JSON.stringify(flags.accessPasses ?? {}), {});
+      passes[passKey(scope, placeIdOfScene(scene.id) ?? scene.id)] = dayIndex(player.gameMinute);
+      flags.accessPasses = passes;
+      const passLabel = PASS_SCOPE_LABELS[scope];
+      const message = `登记了来意，${passLabel}已生效（今天有效）。`;
       await db.update(schema.players)
-        .set({ money, health, flags: JSON.stringify(flags) })
+        .set({ flags: JSON.stringify(flags) })
         .where(eq(schema.players.id, player.id));
       await db.insert(schema.eventLog).values({
-        saveId: args.saveId, gameMinute: player.gameMinute, type: "npc_interact",
-        text: message, dataJson: JSON.stringify({ npcId: args.npcId, interactionId: args.interactionId }),
+        saveId: args.saveId, gameMinute: player.gameMinute, type: "scene_register",
+        text: message, dataJson: JSON.stringify({ sceneId: scene.id, scope }),
       });
       ctx.invalidateQueries();
-      return { message, money, health, passLabel };
+      return { message, passLabel };
+    },
+  }),
+
+  healAtScene: defineAction({
+    description:
+      "地点看病（Wave46）：医院/卫生服务中心医生在场才可看；有伤势按伤级收费治疗，无伤势健康不满收费调理，满血免费提示。",
+    request: z.object({ saveId: z.number().int().positive() }),
+    response: z.object({
+      message: z.string(), money: z.number(), health: z.number(),
+      gameMinute: z.number(), timeText: z.string(), notifications: z.array(z.string()),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const scene = SCENES[player.currentSceneId];
+      assertSceneFunction(scene, "heal", player.gameMinute);
+      const injury = injuryOfPlayer(player);
+      if (injury) {
+        if (player.money < injury.treatCost) throw new Error(`治疗费 ¥${injury.treatCost}，现金不够。`);
+        const flags = parseJson<Record<string, unknown>>(player.flags, {});
+        delete flags.injury;
+        if (Array.isArray(flags.injuries)) {
+          flags.injuries = (flags.injuries as string[]).filter((x) => x !== injury.label);
+        }
+        const decayed = applyTimeDecay({ satiety: player.satiety, energy: player.energy }, injury.treatMinutes);
+        const heal = injury.grade === "fracture" ? 40 : injury.grade === "serious" ? 25 : 12;
+        const { player: fresh, rollover } = await commitTimeAdvance(
+          ctx, args.saveId, player, player.gameMinute + injury.treatMinutes,
+          {
+            money: player.money - injury.treatCost,
+            satiety: decayed.satiety,
+            energy: Math.max(0, decayed.energy - 5),
+            health: clampStat(player.health + heal),
+            flags: JSON.stringify(flags),
+          },
+        );
+        await db.insert(schema.eventLog).values({
+          saveId: args.saveId, gameMinute: fresh.gameMinute, type: "treat_injury",
+          text: `在${scene?.name ?? "医院"}治疗${injury.label}，花费 ¥${injury.treatCost}`,
+          dataJson: JSON.stringify({ grade: injury.grade, cost: injury.treatCost, delta: -injury.treatCost }),
+        });
+        ctx.invalidateQueries();
+        return {
+          message: `${injury.label}治好了，花了 ¥${injury.treatCost}，身体松快多了。`,
+          money: fresh.money, health: fresh.health,
+          gameMinute: fresh.gameMinute, timeText: formatDayTime(fresh.gameMinute),
+          notifications: rollover.notifications,
+        };
+      }
+      if (player.health >= 100) {
+        return {
+          message: "医生看了看：你身体没什么问题，不用花钱。",
+          money: player.money, health: player.health,
+          gameMinute: player.gameMinute, timeText: formatDayTime(player.gameMinute),
+          notifications: [],
+        };
+      }
+      const cost = Math.min(200, Math.max(30, (100 - player.health) * 2));
+      if (player.money < cost) throw new Error(`诊疗费 ¥${cost}，现金不够。`);
+      const money = player.money - cost;
+      await db.update(schema.players)
+        .set({ money, health: 100 })
+        .where(eq(schema.players.id, player.id));
+      await db.insert(schema.eventLog).values({
+        saveId: args.saveId, gameMinute: player.gameMinute, type: "heal",
+        text: `在${scene?.name ?? "医院"}看病调理，花费 ¥${cost}`,
+        dataJson: JSON.stringify({ cost, delta: -cost }),
+      });
+      ctx.invalidateQueries();
+      return {
+        message: `医生给你开了药调理，花费 ¥${cost}，健康恢复。`,
+        money, health: 100,
+        gameMinute: player.gameMinute, timeText: formatDayTime(player.gameMinute),
+        notifications: [],
+      };
+    },
+  }),
+
+  getBankAccount: defineAction({
+    description:
+      "银行存款面板（Wave50）：当前银行场景的存取款可用性（营业时段+柜员在场门控）、现金、存款余额、年利率与最近流水。余额/流水存 player.flags.bank，利息跨天日结。",
+    request: z.object({ saveId: z.number().int().positive() }),
+    response: z.object({
+      sceneName: z.string(),
+      available: z.boolean(),
+      reason: z.string(),
+      staffName: z.string().nullable(),
+      money: z.number(),
+      balance: z.number(),
+      annualRate: z.number(),
+      txns: z.array(z.object({
+        day: z.number(), kind: z.enum(["deposit", "withdraw", "interest"]),
+        amount: z.number(), balanceAfter: z.number(), label: z.string(), dateText: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const scene = SCENES[player.currentSceneId];
+      const gate = sceneFunctionGate(scene, "bank", player.gameMinute);
+      const bank = normalizeBankState(parseJson<Record<string, unknown>>(player.flags, {}).bank);
+      return {
+        sceneName: scene?.name ?? "",
+        available: gate.available,
+        reason: gate.reason,
+        staffName: gate.staffName,
+        money: player.money,
+        balance: bank.balance,
+        annualRate: BANK_ANNUAL_RATE,
+        txns: [...bank.txns].reverse().slice(0, 20).map((t) => ({ ...t, dateText: formatDate(t.day) })),
+      };
+    },
+  }),
+
+  bankDeposit: defineAction({
+    description:
+      "银行存入（Wave50）：须在银行场景且柜员在场（服务端复核门控）；现金转存款余额并记流水，利息从存入当天起按年利率 2% 日结。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      amount: z.number().int().positive().max(10_000_000),
+    }),
+    response: z.object({ message: z.string(), money: z.number(), balance: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const scene = SCENES[player.currentSceneId];
+      assertSceneFunction(scene, "bank", player.gameMinute);
+      const flags = parseJson<Record<string, unknown>>(player.flags, {});
+      const result = bankDeposit(
+        normalizeBankState(flags.bank), args.amount, player.money,
+        dayIndex(player.gameMinute), player.gameMinute,
+      );
+      flags.bank = result.state;
+      const money = player.money + result.cashDelta;
+      await db.update(schema.players)
+        .set({ money, flags: JSON.stringify(flags) })
+        .where(eq(schema.players.id, player.id));
+      await db.insert(schema.eventLog).values({
+        saveId: args.saveId, gameMinute: player.gameMinute, type: "bank_deposit",
+        text: `在${scene?.name ?? "银行"}存入 ¥${args.amount}，存款余额 ¥${result.state.balance}`,
+        dataJson: JSON.stringify({ amount: args.amount, balance: result.state.balance, delta: -args.amount }),
+      });
+      ctx.invalidateQueries();
+      return { message: result.message, money, balance: result.state.balance };
+    },
+  }),
+
+  bankWithdraw: defineAction({
+    description:
+      "银行取出（Wave50）：须在银行场景且柜员在场（服务端复核门控）；存款余额转现金并记流水，不超过余额。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      amount: z.number().int().positive().max(10_000_000),
+    }),
+    response: z.object({ message: z.string(), money: z.number(), balance: z.number() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const scene = SCENES[player.currentSceneId];
+      assertSceneFunction(scene, "bank", player.gameMinute);
+      const flags = parseJson<Record<string, unknown>>(player.flags, {});
+      const result = bankWithdraw(
+        normalizeBankState(flags.bank), args.amount,
+        dayIndex(player.gameMinute), player.gameMinute,
+      );
+      flags.bank = result.state;
+      const money = player.money + result.cashDelta;
+      await db.update(schema.players)
+        .set({ money, flags: JSON.stringify(flags) })
+        .where(eq(schema.players.id, player.id));
+      await db.insert(schema.eventLog).values({
+        saveId: args.saveId, gameMinute: player.gameMinute, type: "bank_withdraw",
+        text: `在${scene?.name ?? "银行"}取出 ¥${args.amount}，存款余额 ¥${result.state.balance}`,
+        dataJson: JSON.stringify({ amount: args.amount, balance: result.state.balance, delta: args.amount }),
+      });
+      ctx.invalidateQueries();
+      return { message: result.message, money, balance: result.state.balance };
+    },
+  }),
+
+  getLibraryPanel: defineAction({
+    description:
+      "图书馆借书面板（Wave50）：当前图书馆场景的借还可用性（开放时段+馆员在场门控）、馆藏书目（借出标记）、我的借阅清单（借期/到期/逾期罚款预估）。",
+    request: z.object({ saveId: z.number().int().positive() }),
+    response: z.object({
+      sceneName: z.string(),
+      available: z.boolean(),
+      reason: z.string(),
+      staffName: z.string().nullable(),
+      loanDays: z.number(),
+      maxActive: z.number(),
+      finePerDay: z.number(),
+      books: z.array(z.object({
+        id: z.string(), title: z.string(), category: z.string(), author: z.string(), borrowed: z.boolean(),
+      })),
+      loans: z.array(z.object({
+        id: z.string(), bookId: z.string(), title: z.string(), category: z.string(),
+        borrowDateText: z.string(), dueDateText: z.string(), overdueDays: z.number(),
+        fineNow: z.number(), status: z.enum(["active", "returned"]), fine: z.number(),
+        returnDateText: z.string().nullable(), sceneName: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const scene = SCENES[player.currentSceneId];
+      const gate = sceneFunctionGate(scene, "library", player.gameMinute);
+      const library = normalizeLibraryState(parseJson<Record<string, unknown>>(player.flags, {}).library);
+      const today = dayIndex(player.gameMinute);
+      const borrowedIds = new Set(activeLoans(library).map((l) => l.bookId));
+      return {
+        sceneName: scene?.name ?? "",
+        available: gate.available,
+        reason: gate.reason,
+        staffName: gate.staffName,
+        loanDays: LIBRARY_LOAN_DAYS,
+        maxActive: LIBRARY_MAX_ACTIVE,
+        finePerDay: LIBRARY_FINE_PER_DAY,
+        books: LIBRARY_BOOKS.map((b) => ({ ...b, borrowed: borrowedIds.has(b.id) })),
+        loans: [...library.loans].reverse().slice(0, 20).map((l) => {
+          const now = l.status === "active" ? overdueFine(l.dueDay, today) : { overdueDays: 0, fine: 0 };
+          return {
+            id: l.id, bookId: l.bookId, title: l.title, category: l.category,
+            borrowDateText: formatDate(l.borrowDay), dueDateText: formatDate(l.dueDay),
+            overdueDays: now.overdueDays, fineNow: now.fine,
+            status: l.status, fine: l.fine,
+            returnDateText: l.returnDay === null ? null : formatDate(l.returnDay),
+            sceneName: l.sceneName,
+          };
+        }),
+      };
+    },
+  }),
+
+  borrowBook: defineAction({
+    description:
+      "图书馆借书（Wave50）：须在图书馆场景且馆员在场（服务端复核门控）；借期 14 天、同时最多 3 本、同一本不可重复借；借阅记录进借阅清单，书同时进背包（借阅图书）。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      bookId: z.string().trim().min(1).max(60),
+    }),
+    response: z.object({
+      message: z.string(), loanId: z.string(), title: z.string(), dueDateText: z.string(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const scene = SCENES[player.currentSceneId];
+      assertSceneFunction(scene, "library", player.gameMinute);
+      const flags = parseJson<Record<string, unknown>>(player.flags, {});
+      const result = borrowBookRule(
+        normalizeLibraryState(flags.library), args.bookId,
+        dayIndex(player.gameMinute), player.currentSceneId, scene?.name ?? "图书馆",
+      );
+      flags.library = result.state;
+      await db.update(schema.players)
+        .set({ flags: JSON.stringify(flags) })
+        .where(eq(schema.players.id, player.id));
+      await db.insert(schema.inventory).values({
+        saveId: args.saveId,
+        itemId: "item_library_book",
+        qty: 1,
+        metaJson: JSON.stringify({
+          loanId: result.loan.id, bookId: result.loan.bookId,
+          title: result.loan.title, dueDay: result.loan.dueDay,
+        }),
+      });
+      await db.insert(schema.eventLog).values({
+        saveId: args.saveId, gameMinute: player.gameMinute, type: "library_borrow",
+        text: `在${scene?.name ?? "图书馆"}借出《${result.loan.title}》，${formatDate(result.loan.dueDay)} 到期`,
+        dataJson: JSON.stringify({ loanId: result.loan.id, bookId: result.loan.bookId, dueDay: result.loan.dueDay }),
+      });
+      ctx.invalidateQueries();
+      return {
+        message: result.message, loanId: result.loan.id,
+        title: result.loan.title, dueDateText: formatDate(result.loan.dueDay),
+      };
+    },
+  }),
+
+  returnBook: defineAction({
+    description:
+      "图书馆还书（Wave50）：须在图书馆场景且馆员在场（服务端复核门控）；按期无罚款，逾期每天 ¥1（封顶 ¥50）——现金够直接扣，不够生成罚款账单到钱包补缴；背包借阅图书同步移除。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      loanId: z.string().trim().min(1).max(60),
+    }),
+    response: z.object({
+      message: z.string(), money: z.number(), fine: z.number(),
+      overdueDays: z.number(), fineBilled: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const { player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const scene = SCENES[player.currentSceneId];
+      assertSceneFunction(scene, "library", player.gameMinute);
+      const flags = parseJson<Record<string, unknown>>(player.flags, {});
+      const today = dayIndex(player.gameMinute);
+      const result = returnBookRule(normalizeLibraryState(flags.library), args.loanId, today);
+      flags.library = result.state;
+      let money = player.money;
+      let fineBilled = false;
+      if (result.fine > 0) {
+        if (money >= result.fine) {
+          money -= result.fine;
+        } else {
+          fineBilled = true;
+          await db.insert(schema.bills).values({
+            saveId: args.saveId, kind: "fine", amount: result.fine,
+            dueGameDay: today, status: "pending", autoPay: 1,
+          });
+        }
+      }
+      await db.update(schema.players)
+        .set({ money, flags: JSON.stringify(flags) })
+        .where(eq(schema.players.id, player.id));
+      const invRows = await db.select().from(schema.inventory)
+        .where(and(eq(schema.inventory.saveId, args.saveId), eq(schema.inventory.itemId, "item_library_book")));
+      const invRow = invRows.find(
+        (r) => r.qty > 0 && parseJson<Record<string, unknown>>(r.metaJson, {}).loanId === args.loanId,
+      );
+      if (invRow) {
+        await db.update(schema.inventory).set({ qty: invRow.qty - 1 }).where(eq(schema.inventory.id, invRow.id));
+      }
+      await db.insert(schema.eventLog).values({
+        saveId: args.saveId, gameMinute: player.gameMinute, type: "library_fine",
+        text: result.fine > 0
+          ? `在${scene?.name ?? "图书馆"}归还《${result.loan.title}》，逾期 ${result.overdueDays} 天罚款 ¥${result.fine}${fineBilled ? "（现金不足，已生成罚款账单）" : ""}`
+          : `在${scene?.name ?? "图书馆"}归还《${result.loan.title}》，按期无罚款`,
+        dataJson: JSON.stringify({
+          loanId: result.loan.id, bookId: result.loan.bookId,
+          overdueDays: result.overdueDays, fine: result.fine, fineBilled,
+          delta: fineBilled ? 0 : -result.fine,
+        }),
+      });
+      ctx.invalidateQueries();
+      return {
+        message: fineBilled
+          ? `${result.message}现金不足，罚款已生成账单，去钱包补缴。`
+          : result.message,
+        money, fine: result.fine, overdueDays: result.overdueDays, fineBilled,
+      };
     },
   }),
 
@@ -10458,6 +9831,9 @@ export const Actions = {
     response: z.object({
       sceneName: z.string(),
       money: z.number(),
+      /** Wave46 门控：店员/厨师不在场时 available=false，购买结算同样拒绝 */
+      available: z.boolean(),
+      reason: z.string(),
       items: z.array(z.object({
         itemId: z.string(), name: z.string(), price: z.number(),
         kind: z.enum(["equipment", "food", "item"]),
@@ -10469,7 +9845,7 @@ export const Actions = {
       const scene = SCENES[player.currentSceneId];
       const items: Array<{ itemId: string; name: string; price: number; kind: "equipment" | "food" | "item"; attrText: string; icon: string }> = [];
       for (const d of equipmentStockAt(scene?.type ?? "", scene?.districtId ?? "oldtown")) {
-        items.push({ itemId: d.id, name: d.name, price: d.price, kind: "equipment", attrText: [d.attack ? `攻+${d.attack}` : "", d.defense ? `防+${d.defense}` : "", ...Object.entries(d.bonus).map(([k, v]) => `${k}+${v}`)].filter(Boolean).join(" ") || d.desc, icon: "装" });
+        items.push({ itemId: d.id, name: d.name, price: d.price, kind: "equipment", attrText: Object.entries(d.bonus).map(([k, v]) => `${k}+${v}`).join(" ") || d.desc, icon: "装" });
       }
       for (const f of foodsAtScene(player.currentSceneId, scene?.type)) {
         items.push({
@@ -10485,7 +9861,12 @@ export const Actions = {
           });
         }
       }
-      return { sceneName: scene?.name ?? "", money: player.money, items };
+      const kinds = sceneFunctionKinds(scene?.type ?? "");
+      const gate = kinds.length > 0
+        ? kinds.map((k) => sceneFunctionGate(scene, k, player.gameMinute)).find((g) => g.available)
+          ?? sceneFunctionGate(scene, kinds[0]!, player.gameMinute)
+        : { available: false, reason: "这里没有可买的东西。" };
+      return { sceneName: scene?.name ?? "", money: player.money, available: gate.available, reason: gate.reason, items };
     },
   }),
 
@@ -10531,6 +9912,45 @@ export const Actions = {
       },
     }),
 
+
+  confirmPlotChoice: defineAction({
+    description:
+      "剧情关键抉择确认卡（Wave48）：条件达标后挂起的待确认阶段，玩家选定后服务端复核条件与成人门槛（双方成年+成人模式+自愿推进）才推进；复核不过不推进。AI 无此通道，不能自行推进阶段。",
+    request: z.object({
+      saveId: z.number().int().positive(),
+      npcId: z.string().trim().min(1).max(80),
+      optionId: z.string().trim().min(1).max(80),
+    }),
+    response: z.object({
+      advanced: z.boolean(),
+      message: z.string(),
+      plot: plotViewShape,
+    }),
+    async handler(ctx, args) {
+      const { save, player } = await loadSaveAndPlayer(ctx, args.saveId);
+      const runtime = await loadPlotRuntime(ctx, player, args.npcId);
+      if (!runtime) throw new Error("这个人没有进行中的剧情。");
+      const evalCtx = await buildPlotEvalContext(ctx, save, player, runtime);
+      const result = confirmPlotChoiceRule(
+        runtime.def, runtime.state, evalCtx, args.optionId, dayIndex(player.gameMinute),
+      );
+      if (!result.advancedTo) {
+        return {
+          advanced: false,
+          message: "现在还不能做这个决定。",
+          plot: plotViewOf(runtime.def, runtime.state),
+        };
+      }
+      const notice = await persistPlotAdvance(ctx, player, runtime, result, result.option?.flag);
+      runtime.state = result.state;
+      return {
+        advanced: true,
+        message: notice ?? `与${runtime.npcDef.name}的关系有了新进展：${result.advancedTo.title}。`,
+        plot: plotViewOf(runtime.def, runtime.state),
+      };
+    },
+  }),
+
   giveGift: defineAction({
       description:
       "当面送礼：礼物须先买入背包（item_gift_<giftId>），且 NPC 须在玩家当前场景当面送出，消耗背包礼物不扣款；送对偏好翻倍，生日当天额外+5，每天每人限一次。未成年只收普通礼物且关系封顶朋友。App 内无送礼入口。",
@@ -10541,7 +9961,9 @@ export const Actions = {
         }),
       response: z.object({
           message: z.string(), money: z.number(), affection: z.number(),
-          stageLabel: z.string(), milestone: z.string(),
+          stageLabel: z.string(), milestone: z.string(), giftedToday: z.boolean(),
+          /** Wave48 剧情推进提示（无推进为 null） */
+          plotNotice: z.string().nullable(),
         }),
       async handler(ctx, args) {
         const db = ctx.db<typeof schema>();
@@ -10558,8 +9980,11 @@ export const Actions = {
         }
         const day = dayIndex(player.gameMinute);
         if (npcFlags.lastGiftDay === day) throw new Error(`今天已经给${profile.name}送过礼物了，明天再说。`);
-        // Wave 37 当面送：NPC 须在玩家当前场景
+        // Wave 37 当面送：NPC 须在玩家当前场景（Wave48 含剧情轨迹覆写调整）
         const presence = getScenePresence(save.seed, player.currentSceneId, player.gameMinute);
+        presence.people = await applyPlotOverridesToPeople(
+          ctx, save, player, player.currentSceneId, player.gameMinute, presence.people,
+        );
         if (!presence.people.some((person) => person.npcId === args.npcId)) {
           throw new Error(`${profile.name}不在这里，送礼要当面送。`);
         }
@@ -10582,6 +10007,9 @@ export const Actions = {
             milestone = event.text;
           }
         }
+        // Wave46：好感/信任统一钳制 0–100
+        affection = Math.max(0, Math.min(100, affection));
+        trust = Math.max(0, Math.min(100, trust));
         npcFlags.lastGiftDay = day;
         await db.update(schema.npcStates)
         .set({ affection, trust, flags: JSON.stringify(npcFlags), updatedAt: nowMs()})
@@ -10603,6 +10031,8 @@ export const Actions = {
         if (milestone) {
           await notify(ctx, args.saveId, "relationship", `${milestone}`, "roster");
         }
+        // Wave48 剧情框架：送礼触发点求值（gift，好感已落账）
+        const plotCheck = await checkPlotTrigger(ctx, args.saveId, args.npcId, "gift");
         ctx.invalidateQueries();
         const finalStage = relationStageOf(affection, profile.age);
         return {
@@ -10611,6 +10041,8 @@ export const Actions = {
           affection,
           stageLabel: STAGE_LABELS[finalStage],
           milestone,
+          giftedToday: true,
+          plotNotice: plotCheck.notice,
         };
       },
     }),
@@ -10619,28 +10051,14 @@ export const Actions = {
 
 /** 自由扮演底部的快捷短语（只是快捷入口，输入框永远支持自由输入） */
 function buildSuggestions(state: StoryState): string[] {
-  const anchor = state.anchors[state.player.loc];
-  const npcsHere = Object.values(state.npcs).filter((n) => n.loc === state.player.loc && !n.condition.hidden);
+  const npcsHere = Object.values(state.npcs).filter((n) => n.loc === state.player.loc);
   const out: string[] = [];
   const target = npcsHere[0];
   if (target) {
     const ta = target.gender === "f" ? "她" : "他";
     out.push("聊两句", `问${ta}在忙什么`, `夸${ta}一下`);
     if (target.age >= 18) out.push("可以加个微信吗", `请${ta}喝杯奶茶`);
-    if (target.condition.conscious) {
-      out.push(`威胁${target.name}`, `打晕${target.name}`, `抢${target.name}的钱`);
-    } else {
-      out.push(`搜${target.name}的身`, `把${target.name}藏起来`, `等${ta}醒来`);
-    }
-  }
-  if (anchor) {
-    const hereObjs = Object.values(state.objects).filter((o) => o.atAnchorId === anchor.id && !o.carriedBy);
-    for (const obj of hereObjs) {
-      if (obj.tags.includes("容器")) out.push(`翻${obj.name}`);
-    }
-    if ((anchor.areaId ?? "") === "xingfuli" || anchor.id === "a_street" || anchor.id === "a_alley") {
-      out.push("跟去她家", "去垃圾投放点");
-    }
+    if (!target.condition.conscious) out.push(`等${ta}醒来`);
   }
   return [...new Set(out)].slice(0, 9);
 }

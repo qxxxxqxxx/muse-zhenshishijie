@@ -2,6 +2,8 @@
  * 微聊规则层（Wave 5）：AI 回复校验 + 离线模板回复。
  * AI 只写一句聊天文本（≤200 字），不改任何数值/状态；超时或不可用时
  * 用按身份/人设的模板句兜底，确定性生成（同输入同输出），不卡死前端。
+ * Wave50 拍板：微聊记记忆、不记好感——回合落库时写入 npc_memories
+ * （简报记忆分层可见），好感/信任数值不变，ops 好感提议在微聊通道丢弃。
  */
 import { Rng } from "./rng.ts";
 
@@ -15,6 +17,8 @@ export interface ChatReplyValidation {
   ok: boolean;
   reply?: string;
   error?: string;
+  /** Wave50：结果带 ops 提议（好感等）时丢弃该提议、只取 reply 文本 */
+  droppedOps?: boolean;
 }
 
 /** 校验钩子返回的 chat_reply 结果：{ reply: "…" }，≤200 字，无状态字段/脚本标签 */
@@ -43,7 +47,22 @@ export function validateChatReplyResult(result: unknown): ChatReplyValidation {
   if (/<\s*\/?\s*(script|iframe|img|a)\b/i.test(reply)) {
     return { ok: false, error: "微聊回复不得包含脚本/链接标签" };
   }
-  return { ok: true, reply };
+  // Wave50：ops（好感/信任等提议）在微聊通道一律丢弃，不落账、不改数值；
+  // 顶层状态字段（money/affection 等）仍按旧口径整条拒绝。
+  return { ok: true, reply, ...("ops" in obj ? { droppedOps: true } : {}) };
+}
+
+/**
+ * Wave50 微聊记忆文本：程序拼事实短句（玩家说了什么、对方回了什么），
+ * 写入 npc_memories kind=chat，面对面/微聊简报的记忆分层都能读到。
+ * 截断保短（记忆条目进简报，≤120 字），不编造、不带数值结论。
+ */
+export function chatMemoryText(playerText: string, replyText: string): string {
+  const clip = (t: string, n: number) => {
+    const s = t.trim().replace(/\s+/g, " ");
+    return s.length > n ? `${s.slice(0, n)}…` : s;
+  };
+  return `微聊里聊过：对方说「${clip(playerText, 40)}」，我回「${clip(replyText, 40)}」`;
 }
 
 export interface ChatTemplateInput {

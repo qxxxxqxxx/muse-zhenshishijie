@@ -5,7 +5,8 @@ import {
   generateResidentLightBase,
   mapAppearanceScore,
 } from "../src/engine/npc/profile.ts";
-import { cachedDistrictCount, getDistrictIndex, glowOf } from "../src/engine/npc/presence.ts";
+import { glowOf } from "../src/engine/npc/presence.ts";
+import { NPC_ROSTER, rosterSceneIndex } from "../src/content/npc-roster.ts";
 import { hash32, mix32 } from "../src/engine/rng.ts";
 import { normalizeLegacyPlayer, normalizeLegacySave } from "../src/engine/compat.ts";
 
@@ -45,33 +46,23 @@ test("完整档案与轻档案容貌分一致（同种子同人）", () => {
   }
 });
 
-test("大样本分布：金档占 18–30 女性约 0.2–0.8%，蓝档可达且占比合理", () => {
-  let adultF = 0;
+test("固定名单分布（Wave45）：重点525金蓝绿分档，18-30女性725人", () => {
+  const eligible = NPC_ROSTER.filter((n) => n.gender === "f" && n.age >= 18 && n.age <= 30);
+  assert.equal(eligible.length, 725);
   let green = 0;
   let blue = 0;
   let gold = 0;
-  for (const districtId of ["downtown", "oldtown", "university", "binjiang"]) {
-    for (let i = 1; i <= 6000; i += 1) {
-      const npcId = `npc_${districtId}_${String(i).padStart(4, "0")}`;
-      const p = generateResidentLightBase("wave8-dist-seed", npcId, districtId);
-      if (p.gender !== "f" || p.age < 18 || p.age > 30) continue; // glow 只对 18–30 女性
-      adultF += 1;
-      const glow = glowOf(p.gender, p.age, p.appearanceScore);
-      if (glow === "green") green += 1;
-      else if (glow === "blue") blue += 1;
-      else if (glow === "gold") gold += 1;
-    }
+  for (const n of eligible) {
+    const glow = glowOf(n.gender, n.age, n.appearance);
+    if (glow === "green") green += 1;
+    else if (glow === "blue") blue += 1;
+    else if (glow === "gold") gold += 1;
   }
-  assert.ok(adultF > 5000, `adultF=${adultF}`);
-  const goldRate = gold / adultF;
-  const blueRate = blue / adultF;
-  const greenRate = green / adultF;
-  // 原始分 ≥84（映射后 ≥90）概率：两均匀均值 ≥0.963，理论约 0.27%
-  assert.ok(gold > 0, "金档必须可达");
-  assert.ok(goldRate >= 0.001 && goldRate <= 0.008, `goldRate=${goldRate}`);
-  // 蓝档 = 映射后 80–89（原始 80–83），理论约 2.6%
-  assert.ok(blueRate >= 0.015 && blueRate <= 0.04, `blueRate=${blueRate}`);
-  assert.ok(greenRate >= 0.1 && greenRate <= 0.25, `greenRate=${greenRate}`);
+  assert.equal(green + blue + gold, 525, "重点525人全部有彩光");
+  // Wave50 容貌分档回调：绿315/蓝158/金52
+  assert.equal(green, 315, `绿${green}`);
+  assert.equal(blue, 158, `蓝${blue}`);
+  assert.equal(gold, 52, `金档 ${gold}`);
 });
 
 test("mix32 无分配实现与旧 join 实现同输出", () => {
@@ -141,12 +132,8 @@ test("存档兼容基线：旧版玩家行形状回填不崩", () => {
   });
 });
 
-test("预热：首次构建一片区后其余片区后台预构建入缓存", async () => {
-  const seed = "wave8-prewarm-seed";
-  getDistrictIndex(seed, "liuxi");
-  const deadline = Date.now() + 15000;
-  while (cachedDistrictCount(seed) < 7 && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  assert.equal(cachedDistrictCount(seed), 7);
+test("预索引（Wave45）：场景索引覆盖全部公共场景，查询不全表扫", () => {
+  const index = rosterSceneIndex();
+  assert.ok(index.size >= 870, `预索引场景数 ${index.size}`);
+  assert.ok((index.get("scene_oldtown_street") ?? []).length > 0);
 });

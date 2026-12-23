@@ -40,7 +40,7 @@ function buildOldtownState() {
     player: {
       name: "陈默",
       money: 320,
-      inventory: ["item_folding_knife"],
+      inventory: ["item_umbrella"],
       stats: { physique: 62, agility: 58, charm: 50, intellect: 55, nerve: 60, health: 100 },
     },
   });
@@ -65,14 +65,14 @@ test("世界构建器：由真实锚点/物件/档案生成现场（含可达街
   assert.ok(state.anchors.a_gate);
   assert.ok(state.anchors.a_502_living);
   assert.ok(state.anchors.a_trash);
-  // 物件：客厅抽屉 + 垃圾桶 + 玩家折叠刀
+  // 物件：客厅抽屉 + 垃圾桶 + 玩家背包雨伞（Wave46 武器物品已删）
   assert.ok(state.objects.drawer_502);
   assert.ok(state.objects.trash_bin);
-  const knife = state.objects.inv_item_folding_knife;
-  assert.ok(knife);
-  assert.equal(knife!.carriedBy, "player");
-  assert.ok(knife!.tags.includes("武器"));
-  assert.ok(state.player.inventory.includes("inv_item_folding_knife"));
+  const umbrella = state.objects.inv_item_umbrella;
+  assert.ok(umbrella);
+  assert.equal(umbrella!.carriedBy, "player");
+  assert.ok(!umbrella!.tags.includes("武器"));
+  assert.ok(state.player.inventory.includes("inv_item_umbrella"));
   // 目标 NPC 站在玩家起始锚点，去向是她的住处
   const lin = state.npcs.npc_lin!;
   assert.equal(lin.name, "林晓雨");
@@ -111,45 +111,21 @@ test("世界构建器：大学城街区同样可进入剧情", () => {
   assert.equal(state.npcs.npc_su!.routeTo, "a_univ_dorm3_room");
 });
 
-test("世界构建器完整剧情：跟去她家 → 威胁 → 抢钱 → 打晕 → 扔垃圾桶 → 退出落点在小区垃圾点", () => {
+test("Wave46 世界构建器：冲突输入不命中本地动作，聊天推进并退出落小区门口", () => {
   const built = buildOldtownState();
   let s = built.state;
-  assert.equal(run(s, "跟去她家").state.player.loc, "a_502_living");
-  s = run(s, "跟去她家").state;
-  assert.equal(s.player.loc, "a_502_living");
-  assert.equal(s.npcs.npc_lin!.loc, "a_502_living");
-
-  const threatPreview = previewAction(s, { verb: "threaten", targetNpcId: "npc_lin", raw: "威胁她" });
-  assert.equal(threatPreview.legal, true);
-  assert.ok(threatPreview.chanceLabel);
-
-  const threat = run(s, "我掏出刀威胁她");
-  assert.equal(threat.res?.legal, true);
-  assert.equal(threat.res?.tier, "bigSuccess");
-  s = threat.state;
-
-  const take = run(s, "抢她的钱");
-  assert.equal(take.res?.legal, true);
-  s = take.state;
-  assert.equal(s.player.money, 320 + 186);
-  assert.equal(s.npcs.npc_lin!.cash, 0);
-  assert.equal(take.res?.crime?.kind, "robbery");
-
-  const strike = run(s, "打晕她");
-  assert.equal(strike.res?.legal, true);
-  s = strike.state;
-  assert.equal(s.npcs.npc_lin!.condition.conscious, false);
-
-  const hide = run(s, "把她扔进垃圾桶");
-  assert.equal(hide.res?.legal, true);
-  s = hide.state;
-  assert.equal(s.npcs.npc_lin!.condition.hidden, true);
-  assert.equal(s.player.loc, "a_trash");
-
+  for (const text of ["跟去她家", "威胁她", "抢她的钱", "打晕她", "把她扔进垃圾桶"]) {
+    assert.equal(run(s, text).res, null, `「${text}」应走 AI 对话文字而非本地结算`);
+  }
+  const chat = run(s, "聊两句");
+  assert.equal(chat.res?.legal, true);
+  s = chat.state;
+  assert.equal(s.player.money, 320);
+  assert.equal(s.npcs.npc_lin!.cash, 186);
   const exit = exitStory(s);
-  assert.equal(exit.sceneId, "scene_xingfuli_trash_point");
+  assert.ok(exit.sceneId.length > 0);
   assert.ok(exit.minute > 20 * 60 + 10);
-  assert.ok(s.memories.length >= 3);
+  assert.ok(s.memories.length >= 1);
 });
 
 test("居民档案：同种子同人可复现；年龄分布年轻化、女性偏多、成年女性容貌评分合理", () => {
@@ -186,10 +162,10 @@ test("居民档案：同种子同人可复现；年龄分布年轻化、女性�
 
 test("AI 演出 payload：带结算事实、硬约束与输出格式；不泄露无关状态", () => {
   const built = buildOldtownState();
-  const s = run(built.state, "跟去她家").state;
-  const preview = previewAction(s, { verb: "threaten", targetNpcId: "npc_lin", raw: "威胁她" });
+  const s = built.state;
+  const preview = previewAction(s, { verb: "talk", targetNpcId: "npc_lin", raw: "聊两句" });
   assert.equal(preview.legal, true);
-  const parsed = parseIntent("我掏出刀威胁她", s);
+  const parsed = parseIntent("聊两句", s);
   assert.equal(parsed.ok, true);
   const res = resolveAction(s, parsed.intent!, fixedRng(1));
   const payload = buildStoryTurnPayload({
@@ -198,8 +174,8 @@ test("AI 演出 payload：带结算事实、硬约束与输出格式；不泄露
     turnId: 7,
     turnNo: 3,
     npc: res.state.npcs.npc_lin!,
-    sceneName: "幸福里3栋502室",
-    anchorName: "3栋502客厅",
+    sceneName: "老城街道",
+    anchorName: "街边",
     timeText: "2026/06/01 20:14",
     playerName: "陈默",
     state: res.state,
@@ -209,7 +185,7 @@ test("AI 演出 payload：带结算事实、硬约束与输出格式；不泄露
   assert.equal(payload.purpose, "story_turn");
   assert.equal(payload.kind, "narration");
   assert.equal(payload.npc.name, "林晓雨");
-  assert.equal(payload.playerAction.verb, "threaten");
+  assert.equal(payload.playerAction.verb, "talk");
   assert.ok(payload.outcome.deltas.length > 0);
   assert.ok(payload.outcome.templatePages.length > 0);
   assert.equal(payload.limits.stateMutable, false);

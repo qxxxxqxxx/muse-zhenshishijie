@@ -16,8 +16,8 @@ test("Wave42 所在地名牌与普通名牌同尺寸，只保留绿色背景高�
   assert.match(wave42, /\.map-hotspot\.here \.map-bubble \{[^}]*padding: 5px 11px; font-size: 12\.5px/);
   assert.match(wave42, /\.map-hotspot\.here \.map-bubble \{[^}]*border: 1\.5px solid #1f8a43/);
   assert.match(wave42, /\.map-hotspot\.here \.map-bubble \{[^}]*linear-gradient\(180deg, #d9f2de, #bfe8c9\)/);
-  assert.match(wave42, /\.map-badge\.here \{[^}]*padding: 8px 16px 7px/);
-  assert.match(wave42, /\.map-badge\.here b \{ font-size: 14\.5px; \}/);
+  // Wave49：CityMap 已删，.map-badge 死类随之清除，所在地高亮只剩 map-hotspot 一套
+  assert.ok(!css.includes(".map-badge"), "死类 .map-badge 应已清除");
 });
 
 test("Wave42 小圆点点击展开白框名牌，取消选中恢复圆点", () => {

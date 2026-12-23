@@ -7,7 +7,7 @@
  */
 import type { WorldObject } from "../engine/story/types.ts";
 import { EXPANDED_SCENES } from "./world-expand.generated.ts";
-import { INTERIOR_SCENES } from "./places.generated.ts";
+import { INTERIOR_SCENES, SCENE_ALIASES } from "./places.generated.ts";
 
 export interface SceneDef {
   id: string;
@@ -72,13 +72,6 @@ const LEGACY_SCENES: Record<string, SceneDef> = {
     districtId: "oldtown",
     type: "residence_interior",
     defaultAnchorId: "a_502_living",
-  },
-  scene_xingfuli_trash_point: {
-    id: "scene_xingfuli_trash_point",
-    name: "幸福里垃圾投放点",
-    districtId: "oldtown",
-    type: "residential_corner",
-    defaultAnchorId: "a_trash",
   },
   // 玩家住处（Wave 1）：合租小屋，回家睡觉/跨天账单的落点
   scene_oldtown_rental: {
@@ -161,7 +154,7 @@ const LEGACY_ANCHORS: Record<string, AnchorDef> = {
     aliases: ["后巷", "巷子"],
     sceneId: "scene_oldtown_alley",
     areaId: "oldtown_street",
-    tags: ["公共", "室外", "后巷", "可藏"],
+    tags: ["公共", "室外", "后巷"],
     indoor: false,
     private: false,
     lighting: "dark",
@@ -223,10 +216,10 @@ const LEGACY_ANCHORS: Record<string, AnchorDef> = {
     name: "垃圾投放点（垃圾桶）",
     districtId: "oldtown",
     aliases: ["垃圾桶", "垃圾点", "垃圾箱"],
-    sceneId: "scene_xingfuli_trash_point",
+    sceneId: "scene_xingfuli_gate",
     areaId: "xingfuli",
     parentId: "a_b3",
-    tags: ["小区", "室外", "可藏", "垃圾桶"],
+    tags: ["小区", "室外", "垃圾桶"],
     indoor: false,
     private: false,
     lighting: "dim",
@@ -262,7 +255,7 @@ const LEGACY_ANCHORS: Record<string, AnchorDef> = {
     name: "大学城路边小道",
     districtId: "university",
     aliases: ["小道", "路边", "林荫道"],
-    sceneId: "scene_univ_road",
+    sceneId: "scene_univ_gate",
     areaId: "univ_campus",
     parentId: "a_univ_gate",
     tags: ["校园", "室外", "小路"],
@@ -378,11 +371,11 @@ interface ExpandedAnchorSpec {
 
 const EXPANDED_ANCHOR_SPECS: Record<string, ExpandedAnchorSpec> = {
   commercial_street: { label: "商业街", suffix: "街口", tags: ["公共", "室外", "街道", "商业"], indoor: false, private: false, lighting: "bright", object: ["sign", "街牌", "misc", ["标识"]] },
-  alley: { label: "街巷", suffix: "巷口", tags: ["公共", "室外", "后巷", "可藏"], indoor: false, private: false, lighting: "dim", object: ["trash_bin", "垃圾桶", "container", ["容器", "可藏"]] },
+  alley: { label: "街巷", suffix: "巷口", tags: ["公共", "室外", "后巷"], indoor: false, private: false, lighting: "dim", object: ["trash_bin", "垃圾桶", "container", ["容器"]] },
   residential_gate: { label: "小区门口", suffix: "", tags: ["小区", "室外", "门岗"], indoor: false, private: false, lighting: "bright", object: ["gate", "小区大门", "door", ["门"]] },
   residential_building: { label: "居民楼", suffix: "", tags: ["小区", "楼下", "室外"], indoor: false, private: false, lighting: "dim", object: ["mailbox", "信报箱", "container", ["容器", "可开"]] },
   residence_interior: { label: "住处", suffix: "客厅", tags: ["室内", "住宅", "客厅"], indoor: true, private: true, lighting: "bright", object: ["drawer", "客厅抽屉", "container", ["容器", "可开"]], secondary: ["卧室", ["室内", "住宅", "卧室"], true] },
-  residential_corner: { label: "小区角落", suffix: "", tags: ["小区", "室外", "角落"], indoor: false, private: false, lighting: "dim", object: ["trash_bin", "垃圾桶", "container", ["容器", "可藏"]] },
+  residential_corner: { label: "小区角落", suffix: "", tags: ["小区", "室外", "角落"], indoor: false, private: false, lighting: "dim", object: ["trash_bin", "垃圾桶", "container", ["容器"]] },
   convenience_store: { label: "便利店", suffix: "门口", tags: ["商业", "室外", "店门口"], indoor: false, private: false, lighting: "bright", object: ["fridge", "冷柜", "container", ["容器", "可开"]], secondary: ["收银台", ["商业", "室内", "店铺"], false] },
   restaurant: { label: "餐馆", suffix: "大厅", tags: ["商业", "室内", "餐饮"], indoor: true, private: false, lighting: "bright", object: ["counter", "收银台", "furniture", ["柜台"]], secondary: ["包间", ["商业", "室内", "包间"], true] },
   cafe: { label: "咖啡馆", suffix: "窗边", tags: ["商业", "室内", "咖啡"], indoor: true, private: false, lighting: "bright", object: ["table", "靠窗小桌", "furniture", ["桌子"]], secondary: ["里间座位", ["商业", "室内", "安静"], false] },
@@ -425,6 +418,8 @@ const EXPANDED_ANCHOR_SPECS: Record<string, ExpandedAnchorSpec> = {
   pharmacy: { label: "药店", suffix: "柜台前", tags: ["商业", "室内", "药店"], indoor: true, private: false, lighting: "bright", object: ["shelf", "药架", "container", ["容器", "药品"]] },
   mall_floor: { label: "商场楼层", suffix: "扶梯口", tags: ["商业", "室内", "商场"], indoor: true, private: false, lighting: "bright", object: ["directory", "导览牌", "misc", ["标识"]] },
   household_door: { label: "住户房门", suffix: "门口", tags: ["小区", "室内", "房门"], indoor: true, private: true, lighting: "dim", object: ["door", "房门", "door", ["门", "可锁"]], secondary: ["客厅", ["室内", "住宅", "客厅"], true] },
+  factory_zone: { label: "厂区", suffix: "车间门口", tags: ["工业", "室外", "厂区"], indoor: false, private: false, lighting: "bright", object: ["crate", "周转箱", "container", ["容器"]], secondary: ["车间", ["室内", "工业", "车间"], false] },
+  logistics_zone: { label: "仓储区", suffix: "装卸区", tags: ["工业", "室外", "物流"], indoor: false, private: false, lighting: "bright", object: ["crate", "周转箱", "container", ["容器"]], secondary: ["仓库", ["室内", "仓储", "物流"], false] },
   village_gate: { label: "村口", suffix: "", tags: ["乡村", "室外", "村口"], indoor: false, private: false, lighting: "bright", object: ["notice_board", "村务公告栏", "misc", ["标识"]] },
 };
 
@@ -437,6 +432,7 @@ const expandedAnchors: Record<string, AnchorDef> = {};
 const expandedAnchorObjects: Record<string, WorldObject[]> = {};
 
 for (const [sceneId, name, districtId, type, , , , areaId] of EXPANDED_SCENES) {
+  if (SCENE_ALIASES[sceneId]) continue; // Wave 44 瘦身删除的基线场景（别名迁移到保留场景）
   const spec = EXPANDED_ANCHOR_SPECS[type] ?? EXPANDED_ANCHOR_SPECS.commercial_street!;
   const anchorId = expandedAnchorId(sceneId);
   expandedScenes[sceneId] = { id: sceneId, name, districtId, type, defaultAnchorId: anchorId };
@@ -483,7 +479,7 @@ for (const [sceneId, name, districtId, type, , , , areaId] of EXPANDED_SCENES) {
   }
 }
 
-// Wave 9 内部场景（L3+）：锚点口径同生成场景，areaId 为所属大地点
+// Wave 44 内部场景（L3）：锚点口径同生成场景，areaId 为所属大地点
 const interiorScenes: Record<string, SceneDef> = {};
 const interiorAnchors: Record<string, AnchorDef> = {};
 for (const [sceneId, name, districtId, type, nodeId, areaId] of INTERIOR_SCENES) {
@@ -512,7 +508,11 @@ for (const [sceneId, name, districtId, type, nodeId, areaId] of INTERIOR_SCENES)
   }
 }
 
-export const SCENES: Record<string, SceneDef> = { ...LEGACY_SCENES, ...expandedScenes, ...interiorScenes };
+export const SCENES: Record<string, SceneDef> = {
+  ...Object.fromEntries(Object.entries(LEGACY_SCENES).filter(([id]) => !SCENE_ALIASES[id])),
+  ...expandedScenes,
+  ...interiorScenes,
+};
 export const ANCHORS: Record<string, AnchorDef> = { ...LEGACY_ANCHORS, ...expandedAnchors, ...interiorAnchors };
 
 /** 同一街区可步行互达的 areaId（双向自动补全，用 areaReachOf 查询） */
@@ -564,7 +564,7 @@ export const DISTRICT_DEFAULT_ROUTE: Record<string, string | null> = {
   liuxi: defaultRouteOf("liuxi", ["village_gate", "residential_gate", "plaza"]),
 };
 
-/** 锚点上的固定物件（可翻找的抽屉、垃圾桶、门、冷柜等） */
+/** 锚点上的固定物件（抽屉、垃圾桶、门、冷柜等场景物件） */
 const LEGACY_ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
   a_502_living: [
     {
@@ -573,10 +573,9 @@ const LEGACY_ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
       aliases: ["抽屉", "柜子"],
       type: "container",
       tags: ["容器", "可开"],
-      state: { searched: false },
+      state: {},
       atAnchorId: "a_502_living",
       ownerNpcId: "npc_lin",
-      loot: ["watch_old", "camera_old"],
     },
     {
       id: "watch_old",
@@ -585,7 +584,6 @@ const LEGACY_ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
       tags: ["可拿"],
       state: {},
       atAnchorId: "a_502_living",
-      owned: true,
       ownerNpcId: "npc_lin",
     },
     {
@@ -595,7 +593,6 @@ const LEGACY_ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
       tags: ["可拿"],
       state: {},
       atAnchorId: "a_502_living",
-      owned: true,
       ownerNpcId: "npc_lin",
     },
     {
@@ -612,7 +609,7 @@ const LEGACY_ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
       id: "trash_bin",
       name: "垃圾桶",
       type: "container",
-      tags: ["容器", "可藏"],
+      tags: ["容器"],
       state: { lid: "closed" },
       atAnchorId: "a_trash",
     },
@@ -624,9 +621,8 @@ const LEGACY_ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
       aliases: ["冷柜", "冰柜"],
       type: "container",
       tags: ["容器", "可开"],
-      state: { searched: false },
+      state: {},
       atAnchorId: "a_univ_conv_inside",
-      loot: ["conv_water", "conv_bread"],
     },
     {
       id: "conv_water",
@@ -635,7 +631,6 @@ const LEGACY_ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
       tags: ["可拿", "商品"],
       state: {},
       atAnchorId: "a_univ_conv_inside",
-      owned: true,
       ownerNpcId: "shop_univ_conv",
     },
     {
@@ -645,7 +640,6 @@ const LEGACY_ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
       tags: ["可拿", "商品"],
       state: {},
       atAnchorId: "a_univ_conv_inside",
-      owned: true,
       ownerNpcId: "shop_univ_conv",
     },
   ],
@@ -656,10 +650,9 @@ const LEGACY_ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
       aliases: ["抽屉", "书桌"],
       type: "container",
       tags: ["容器", "可开"],
-      state: { searched: false },
+      state: {},
       atAnchorId: "a_univ_dorm3_room",
       ownerNpcId: "npc_univ_roommate",
-      loot: ["dorm_notebook"],
     },
     {
       id: "dorm_notebook",
@@ -668,7 +661,6 @@ const LEGACY_ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
       tags: ["可拿"],
       state: {},
       atAnchorId: "a_univ_dorm3_room",
-      owned: true,
       ownerNpcId: "npc_univ_roommate",
     },
   ],
@@ -679,13 +671,3 @@ export const ANCHOR_OBJECTS: Record<string, WorldObject[]> = {
   ...expandedAnchorObjects,
 };
 
-/** 场景菜单里「楼内子场景/锚点」展示顺序 */
-export function anchorsOfScene(sceneId: string): AnchorDef[] {
-  return Object.values(ANCHORS).filter((a) => a.sceneId === sceneId);
-}
-
-export function sceneOfAnchor(anchorId: string): SceneDef | null {
-  const anchor = ANCHORS[anchorId];
-  if (!anchor) return null;
-  return SCENES[anchor.sceneId] ?? null;
-}

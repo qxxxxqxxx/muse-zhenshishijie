@@ -5,15 +5,14 @@
 
 /**
  * 带 save_id 列、删档时必须清理的表（删除顺序：子表在前、saves 最后）。
- * 与 schema.ts 逐表核对（19 表）：
+ * 与 schema.ts 逐表核对（18 表，Wave46 删 police_cases）：
  * - assets 无 save_id（全局场景图/头像资产）→ 不删；
  * - story_turns 无 save_id → 经 story_sessions.id 关联单独清理；
- * - 其余 16 张均有 save_id，saves 本身按 id 删。
+ * - 其余 15 张均有 save_id，saves 本身按 id 删。
  */
 export const SAVE_SCOPED_TABLES = [
   "ai_effect_ledger",
   "npc_memories",
-  "police_cases",
   "notifications",
   "event_log",
   "bills",
@@ -75,7 +74,6 @@ export interface ExportSummaryInput {
   activeLoanCount: number;
   loanRemaining: number;
   inventoryKinds: number;
-  wanted: boolean;
 }
 
 /** 导出存档 JSON 摘要（不导出全量 NPC/回合原文；seed 保留供复现世界） */
@@ -103,7 +101,6 @@ export function buildExportSummary(input: ExportSummaryInput, exportedAt: number
       mood: input.mood,
       health: input.health,
       reputation: input.reputation,
-      wanted: input.wanted,
     },
     progress: {
       gameMinute: input.gameMinute,
@@ -127,4 +124,3 @@ export function buildExportSummary(input: ExportSummaryInput, exportedAt: number
   };
 }
 
-export type ExportSummary = ReturnType<typeof buildExportSummary>;

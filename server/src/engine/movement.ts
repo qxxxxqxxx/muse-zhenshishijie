@@ -22,8 +22,8 @@ export const DISTRICT_LABELS: Record<string, string> = {
 
 const LEGACY_SCENE_IDS = new Set([
   "scene_oldtown_street", "scene_oldtown_alley", "scene_xingfuli_gate",
-  "scene_xingfuli_b3_entrance", "scene_xingfuli_b3_502", "scene_xingfuli_trash_point",
-  "scene_oldtown_rental", "scene_univ_gate", "scene_univ_road", "scene_univ_dorm_3",
+  "scene_xingfuli_b3_entrance", "scene_xingfuli_b3_502",
+  "scene_oldtown_rental", "scene_univ_gate", "scene_univ_dorm_3",
   "scene_univ_canteen", "scene_univ_class_302", "scene_univ_convenience",
   "scene_univ_tutor_center",
 ]);
@@ -32,15 +32,6 @@ for (const hotspots of Object.values(DISTRICT_HOTSPOTS)) {
   for (const hotspot of hotspots) HOTSPOT_COORDS.set(hotspot.sceneId, hotspot);
 }
 const DISTRICT_CENTERS = new Map(DISTRICTS.map((d) => [d.id, d]));
-
-export interface TravelOption {
-  sceneId: string;
-  name: string;
-  districtId: string;
-  districtName: string;
-  minutes: number;
-  sameDistrict: boolean;
-}
 
 export function districtLabel(districtId: string): string {
   return DISTRICT_LABELS[districtId] ?? districtId;
@@ -55,7 +46,7 @@ export function walkMinutes(fromSceneId: string, toSceneId: string): number {
   const x = fromSceneId < toSceneId ? fromSceneId : toSceneId;
   const y = fromSceneId < toSceneId ? toSceneId : fromSceneId;
   const h = mix32("walk", x, y) % 1000;
-  // Wave 9 跨层耗时：同一大地点内 1–5 分钟（同小区 1–3、楼内按层差），
+  // Wave 44 跨层耗时：同一大地点内 1–5 分钟，
   // 进出大地点在原跨场景公式上加 2–5 分钟；原 14 场景两两口径不变（下方 legacy 分支）。
   const nodeA = nodeOfScene(fromSceneId);
   const nodeB = nodeOfScene(toSceneId);
@@ -66,12 +57,6 @@ export function walkMinutes(fromSceneId: string, toSceneId: string): number {
     for (let i = 0; i < Math.min(chainA.length, chainB.length); i += 1) {
       if (chainA[i]!.id === chainB[i]!.id) common = chainA[i]!.level;
       else break;
-    }
-    if (common >= 4) {
-      // 同楼栋：楼层差 1 分钟/层 + 房门间 1 分钟
-      const floorOf = (chain: typeof chainA) =>
-        Number(chain.find((n) => n.type === "building_floor")?.name.match(/(\d+)层/)?.[1] ?? 1);
-      return Math.max(1, Math.abs(floorOf(chainA) - floorOf(chainB)) + 1);
     }
     if (common === 3 || common === 2) {
       // 同大地点（小区/医院/大学/商场内部）：1–5 分钟
@@ -112,31 +97,4 @@ export function walkMinutes(fromSceneId: string, toSceneId: string): number {
   if (!da || !db) return 14 + (h % 11);
   const distance = Math.hypot(da.x - db.x, da.y - db.y);
   return Math.min(95, Math.max(20, Math.round(18 + distance * 62 + (h % 5))));
-}
-
-/**
- * 从当前场景出发可步行前往的其他场景：同片区排前、耗时短的排前。
- * limit 用于场景页快捷列表截断（全量 439 个目的地走片区地图热点进入）。
- */
-export function travelOptionsFrom(currentSceneId: string, limit?: number): TravelOption[] {
-  const from = SCENES[currentSceneId];
-  const list: TravelOption[] = [];
-  for (const scene of Object.values(SCENES)) {
-    if (scene.id === currentSceneId || scene.interior) continue; // 快捷列表只列 440 基线场景
-    list.push({
-      sceneId: scene.id,
-      name: scene.name,
-      districtId: scene.districtId,
-      districtName: districtLabel(scene.districtId),
-      minutes: walkMinutes(currentSceneId, scene.id),
-      sameDistrict: from ? scene.districtId === from.districtId : false,
-    });
-  }
-  list.sort(
-    (a, b) =>
-      Number(b.sameDistrict) - Number(a.sameDistrict) ||
-      a.minutes - b.minutes ||
-      a.sceneId.localeCompare(b.sceneId),
-  );
-  return limit === undefined ? list : list.slice(0, Math.max(0, limit));
 }

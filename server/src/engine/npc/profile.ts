@@ -8,6 +8,7 @@
 import { Rng, mix32 } from "../rng.ts";
 import { DISTRICT_DEFAULT_ROUTE } from "../../content/world.ts";
 import { NAME_POOLS } from "../../content/names.generated.ts";
+import { npcDefOf } from "../../content/npc-roster.ts";
 
 export interface NpcProfile {
   id: string;
@@ -139,7 +140,7 @@ export function highscoreImageIdOf(
  * 头像 id（Wave 26 统一形象源）：与立绘返回同一张图。
  * 根因：旧 av_ 头像池与 sprite_ 立绘池是两批分别生成的不同的人，
  * 同槽位也不是同一张脸，导致人物卡与对话人物不一致。
- * 现在全界面（人物卡/名册/微聊/剧情/战斗）共用 spriteIdOf 一张图。
+ * 现在全界面（人物卡/名册/微聊/剧情）共用 spriteIdOf 一张图。
  * Wave 30 ordinary 普通人图池已接入（<70 全普通人），avatarIdOf 自动跟随。
  */
 export function avatarIdOf(
@@ -225,9 +226,6 @@ export function eraNameOf(seed: string, npcId: string, gender: "f" | "m", age: n
   return pool[Math.floor(h / 100) % pool.length]!;
 }
 
-export function ageBandOf(age: number): AgeBand {
-  return AGE_BANDS.find((b) => age >= b.min && age <= b.max) ?? AGE_BANDS[AGE_BANDS.length - 1]!;
-}
 
 const TRAIT_TAGS_F = ["文静", "外向", "胆小", "细心", "急性子", "慢性子", "爱笑", "冷淡", "要强", "迷糊"];
 const TRAIT_TAGS_M = ["沉稳", "外向", "胆小", "爽快", "急性子", "慢性子", "老实", "冷淡", "要强", "话少"];
@@ -552,6 +550,19 @@ export interface ResidentLightBase {
 
 /** 索引专用轻档案：与完整档案同种子同取数顺序，只跳过现金/属性等索引不需要的字段。 */
 export function generateResidentLightBase(seed: string, npcId: string, districtId: string): ResidentLightBase {
+  const rosterDef = npcDefOf(npcId);
+  if (rosterDef && !AUTHORED_NPCS[npcId]) {
+    return {
+      id: npcId,
+      name: rosterDef.name,
+      gender: rosterDef.gender,
+      age: rosterDef.age,
+      title: rosterDef.title,
+      trait: rosterDef.personality.split(/[，。]/)[0] ?? rosterDef.title,
+      appearanceScore: rosterDef.appearance,
+      authored: rosterDef.tier === "core" || rosterDef.tier === "coreCommon",
+    };
+  }
   const authored = AUTHORED_NPCS[npcId];
   if (authored) {
     return {
@@ -603,8 +614,32 @@ export function generateResidentLightBase(seed: string, npcId: string, districtI
   return { id: npcId, name, gender, age, title, trait, appearanceScore, authored: false };
 }
 
-/** 按存档种子 + npcId 确定性生成一名居民档案 */
+/** 按存档种子 + npcId 确定性生成一名居民档案（Wave45 名单内走固定配置表） */
 export function generateNpcProfile(seed: string, npcId: string, districtId: string): NpcProfile {
+  const rosterDef = npcDefOf(npcId);
+  if (rosterDef && !AUTHORED_NPCS[npcId]) {
+    const rng = new Rng(mix32(seed, "npc", npcId));
+    const trait = rosterDef.personality.split(/[，。]/)[0] ?? rosterDef.title;
+    return {
+      id: npcId,
+      name: rosterDef.name,
+      gender: rosterDef.gender,
+      age: rosterDef.age,
+      title: rosterDef.title,
+      districtId: rosterDef.districtId,
+      tags: [trait, rosterDef.title],
+      cash: 20 + Math.floor(rng.next() * 480),
+      stats: {
+        physique: 30 + Math.floor(rng.next() * 40),
+        agility: 30 + Math.floor(rng.next() * 40),
+        nerve: 25 + Math.floor(rng.next() * 45),
+        alertness: 30 + Math.floor(rng.next() * 40),
+      },
+      homeAnchorId: null,
+      homeLabel: rosterDef.homeAddress,
+      appearanceScore: rosterDef.appearance,
+    };
+  }
   const authored = AUTHORED_NPCS[npcId];
   if (authored) {
     return {
@@ -699,6 +734,3 @@ export function generateNpcProfile(seed: string, npcId: string, districtId: stri
   };
 }
 
-export function isAuthoredNpc(npcId: string): boolean {
-  return npcId in AUTHORED_NPCS;
-}

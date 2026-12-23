@@ -105,7 +105,7 @@ export function HousingCard({ saveId, busy, act, currentSceneId, money }: RentAp
           <div className="phone-card-sub">家具：{h.lease.furniture.join("、")}</div>
           {h.conflict && (
             <>
-              <div className="wanted-banner">合租冲突：{h.conflict.label}</div>
+              <div className="warn-banner">合租冲突：{h.conflict.label}</div>
               <div className="life-btn-row">
                 <button
                   className="btn-gold"

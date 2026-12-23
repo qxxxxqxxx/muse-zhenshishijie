@@ -1,5 +1,5 @@
 /**
- * Wave 9 嵌套地图层级：父链无环、440 基线场景全挂载、返回链完整、
+ * Wave 44 地点瘦身层级：L0–L5（小区栋/层/间）父链无环、场景全挂载、返回链完整、
  * 跨层耗时口径、布局坐标 0–1、内部场景锚点完整、内部在场。
  */
 import { test } from "node:test";
@@ -43,10 +43,11 @@ test("层级树：节点父链无环、层级递增、根为大世界", () => {
   }
 });
 
-test("440 基线场景全挂载且 id 不变；内部场景锚点完整", () => {
-  assert.equal(baseScenes.length, 440);
+test("瘦身后场景全挂载；内部场景锚点完整；楼层/房间只在小区栋内", () => {
+  assert.equal(baseScenes.length, 418);
   assert.equal(interiorScenes.length, INTERIOR_SCENES.length);
-  assert.ok(interiorScenes.length > 1000, "内部场景应成规模");
+  assert.equal(interiorScenes.length, 601);
+  assert.ok(Object.values(PLACE_NODE_BY_ID).every((n) => n.level <= 5), "层级应止于 L5");
   for (const scene of baseScenes) {
     assert.ok(nodeOfScene(scene.id), `${scene.id} 未挂载到地图节点`);
   }
@@ -56,20 +57,27 @@ test("440 基线场景全挂载且 id 不变；内部场景锚点完整", () => 
     assert.ok(anchor && anchor.sceneId === scene.id, `${scene.id} defaultAnchor 不完整`);
     assert.equal(scene.placeNodeId, nodeOfScene(scene.id)?.id, `${scene.id} 节点归属一致`);
   }
-  // 小区深度：存在带商铺圈+楼栋+房门的完整小区
+  // 小区结构：63 小区全有门口+楼下+楼栋内+底商环带，无物业/快递柜/角落独立场景
   const compounds = Object.values(PLACE_NODE_BY_ID).filter((n) => n.type === "compound");
-  assert.ok(compounds.length >= 20, `小区数 ${compounds.length}`);
-  const full = compounds.filter((c) => {
+  assert.equal(compounds.length, 63);
+  for (const c of compounds) {
     const kids = placeChildren(c.id);
-    return (
-      kids.some((k) => k.type === "compound_shop") &&
-      kids.some((k) => k.type === "property_center") &&
-      kids.some((k) => k.type === "residential_building")
-    );
-  });
-  assert.ok(full.length >= 20, `完整小区 ${full.length}`);
-  const doors = Object.values(PLACE_NODE_BY_ID).filter((n) => n.type === "household_door");
-  assert.ok(doors.length > 500 && doors.every((d) => d.level === 5 && d.sceneId), "房门 L5 且有场景");
+    assert.equal(kids.filter((k) => k.type === "residential_gate").length, 1, `${c.name} 门口`);
+    const entrances = kids.filter((k) => k.type === "residential_building");
+    assert.ok(entrances.length >= 1, `${c.name} 应有楼栋`);
+    for (const e of entrances) {
+      const floors = placeChildren(e.id).filter((k) => k.type === "building_floor");
+      assert.equal(floors.length, 1, `${e.name} 楼层节点`);
+      const rooms = placeChildren(floors[0]!.id).filter((k) => k.type === "residence_interior");
+      assert.equal(rooms.length, 1, `${e.name} 房间场景`);
+    }
+    const shops = kids.filter((k) => !["residential_gate", "residential_building"].includes(k.type));
+    assert.ok(shops.length >= 2 && shops.length <= 5, `${c.name} 底商 ${shops.length}`);
+  }
+  for (const dead of ["household_door", "property_center", "express_locker",
+    "residential_corner", "parking_lot", "mall_floor", "hospital_emergency", "campus_path"]) {
+    assert.equal(Object.values(PLACE_NODE_BY_ID).filter((n) => n.type === dead).length, 0, `${dead} 应已删除`);
+  }
 });
 
 test("布局 JSON：坐标 0–1、道路/建筑块齐全", () => {
@@ -88,8 +96,8 @@ test("布局 JSON：坐标 0–1、道路/建筑块齐全", () => {
   }
 });
 
-test("跨层耗时：同小区 1–5、楼内按层、进出大地点加时、原 14 场景不变", () => {
-  // 原 14 场景两两口径（存档兼容）
+test("跨层耗时：同小区 1–5、进出大地点加时、原手写场景不变", () => {
+  // 原手写场景两两口径（存档兼容）
   const legacy = [
     "scene_oldtown_street", "scene_xingfuli_gate", "scene_univ_gate", "scene_univ_class_302",
   ];
@@ -103,24 +111,20 @@ test("跨层耗时：同小区 1–5、楼内按层、进出大地点加时、�
       else assert.ok(m >= 14 && m <= 24, `${a}->${b} ${m}`);
     }
   }
-  // 同小区内部：商铺 ↔ 物业 1–5 分钟
+  // 同小区内部：底商 ↔ 门口 1–5 分钟；楼下 ↔ 楼栋内 1–5 分钟
   const compound = Object.values(PLACE_NODE_BY_ID).find(
     (n) => n.type === "compound" && placeChildren(n.id).some((k) => k.type === "compound_shop"),
   )!;
   const kids = placeChildren(compound.id);
   const shop = kids.find((k) => k.type === "compound_shop")!;
-  const property = kids.find((k) => k.type === "property_center")!;
-  const inner = walkMinutes(shop.sceneId!, property.sceneId!);
+  const gateNode = kids.find((k) => k.type === "residential_gate")!;
+  const inner = walkMinutes(shop.sceneId!, gateNode.sceneId!);
   assert.ok(inner >= 1 && inner <= 5, `同小区耗时 ${inner}`);
-  assert.equal(inner, walkMinutes(property.sceneId!, shop.sceneId!));
-  // 楼内：同楼栋不同层房门按层差
-  const building = kids.find((k) => k.type === "residential_building")!;
-  const floors = placeChildren(building.id).filter((k) => k.type === "building_floor");
-  assert.ok(floors.length >= 4, "楼栋应有多层");
-  const doorOf = (floorId: string) => placeChildren(floorId).find((k) => k.sceneId)!.sceneId!;
-  const f1 = doorOf(floors[0]!.id);
-  const f3 = doorOf(floors[2]!.id);
-  assert.equal(walkMinutes(f1, f3), 3, "1层→3层房门应为层差+1");
+  assert.equal(inner, walkMinutes(gateNode.sceneId!, shop.sceneId!));
+  const entrance = kids.find((k) => k.type === "residential_building")!;
+  const inside = placeChildren(placeChildren(entrance.id)[0]!.id)[0]!;
+  const up = walkMinutes(entrance.sceneId!, inside.sceneId!);
+  assert.ok(up >= 1 && up <= 5, `楼下到楼内耗时 ${up}`);
   // 进出大地点：小区商铺 → 同片区基线场景，比基线两两更久（含进出 2–5）
   const gate = kids.find((k) => k.type === "residential_gate" && k.sceneId);
   if (gate) {
@@ -135,14 +139,14 @@ test("跨层耗时：同小区 1–5、楼内按层、进出大地点加时、�
   }
 });
 
-test("内部场景在场：商铺有店员、物业有人、房门晚间有住户", () => {
+test("内部场景在场：底商有店员、门口有保安、楼栋内晚间有住户", () => {
   const at = (hour: number) => 2 * 1440 + hour * 60; // 第 3 天
   const shop = interiorScenes.find((s) => s.type === "compound_shop")!;
-  assert.ok(getScenePresence("seed-w9", shop.id, at(10)).people.length >= 1, "商铺白天应有店员");
-  const property = interiorScenes.find((s) => s.type === "property_center")!;
-  assert.ok(getScenePresence("seed-w9", property.id, at(10)).people.length >= 1, "物业白天应有人");
-  const door = interiorScenes.find((s) => s.type === "household_door")!;
-  assert.ok(getScenePresence("seed-w9", door.id, at(21)).people.length >= 1, "房门晚间应有住户");
+  assert.ok(getScenePresence("seed-w9", shop.id, at(10)).people.length >= 1, "底商白天应有店员");
+  const gateScene = interiorScenes.find((s) => s.type === "residential_gate")!;
+  assert.ok(getScenePresence("seed-w9", gateScene.id, at(10)).people.length >= 1, "小区门口白天应有保安");
+  const inside = interiorScenes.find((s) => s.type === "residence_interior")!;
+  assert.ok(getScenePresence("seed-w9", inside.id, at(21)).people.length >= 1, "楼栋内晚间应有住户");
   const ward = interiorScenes.find((s) => s.type === "hospital_ward");
   if (ward) assert.ok(getScenePresence("seed-w9", ward.id, at(10)).people.length >= 1, "住院部应有医护");
 });

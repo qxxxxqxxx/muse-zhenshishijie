@@ -9,19 +9,12 @@
 export type StatKey = "physique" | "agility" | "charm" | "intellect" | "nerve" | "health";
 export type NpcStatKey = "physique" | "agility" | "nerve" | "alertness";
 
+/** Wave46：只保留对话类动词；冲突/抢劫/绑架等硬动作已删除，只走对话文字 */
 export type VerbId =
   | "talk"
   | "persuade"
   | "deceive"
-  | "threaten"
   | "give"
-  | "take"
-  | "search"
-  | "follow"
-  | "strike"
-  | "restrain"
-  | "hide"
-  | "move"
   | "use"
   | "help"
   | "wait"
@@ -36,36 +29,6 @@ export interface Modifier {
   label: string;
   /** 对成功率（百分点）的加减，例如 +15 表示成功率 +15% */
   delta: number;
-}
-
-export type CrimeKind =
-  | "petty_theft"
-  | "robbery"
-  | "assault"
-  | "burglary"
-  | "unlawful_detention"
-  | "concealment"
-  | "threat"
-  | "harassment"
-  | "other";
-
-/** 一次犯罪的事实草稿（由引擎按实际结果生成，交给治安子系统评估是否立案/侦办） */
-export interface CrimeDraft {
-  id: string;
-  kind: CrimeKind;
-  label: string;
-  districtId: string;
-  sceneId: string;
-  anchorId: string;
-  victimNpcId?: string;
-  weapon: boolean;
-  toolObjectId?: string;
-  injuries: "none" | "light" | "serious";
-  stolenAmount: number;
-  timeMinute: number;
-  /** 现场目击者数量（在场其他人里实际看见的） */
-  witnessCount?: number;
-  notes: string[];
 }
 
 export interface StoryAnchor {
@@ -97,21 +60,11 @@ export interface WorldObject {
   carriedBy?: string;
   /** 放在哪个锚点（默认落在场景里） */
   atAnchorId?: string;
-  /** 该物件的所有者（搜刮/拿走时用于记录） */
   ownerNpcId?: string;
-  /** 容器内可被搜出的物件 id 列表 */
-  loot?: string[];
-  /** 是否属于“拿走会构成犯罪”的他人财物 */
-  owned?: boolean;
 }
 
 export interface NpcCondition {
   conscious: boolean;
-  restrained: boolean;
-  hidden: boolean;
-  carriedBy: string | null;
-  /** 昏迷者醒来的绝对分钟；没昏迷为 null */
-  wakeAtMinute: number | null;
 }
 
 export interface NpcRuntime {
@@ -122,11 +75,11 @@ export interface NpcRuntime {
   title: string;
   tags: string[];
   stats: Record<NpcStatKey, number>;
-  /** 身上现金（元）——抢劫/偷窃最多只能拿到这个数 */
+  /** 身上现金（元，档案字段） */
   cash: number;
   loc: string;
   condition: NpcCondition;
-  /** 她此刻准备去往的锚点（跟随用） */
+  /** 她此刻准备去往的锚点 */
   routeTo: string | null;
   /** 容貌评分（成年女性有效；头像彩光/容貌档位用） */
   appearanceScore?: number;
@@ -144,7 +97,7 @@ export interface PlayerRuntime {
 
 export interface MemoryRecord {
   npcId: string;
-  kind: "contact" | "chat" | "promise" | "help" | "threat" | "robbery" | "assault" | "conflict" | "other";
+  kind: "contact" | "chat" | "promise" | "help" | "threat" | "other";
   /** 程序模板句或经校验的 AI 短句 */
   text: string;
   /** 程序写入的硬事实 */
@@ -169,8 +122,6 @@ export interface StoryState {
   flags: Record<string, string | number | boolean>;
   /** 本段剧情内已写入的记忆（结束时并入 npc_memories） */
   memories: MemoryRecord[];
-  /** 本段剧情内发生的犯罪草稿（交给治安子系统） */
-  crimes: CrimeDraft[];
 }
 
 export interface StoryIntent {
@@ -194,14 +145,9 @@ export interface ParseResult {
 export type Effect =
   | { kind: "stat"; target: "player" | string; stat: StatKey | NpcStatKey; delta: number }
   | { kind: "money"; target: "player" | string; delta: number }
-  | { kind: "transfer_cash"; fromNpcId: string; amount: number }
   | { kind: "move_object"; objectId: string; to: "player" | string }
-  | { kind: "drop_object"; objectId: string; toAnchorId: string }
-  | { kind: "set_npc"; npcId: string; patch: Partial<NpcCondition> & { loc?: string; routeTo?: string | null } }
   | { kind: "set_flag"; key: string; value: string | number | boolean }
-  | { kind: "set_object"; objectId: string; patch: Record<string, string | number | boolean | null> }
   | { kind: "time"; minutes: number }
-  | { kind: "move_player"; anchorId: string }
   | { kind: "memory"; memory: MemoryRecord }
   | { kind: "log"; text: string };
 
@@ -210,7 +156,6 @@ export interface PendingIntent {
   text: string;
   intent: StoryIntent;
   proposedAtMinute: number;
-  /** 该待确认行动由哪个自由回合的 AI hard 提议产生（本地解析直接确认卡时无此字段） */
   sourceTurnId?: number;
 }
 
@@ -237,13 +182,12 @@ export interface TurnResolution {
   tier?: Tier;
   modifiers?: Modifier[];
   effects: Effect[];
-  /** 给 UI 的结算条，例如 "抢到现金 ¥186" "健康 -12" "时间 +6 分钟" */
+  /** 给 UI 的结算条，例如 "健康 -12" "时间 +6 分钟" */
   deltas: string[];
   /** 离线/兜底用的 1–2 页模板叙述 */
   templatePages: string[];
   /** 引擎结算后的新状态（事务意义上的新状态；原 state 不被修改） */
   state: StoryState;
-  crime?: CrimeDraft;
 }
 
 export function chanceLabel(chance: number): string {

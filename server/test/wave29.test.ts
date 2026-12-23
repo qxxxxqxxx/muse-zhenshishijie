@@ -17,14 +17,14 @@ test("地图左上角面包屑快捷方式取消，返回箭头保留逐级返�
 test("Dock 地图打开玩家所在最近小地图层级，不回大世界", () => {
   assert.ok(app.includes("openMapNode(p.currentNodeId)"), "Dock 地图未打开当前位置父级节点");
   assert.ok(!app.includes('openMapNode("place_world")'), "Dock 地图仍回大世界");
-  // currentNodeId 语义（server getGameState）：场景节点的父级——急诊科→医院内部地图
-  const emergency = Object.values(PLACE_NODE_BY_ID).find(
-    (n) => n.type === "hospital_emergency" && n.name.includes("安平县人民医院"),
+  // currentNodeId 语义（server getGameState）：场景节点的父级——住院部→医院内部地图
+  const ward = Object.values(PLACE_NODE_BY_ID).find(
+    (n) => n.type === "hospital_ward" && n.name.includes("安平县人民医院"),
   );
-  assert.ok(emergency?.sceneId, "安平县人民医院急诊科节点缺失");
-  const node = nodeOfScene(emergency!.sceneId!);
+  assert.ok(ward?.sceneId, "安平县人民医院住院部节点缺失");
+  const node = nodeOfScene(ward!.sceneId!);
   const parent = node?.parentId ? PLACE_NODE_BY_ID[node.parentId] : null;
-  assert.ok(parent && parent.name.includes("安平县人民医院"), "急诊科父级应为医院内部地图");
+  assert.ok(parent && parent.name.includes("安平县人民医院"), "住院部父级应为医院内部地图");
   assert.ok(parent!.level >= 2, "父级不应是片区/大世界");
 });
 

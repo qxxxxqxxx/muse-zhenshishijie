@@ -33,13 +33,23 @@ test("Wave43 原始坐标与片区锚点不变（存档/距离兼容）", () => 
   assert.equal(anping.x, 0.8);
 });
 
-test("Wave43 深层节点同样均匀（地点内部）", () => {
-  const parents = Object.values(PLACE_NODE_BY_ID).filter((p) => p.level >= 2 && placeChildren(p.id).length >= 9);
-  assert.ok(parents.length > 50);
-  for (const p of parents.slice(0, 40)) {
+test("Wave44 小区内部语义布局：门口南、楼栋北、底商环带（不洗牌）", () => {
+  const compounds = Object.values(PLACE_NODE_BY_ID).filter((p) => p.type === "compound");
+  assert.equal(compounds.length, 63);
+  for (const p of compounds) {
     const kids = placeChildren(p.id);
-    const cells = new Set(kids.map((k) => `${Math.min(2, Math.floor(k.displayX * 3))},${Math.min(2, Math.floor(k.displayY * 3))}`));
-    assert.ok(cells.size >= 7, `${p.name} 占用 ${cells.size}/9`);
+    const gate = kids.find((k) => k.type === "residential_gate")!;
+    assert.ok(gate.displayY >= 0.85 && Math.abs(gate.displayX - 0.5) < 0.01, `${p.name} 门口应在南侧中央`);
+    for (const k of kids.filter((x) => x.type === "residential_building" || x.type === "residence_interior")) {
+      assert.ok(k.displayY <= 0.45, `${p.name} 楼栋应在北侧`);
+      assert.equal(k.displayX, k.x, "语义坐标不被均匀洗牌覆盖");
+    }
+    const shops = kids.filter((k) => !["residential_gate", "residential_building", "residence_interior"].includes(k.type));
+    assert.ok(shops.length >= 2 && shops.length <= 5, `${p.name} 底商 ${shops.length} 间`);
+    for (const shop of shops) {
+      assert.ok(shop.displayX <= 0.25 || shop.displayX >= 0.75 || shop.displayY >= 0.85,
+        `${p.name} 底商 ${shop.name} 应在四周环带`);
+    }
   }
 });
 
@@ -51,7 +61,7 @@ test("Wave43 选中/悬停/按下名牌置顶不被圆点遮挡", async () => {
 
 test("Wave43 地点卡无 X，点空白关闭", async () => {
   const { readFileSync } = await import("node:fs");
-  for (const f of ["MapNodeView.tsx", "DistrictMap.tsx"]) {
+  for (const f of ["MapNodeView.tsx"]) {
     const src = readFileSync(new URL(`../../client/src/map/${f}`, import.meta.url), "utf8");
     assert.ok(!src.includes("map-card-x"), f);
     assert.match(src, /closest\("\.map-hotspot, \.map-card/);

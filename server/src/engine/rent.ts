@@ -97,16 +97,22 @@ const ROOMMATE_GIVEN_F = ["小雨", "子涵", "一诺", "欣怡", "可欣", "雨
 const ROOMMATE_GIVEN_M = ["子豪", "浩然", "宇轩", "俊杰", "天宇", "子墨", "一鸣", "文博"];
 const ROOMMATE_JOBS = ["奶茶店店员", "程序员", "护士", "外卖员", "小学老师", "销售", "设计师", "快递员", "银行柜员", "厨师"];
 
-function doorsOf(compound: PlaceNode): PlaceNode[] {
-  const out: PlaceNode[] = [];
-  const walk = (n: PlaceNode) => {
-    for (const c of placeChildren(n.id)) {
-      if (c.type === "household_door" && c.sceneId) out.push(c);
-      else walk(c);
+/** 小区住户房间节点（楼栋→楼层→房间；空房间只作地址文本不建节点） */
+export function buildingInteriorsOf(compound: PlaceNode): PlaceNode[] {
+  const rooms: PlaceNode[] = [];
+  for (const building of placeChildren(compound.id)) {
+    if (building.type !== "residential_building") continue;
+    for (const floor of placeChildren(building.id)) {
+      for (const room of placeChildren(floor.id)) {
+        if (room.type === "residence_interior" && room.sceneId) rooms.push(room);
+      }
     }
-  };
-  walk(compound);
-  return out;
+  }
+  return rooms;
+}
+/** 门牌文本即住户房间节点名（精确到栋/层/间） */
+export function doorNameOf(roomNode: PlaceNode, _tier: CompoundTier, _rand: (salt: string) => number): string {
+  return roomNode.name;
 }
 
 export const COMPOUNDS: PlaceNode[] = Object.values(PLACE_NODE_BY_ID)
@@ -119,7 +125,7 @@ export const rentalPeriodOf = (day: number): number => Math.floor(day / 7);
 /** 某小区本周房源（2–4 套，种子确定性；同存档同周恒定） */
 export function listingsForCompound(seed: string, compound: PlaceNode, day: number): RentalListing[] {
   const period = rentalPeriodOf(day);
-  const doors = doorsOf(compound);
+  const doors = buildingInteriorsOf(compound);
   if (doors.length === 0) return [];
   const tier = compoundTierOf(compound);
   const base = DISTRICT_RENT_BASE[compound.districtId] ?? 1000;
@@ -158,7 +164,7 @@ export function listingsForCompound(seed: string, compound: PlaceNode, day: numb
       tier,
       tierLabel: TIER_LABEL[tier],
       doorSceneId: door.sceneId!,
-      doorName: door.name,
+      doorName: doorNameOf(door, tier, r),
       route: breadcrumbOf(door.id).filter((n) => n.level >= 2).map((n) => n.name),
       layout: spec.layout,
       area: Math.round(spec.area[0] + r("area") * (spec.area[1] - spec.area[0])),

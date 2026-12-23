@@ -32,8 +32,7 @@ export function compoundTemplateOf(districtId: string): string {
 
 /** Wave 24 小区内部节点类型（地图底图按所属小区片区×档次） */
 const COMPOUND_NODE_TYPES = new Set([
-  "compound", "residential_gate", "property_center",
-  "express_locker", "parking_lot", "residential_corner",
+  "compound", "residential_gate", "residential_building", "building_floor", "residence_interior",
 ]);
 
 export type CompoundMapSlot = "luxury" | "modern" | "old" | "county" | "township" | "village";
@@ -102,7 +101,7 @@ const TYPE_TEMPLATE: Record<string, string> = {
   primary_school: "school", middle_school: "school", high_school: "school",
   vocational_school: "school", university_gate: "campus",
   office_building: "office", office_place: "office", office: "office", office_lobby: "office",
-  factory: "factory", factory_place: "factory", logistics: "factory", logistics_place: "factory",
+  factory: "factory", factory_zone: "factory", factory_place: "factory", logistics: "factory", logistics_zone: "factory", logistics_place: "factory",
   rural: "rural", village_gate: "rural",
   building: "building", residential_building: "building", residence_interior: "building",
   building_floor: "floor", household_door: "floor",

@@ -2,15 +2,19 @@
  * 自由扮演（AI 主笔）回合的规则层：
  *  - AI 返回的第一页可携带 [[ops]]{...}[[/ops]] 操作标记（服务端解析后剔除，不展示给玩家）；
  *  - social：软互动的轻量提议（好感/信任/熟悉度/耗时/是否加上微信），由 sanitizeSocial 钳制、未成年边界拦截后落账；
- *  - hard：硬动作（威胁/打人/抢钱/搜身/跟随/控制/藏匿/搬动/递物/用物品），只登记意图，交给现有规则引擎预览与结算；
+ *  - Wave46：hard 硬动作协议已删除，冲突只走对话文字，无规则结算；
+ *  - Wave47：酒馆式长剧情——正文目标 600–900 字，校验硬顶留余量（单页 ≤450、≤16 页、总 ≤1400）不误杀略超；
+ *    AI 只能提议 social 数值，地点/物品/剧情阶段提议一律丢弃不落账；suggestions 只作输入提示；
  *  - 纯函数、不依赖 zod，可被 Node 直接单测。
  */
-import type { MemoryRecord, VerbId } from "./types.ts";
+import type { MemoryRecord } from "./types.ts";
 
-export const FREE_TURN_MAX_PAGES = 12;
-export const FREE_TURN_MAX_PAGE_CHARS = 160;
-export const FREE_TURN_MAX_TOTAL_CHARS = 1200;
+export const FREE_TURN_MAX_PAGES = 16;
+export const FREE_TURN_MAX_PAGE_CHARS = 450;
+export const FREE_TURN_MAX_TOTAL_CHARS = 1400;
 export const FREE_TURN_MAX_MEMORY_CHARS = 60;
+export const FREE_TURN_MAX_SUGGESTIONS = 3;
+export const FREE_TURN_MAX_SUGGESTION_CHARS = 30;
 
 export type SoftKind =
   | "chat"
@@ -41,28 +45,6 @@ export const SOFT_KINDS: SoftKind[] = [
   "other",
 ];
 
-/** 必须交给规则引擎判定结果的硬动作动词 */
-export const HARD_VERBS: VerbId[] = [
-  "threaten",
-  "give",
-  "take",
-  "search",
-  "follow",
-  "strike",
-  "restrain",
-  "hide",
-  "move",
-  "use",
-];
-
-export interface HardProposal {
-  verb: VerbId;
-  /** AI 认为玩家可能持械（仍以现场实际是否持有武器为准） */
-  weapon?: boolean;
-  destAnchorId?: string | null;
-  note?: string;
-}
-
 export interface SocialProposal {
   kind: SoftKind;
   affection?: number;
@@ -73,7 +55,6 @@ export interface SocialProposal {
 }
 
 export interface FreeOps {
-  hard?: HardProposal;
   social?: SocialProposal;
 }
 
@@ -83,10 +64,16 @@ export interface FreeTurnValidated {
   memorySentence?: string;
   memoryRejected?: string;
   ops?: FreeOps;
+  /** 下一步建议（清洗后 ≤3 条，只填输入框不自动发送） */
+  suggestions?: string[];
   error?: string;
 }
 
-const FORBIDDEN_TOP_KEYS = ["effects", "money", "stats", "state", "deltas", "inventory", "items", "hp", "health"];
+const FORBIDDEN_TOP_KEYS = [
+  "effects", "money", "stats", "state", "deltas", "inventory", "items", "hp", "health",
+  // Wave47：地点/物品/剧情阶段不归 AI 改，顶层携带即拒收
+  "location", "sceneId", "anchorId", "plotStage", "stage", "plotId", "vehicle", "housing",
+];
 
 const OPS_PREFIX = "[[ops]]";
 const OPS_SUFFIX = "[[/ops]]";
@@ -101,20 +88,7 @@ function normalizeOps(raw: unknown): FreeOps | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const o = raw as Record<string, unknown>;
   const out: FreeOps = {};
-
-  const hardRaw = o.hard;
-  if (hardRaw && typeof hardRaw === "object" && !Array.isArray(hardRaw)) {
-    const h = hardRaw as Record<string, unknown>;
-    const verbCandidate =
-      typeof h.verb === "string" ? h.verb : typeof h.action === "string" ? h.action : typeof h.intent === "string" ? h.intent : "";
-    if ((HARD_VERBS as string[]).includes(verbCandidate)) {
-      const hard: HardProposal = { verb: verbCandidate as VerbId };
-      if (typeof h.weapon === "boolean") hard.weapon = h.weapon;
-      if (typeof h.destAnchorId === "string") hard.destAnchorId = h.destAnchorId;
-      if (typeof h.note === "string") hard.note = h.note.slice(0, 120);
-      out.hard = hard;
-    }
-  }
+  // 只认 social 提议；location/items/plotStage 等改地点/物品/阶段的提议直接丢弃，永不落账
 
   const socialRaw = o.social;
   if (socialRaw && typeof socialRaw === "object" && !Array.isArray(socialRaw)) {
@@ -134,7 +108,7 @@ function normalizeOps(raw: unknown): FreeOps | undefined {
     out.social = social;
   }
 
-  if (!out.hard && !out.social) return undefined;
+  if (!out.social) return undefined;
   return out;
 }
 
@@ -152,7 +126,7 @@ export function extractOpsBlock(page: string): { rest: string; ops?: FreeOps; er
   try {
     const parsed = JSON.parse(jsonText) as unknown;
     const ops = normalizeOps(parsed);
-    if (!ops) return { rest, error: "ops 内容没有可识别的 hard/social" };
+    if (!ops) return { rest, error: "ops 内容没有可识别的 social" };
     return { rest, ops };
   } catch {
     return { rest, error: "ops 不是合法 JSON" };
@@ -166,8 +140,25 @@ function splitTextPages(text: string): string[] {
     .filter((s) => s.length > 0);
 }
 
-/** 校验并解析 AI 自由回合结果（pages + memorySentence + 内嵌 ops） */
-export function validateFreeTurnResult(raw: unknown): FreeTurnValidated {
+const SUGGESTION_ROMANCE_RE = /(微信|约会|亲|抱|吻|喜欢你|表白|开房|酒店|暧昧)/;
+
+/** 清洗 AI 的下一步建议：≤3 条、每条 ≤30 字、去重去标签；未成年滤掉恋爱向 */
+export function sanitizeSuggestions(raw: unknown, npcAge: number): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const s = item.trim().replace(/\s+/g, " ").replace(/<[^>]*>/g, "");
+    if (!s || s.length > FREE_TURN_MAX_SUGGESTION_CHARS) continue;
+    if (npcAge < 18 && SUGGESTION_ROMANCE_RE.test(s)) continue;
+    if (!out.includes(s)) out.push(s);
+    if (out.length >= FREE_TURN_MAX_SUGGESTIONS) break;
+  }
+  return out;
+}
+
+/** 校验并解析 AI 自由回合结果（pages + memorySentence + suggestions + 内嵌 ops） */
+export function validateFreeTurnResult(raw: unknown, npcAge = 99): FreeTurnValidated {
   let data: unknown = raw;
   if (typeof raw === "string") {
     try {
@@ -199,8 +190,8 @@ export function validateFreeTurnResult(raw: unknown): FreeTurnValidated {
     return { ok: false, error: "缺少 pages 或 text" };
   }
 
-  // 顶层直接给了 ops/hard/social 也接受（方便自定义 API / 调试）
-  let ops: FreeOps | undefined = normalizeOps({ hard: obj.hard, social: obj.social });
+  // 顶层直接给了 social 也接受（方便自定义 API / 调试）
+  let ops: FreeOps | undefined = normalizeOps({ social: obj.social });
   let opsError: string | undefined;
 
   const pages: string[] = [];
@@ -227,12 +218,14 @@ export function validateFreeTurnResult(raw: unknown): FreeTurnValidated {
 
   if (pages.length > FREE_TURN_MAX_PAGES) return { ok: false, error: `pages 超过 ${FREE_TURN_MAX_PAGES} 页` };
   if (total > FREE_TURN_MAX_TOTAL_CHARS) return { ok: false, error: `正文总字数超过 ${FREE_TURN_MAX_TOTAL_CHARS}` };
-  if (pages.length < 1 && !ops?.hard) {
+  if (pages.length < 1) {
     return { ok: false, error: opsError ?? "没有有效正文页" };
   }
 
   const out: FreeTurnValidated = { ok: true, pages };
   if (ops) out.ops = ops;
+  const suggestions = sanitizeSuggestions(obj.suggestions, npcAge);
+  if (suggestions.length > 0) out.suggestions = suggestions;
   if (typeof obj.memorySentence === "string") {
     const s = obj.memorySentence.trim().replace(/\s+/g, " ");
     if (s.length === 0) {

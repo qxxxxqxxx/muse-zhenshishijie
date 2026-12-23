@@ -1,7 +1,7 @@
 /**
  * 五维属性引擎（Wave 12）：力量/敏捷/体质/魅力/智力，纯函数无 DB 依赖。
  * 玩家五维存 players.flags.stats；NPC 五维按种子+年龄+职业派生不落库。
- * 派生值（攻击/防御/生命/先手/负重/社交/移动）全代码结算，AI 不参与。
+ * 派生值（生命/负重/社交/移动）全代码结算，AI 不参与。
  */
 import { clamp, mix32 } from "./rng.ts";
 
@@ -86,7 +86,7 @@ export interface AddExpResult {
   gained: number;
 }
 
-/** 成长接口（工作/锻炼/课程/战斗后续波调用）：加经验，满格升点，封顶 100。纯函数不改入参。 */
+/** 成长接口（工作/锻炼/课程调用）：加经验，满格升点，封顶 100。纯函数不改入参。 */
 export function addStatExp(state: PlayerStatsState, key: StatKey, amount: number): AddExpResult {
   const next: PlayerStatsState = { ...state, exp: { ...state.exp } };
   let gained = 0;
@@ -101,23 +101,17 @@ export function addStatExp(state: PlayerStatsState, key: StatKey, amount: number
 }
 
 export interface DerivedStats {
-  attack: number;
-  defense: number;
   maxHp: number;
-  initiative: number;
   carryKg: number;
   socialBonus: number;
   /** 步行耗时倍率（<1 更快），Wave 13/出行微调用 */
   moveFactor: number;
 }
 
-/** 派生值：effective 为含装备加成的五维；weaponAttack/armorDefense 来自装备汇总。 */
-export function derivedOf(effective: FiveStats, weaponAttack = 0, armorDefense = 0): DerivedStats {
+/** 派生值：effective 为含装备加成的五维。 */
+export function derivedOf(effective: FiveStats): DerivedStats {
   return {
-    attack: Math.round(effective.strength * 0.6) + weaponAttack,
-    defense: Math.round(effective.constitution * 0.3) + armorDefense,
     maxHp: 60 + effective.constitution * 2,
-    initiative: effective.agility,
     carryKg: Math.round((10 + effective.strength * 0.5) * 10) / 10,
     socialBonus: Math.round((effective.charm - 50) / 5),
     moveFactor: Math.round(clamp(1 - (effective.agility - 50) * 0.002, 0.85, 1.1) * 1000) / 1000,

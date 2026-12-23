@@ -105,7 +105,7 @@ test("班次工资：区间内、技能加成封顶、伤势与兼职比例打�
   assert.equal(shiftWage({ prof, skillLevel: 4, seed: "s", day: 3 }), base);
 });
 
-test("面试：技能硬门槛、魅力/声誉/案底修正、掷骰确定性", () => {
+test("面试：技能硬门槛、魅力/声誉修正、掷骰确定性（Wave46 案底已删）", () => {
   const prof = PROFESSIONS.find((p) => p.reqSkillLevel >= 4)!;
   const input = {
     prof,
@@ -113,13 +113,10 @@ test("面试：技能硬门槛、魅力/声誉/案底修正、掷骰确定性", 
     charm: 90,
     statValue: 90,
     reputation: 30,
-    hasRecord: false,
   };
   assert.equal(interviewChance(input), 0, "不达标硬门槛");
   const ok = interviewChance({ ...input, skillLevel: prof.reqSkillLevel });
   assert.ok(ok >= 5 && ok <= 95);
-  const withRecord = interviewChance({ ...input, skillLevel: prof.reqSkillLevel, hasRecord: true });
-  assert.ok(withRecord < ok, "案底扣成功率");
   const lowCharm = interviewChance({ ...input, skillLevel: prof.reqSkillLevel, charm: 20 });
   assert.ok(lowCharm < ok, "魅力修正");
   assert.equal(interviewRoll("seed", 5, prof.id, "boss"), interviewRoll("seed", 5, prof.id, "boss"));

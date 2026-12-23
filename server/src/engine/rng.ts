@@ -98,3 +98,15 @@ export function clamp(value: number, min: number, max: number): number {
 export function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
+
+/** 配置表校验和：FNV-1a 链式哈希（生成器与运行时复算一致，Wave 45 名单用） */
+export function checksumOf(text: string): string {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i) & 0xff;
+    h = Math.imul(h, 16777619);
+    h ^= text.charCodeAt(i) >> 8;
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}

@@ -154,20 +154,6 @@ export function useAssetImage(assetId: string | null | undefined): string | null
   return url;
 }
 
-/** 缓存条数（设置页显示） */
-export async function imageCacheCount(): Promise<number> {
-  const db = await openDb();
-  if (!db) return 0;
-  return new Promise((resolve) => {
-    try {
-      const req = db.transaction(STORE, "readonly").objectStore(STORE).count();
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(0);
-    } catch {
-      resolve(0);
-    }
-  });
-}
 
 /** 缓存条数 + 占用字节（Wave 7 设置页显示包体/缓存占用） */
 export async function imageCacheStats(): Promise<{ count: number; bytes: number }> {

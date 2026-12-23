@@ -27,7 +27,7 @@ return (
 <section className="phone-card">
 <div className="phone-card-title">长期目标 · {data.dateText}</div>
 {data.festival? (
-<div className="wanted-banner">
+<div className="warn-banner">
 {data.festival.ambience}兼职/摆摊客流 ×{data.festival.wageFactor}
 </div>
 ): (

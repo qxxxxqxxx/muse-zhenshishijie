@@ -11,10 +11,11 @@ import { STARTING_MONEY } from "../src/content/balance.ts";
 import { foodsAtScene } from "../src/content/food.ts";
 import { SCENES } from "../src/content/world.ts";
 
-test("删档关联表清单：16 张带 save_id 全覆盖，assets 豁免、story_turns 经会话清理", () => {
-  assert.equal(SAVE_SCOPED_TABLES.length, 16);
-  assert.equal(new Set(SAVE_SCOPED_TABLES).size, 16);
-  // 19 表 = 16 scoped + saves 本身 + assets + story_turns
+test("删档关联表清单：15 张带 save_id 全覆盖（Wave46 删 police_cases），assets 豁免、story_turns 经会话清理", () => {
+  assert.equal(SAVE_SCOPED_TABLES.length, 15);
+  assert.equal(new Set(SAVE_SCOPED_TABLES).size, 15);
+  assert.ok(!SAVE_SCOPED_TABLES.includes("police_cases" as never));
+  // 18 表 = 15 scoped + saves 本身 + assets + story_turns
   assert.ok(!SAVE_SCOPED_TABLES.includes("assets" as never));
   assert.ok(!SAVE_SCOPED_TABLES.includes("story_turns" as never));
   assert.ok(SAVE_EXEMPT_TABLES.assets.includes("不删"));
@@ -65,7 +66,6 @@ test("导出摘要形状：format/version 与 save/player/progress/wallet 四段
       activeLoanCount: 1,
       loanRemaining: 20000,
       inventoryKinds: 3,
-      wanted: false,
     },
     3000,
   );

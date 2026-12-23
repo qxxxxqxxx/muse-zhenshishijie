@@ -70,10 +70,7 @@ function buildContext(state: StoryState, intent: StoryIntent): BuiltContext {
         ? holdingTool
         : undefined;
 
-  if (card.target === "npc" && !npc) {
-    const searchObject = intent.verb === "search" && Boolean(obj);
-    if (!searchObject) return { reason: "这里没有你要找的人。" };
-  }
+  if (card.target === "npc" && !npc) return { reason: "这里没有你要找的人。" };
   if (card.target === "object" && !obj) return { reason: "这里没有那个东西。" };
 
   const ctx: CardContext = { state, intent, player, anchor, npc, obj, tool };
@@ -136,16 +133,6 @@ function applyEffects(state: StoryState, effects: Effect[], deltas: string[]): v
         }
         break;
       }
-      case "transfer_cash": {
-        const npc = state.npcs[eff.fromNpcId];
-        if (!npc) break;
-        const amount = clamp(Math.round(eff.amount), 0, npc.cash);
-        if (amount <= 0) break;
-        npc.cash -= amount;
-        state.player.money += amount;
-        deltas.push(`现金 +¥${amount}（来自${npc.name}）`);
-        break;
-      }
       case "move_object": {
         const obj = state.objects[eff.objectId];
         if (!obj) break;
@@ -161,37 +148,8 @@ function applyEffects(state: StoryState, effects: Effect[], deltas: string[]): v
         }
         break;
       }
-      case "drop_object": {
-        const obj = state.objects[eff.objectId];
-        if (!obj) break;
-        delete obj.carriedBy;
-        obj.atAnchorId = eff.toAnchorId;
-        break;
-      }
-      case "set_npc": {
-        const npc = state.npcs[eff.npcId];
-        if (!npc) break;
-        const { loc, routeTo, ...cond } = eff.patch;
-        const wasConscious = npc.condition.conscious;
-        const wasRestrained = npc.condition.restrained;
-        const wasHidden = npc.condition.hidden;
-        if (loc !== undefined) npc.loc = loc;
-        if (routeTo !== undefined) npc.routeTo = routeTo;
-        Object.assign(npc.condition, cond);
-        if (wasConscious && npc.condition.conscious === false) deltas.push(`${npc.name} 昏迷了`);
-        if (!wasRestrained && npc.condition.restrained) deltas.push(`${npc.name} 被控制住了`);
-        if (!wasHidden && npc.condition.hidden) deltas.push(`${npc.name} 被藏了起来`);
-        break;
-      }
       case "set_flag": {
         state.flags[eff.key] = eff.value;
-        break;
-      }
-      case "set_object": {
-        const obj = state.objects[eff.objectId];
-        if (!obj) break;
-        Object.assign(obj.state, eff.patch);
-        if (eff.patch.searched === true) deltas.push(`翻找过：${obj.name}`);
         break;
       }
       case "time": {
@@ -199,12 +157,6 @@ function applyEffects(state: StoryState, effects: Effect[], deltas: string[]): v
         if (mins <= 0) break;
         state.minute += mins;
         deltas.push(`时间 +${mins} 分钟`);
-        break;
-      }
-      case "move_player": {
-        if (!state.anchors[eff.anchorId]) break;
-        state.player.loc = eff.anchorId;
-        deltas.push(`位置 → ${state.anchors[eff.anchorId]!.name}`);
         break;
       }
       case "memory": {
@@ -215,19 +167,6 @@ function applyEffects(state: StoryState, effects: Effect[], deltas: string[]): v
         deltas.push(eff.text);
         break;
       }
-    }
-  }
-}
-
-/** 时间走够后，昏迷者按时醒来 */
-function wakeDueNpcs(state: StoryState, deltas: string[]): void {
-  for (const npc of Object.values(state.npcs)) {
-    const c = npc.condition;
-    if (!c.conscious && c.wakeAtMinute !== null && c.wakeAtMinute <= state.minute) {
-      c.conscious = true;
-      c.wakeAtMinute = null;
-      deltas.push(`${npc.name} 醒了`);
-      if (c.hidden) state.flags[`wokeHidden:${npc.id}`] = true;
     }
   }
 }
@@ -289,11 +228,6 @@ export function resolveAction(state: StoryState, intent: StoryIntent, rng: Rng):
   const next = deepClone(state);
   const deltas: string[] = [];
   applyEffects(next, effects, deltas);
-  wakeDueNpcs(next, deltas);
-  if (outcome.crime) {
-    next.crimes.push(outcome.crime);
-    deltas.push(`事件：${outcome.crime.label}`);
-  }
 
   const fullSummary = outcome.summary;
   const templatePages = splitPages(fullSummary);
@@ -309,7 +243,6 @@ export function resolveAction(state: StoryState, intent: StoryIntent, rng: Rng):
     deltas,
     templatePages,
     state: next,
-    crime: outcome.crime,
   };
 }
 
@@ -320,7 +253,6 @@ export function exitStory(state: StoryState): {
   anchorName: string;
   minute: number;
   memories: StoryState["memories"];
-  crimes: StoryState["crimes"];
 } {
   const anchor = state.anchors[state.player.loc];
   if (!anchor) throw new Error("exitStory: player anchor missing");
@@ -330,6 +262,5 @@ export function exitStory(state: StoryState): {
     anchorName: anchor.name,
     minute: state.minute,
     memories: state.memories,
-    crimes: state.crimes,
   };
 }

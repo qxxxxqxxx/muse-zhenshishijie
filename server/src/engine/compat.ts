@@ -4,6 +4,7 @@
  */
 import { PLAYER_HOME_SCENE_ID, PLAYER_HOUSING_ID } from "../content/balance.ts";
 import { SCENES } from "../content/world.ts";
+import { resolveSceneAlias } from "../content/places.ts";
 import { normalizeStatsState, seedPlayerStats, type PlayerStatsState } from "./stats.ts";
 
 export interface LegacyPlayerShape {
@@ -59,12 +60,11 @@ export function normalizeLegacyPlayer(player: LegacyPlayerShape, seed = ""): Nor
       flags = {};
     }
   }
-  const homeSceneId =
-    player.homeSceneId && SCENES[player.homeSceneId] ? player.homeSceneId : PLAYER_HOME_SCENE_ID;
+  const homeAlias = player.homeSceneId ? resolveSceneAlias(player.homeSceneId) : null;
+  const homeSceneId = homeAlias && SCENES[homeAlias] ? homeAlias : PLAYER_HOME_SCENE_ID;
+  const currentAlias = player.currentSceneId ? resolveSceneAlias(player.currentSceneId) : null;
   const currentSceneId =
-    player.currentSceneId && SCENES[player.currentSceneId]
-      ? player.currentSceneId
-      : "scene_oldtown_street";
+    currentAlias && SCENES[currentAlias] ? currentAlias : "scene_oldtown_street";
   return {
     homeSceneId,
     housingId: player.housingId ?? PLAYER_HOUSING_ID,
@@ -93,7 +93,7 @@ export function normalizeLegacyPlayer(player: LegacyPlayerShape, seed = ""): Nor
 export function normalizeEquipmentFlags(raw: unknown): Record<string, number> {
   const out: Record<string, number> = {};
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
-  for (const slot of ["head", "torso", "legs", "feet", "weapon", "accessory"]) {
+  for (const slot of ["head", "torso", "legs", "feet", "accessory"]) {
     const v = (raw as Record<string, unknown>)[slot];
     if (typeof v === "number" && Number.isInteger(v) && v > 0) out[slot] = v;
   }

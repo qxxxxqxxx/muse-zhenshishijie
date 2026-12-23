@@ -868,11 +868,6 @@ input:focus {
   font-weight: 700;
 }
 
-.banner-sub {
-  font-size: 11px;
-  color: var(--ink-3) !important;
-}
-
 .people-cap {
   display: flex;
   align-items: center;
@@ -972,36 +967,6 @@ input:focus {
   color: rgba(255, 255, 255, 0.95);
   text-shadow: 0 5px 20px rgba(60, 30, 10, 0.3);
   pointer-events: none;
-}
-
-.score-pill {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  z-index: 3;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1.4;
-  letter-spacing: 0.02em;
-  color: #fff;
-  background: rgba(40, 30, 20, 0.32);
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
-
-.score-pill.t-green {
-  background: rgba(38, 122, 78, 0.62);
-}
-
-.score-pill.t-blue {
-  background: rgba(38, 86, 152, 0.66);
-}
-
-.score-pill.t-gold {
-  background: rgba(154, 106, 24, 0.72);
 }
 
 .card-tags {
@@ -1325,6 +1290,33 @@ input:focus {
   color: var(--ink);
   white-space: pre-wrap;
   word-break: break-word;
+  /* Wave47 酒馆式长剧情：长段在对话框内滚动，正文原样显示不截断 */
+  max-height: 34vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* Wave47 下一步建议：点选只填输入框，不自动发送 */
+.suggestion-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.suggestion-chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(120, 90, 50, 0.35);
+  background: rgba(255, 251, 243, 0.88);
+  color: #574c3f;
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.suggestion-chip:active {
+  background: rgba(241, 154, 78, 0.25);
 }
 
 .dialogue-box.npc .dialogue-text {
@@ -1528,13 +1520,6 @@ input:focus {
 
 .confirm-actions .btn-gold {
   flex: 1.4;
-}
-
-.chip-row {
-  display: flex;
-  gap: 7px;
-  overflow-x: auto;
-  padding: 2px 0;
 }
 
 .chip {
@@ -1894,46 +1879,7 @@ input:focus {
   flex-wrap: wrap;
   gap: 5px;
   margin-top: 8px;
-}
-
-/* 场景页「去哪儿」：步行直达其他场景 */
-.travel-row {
-  display: flex;
-  gap: 7px;
-  overflow-x: auto;
-  padding: 1px 0 2px;
-  margin: 0 -2px;
-}
-
-.travel-chip {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--ink);
-  background: var(--glass);
-  border: 1px solid var(--line);
-  backdrop-filter: blur(14px) saturate(1.2);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
-  box-shadow: var(--shadow-sm);
-  white-space: nowrap;
-  transition: transform 0.12s ease;
-}
-
-.travel-chip em {
-  font-style: normal;
-  font-weight: 500;
-  font-size: 10px;
-  color: var(--ink-2);
-}
-
-.travel-chip:active {
-  transform: scale(0.96);
-}
+}/* 场景页「去哪儿」：步行直达其他场景 */
 
 /* ==========================================================================
    Wave 1 · 生活底盘：底部 Dock + 手机壳 + 状态/钱包/名册/相册
@@ -2122,13 +2068,6 @@ input:focus {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
-}
-
-.phone-home-foot {
-  text-align: center;
-  font-size: 11px;
-  color: var(--ink-3);
-  padding-top: 6px;
 }
 
 .phone-card {
@@ -2358,39 +2297,6 @@ input:focus {
   color: var(--accent);
   flex-shrink: 0;
   white-space: nowrap;
-}
-
-.placeholder-app {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  text-align: center;
-  padding: 40px 24px;
-  color: var(--ink-2);
-  font-size: 12.5px;
-  line-height: 1.7;
-}
-
-.placeholder-app b {
-  font-size: 15px;
-  color: var(--ink);
-}
-
-.placeholder-glyph {
-  width: 64px;
-  height: 64px;
-  border-radius: 18px;
-  display: grid;
-  place-items: center;
-  font-family: var(--font-story);
-  font-size: 26px;
-  font-weight: 700;
-  color: var(--ink-3);
-  background: var(--glass);
-  border: 1px dashed rgba(58, 42, 22, 0.28);
 }
 
 /* Wave 2：交通方式面板 + 车辆 App（淡色玻璃，沿用主题变量） */
@@ -2639,71 +2545,6 @@ input:focus {
   white-space: nowrap;
 }
 
-.map-landmark {
-  font-family: var(--font-story);
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.34em;
-  color: rgba(95, 84, 71, 0.66);
-  text-shadow: 0 1px 8px rgba(255, 250, 240, 0.9);
-}
-
-.map-badge {
-  pointer-events: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1px;
-  padding: 8px 16px 7px;
-  border-radius: 999px;
-  background: var(--glass-strong);
-  border: 1.5px solid var(--badge-color, var(--accent));
-  backdrop-filter: blur(14px) saturate(1.3);
-  -webkit-backdrop-filter: blur(14px) saturate(1.3);
-  box-shadow: var(--shadow-sm);
-  color: var(--ink);
-  font-family: var(--font-ui);
-}
-
-.map-badge b {
-  font-size: 14.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.map-badge em {
-  font-style: normal;
-  font-size: 10.5px;
-  color: var(--ink-2);
-}
-
-.map-badge.off {
-  opacity: 0.62;
-  border-style: dashed;
-}
-
-.map-badge.here {
-  border-color: var(--accent);
-  box-shadow: 0 6px 22px rgba(224, 104, 58, 0.35);
-}
-
-.map-here {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 10.5px;
-  font-weight: 700;
-  color: var(--accent);
-}
-
-.map-here i {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: mapBreath 1.6s ease-in-out infinite;
-}
-
 @keyframes mapBreath {
   0%,
   100% {
@@ -2886,16 +2727,6 @@ input:focus {
   color: var(--ink-2);
 }
 
-.map-card-x {
-  position: absolute;
-  top: 6px;
-  right: 10px;
-  font-size: 17px;
-  line-height: 1;
-  color: var(--ink-3);
-  padding: 4px;
-}
-
 .map-go {
   flex-shrink: 0;
   padding: 11px 22px;
@@ -3017,7 +2848,7 @@ input:focus {
   object-fit: cover;
 }
 
-/* Wave 5 微聊 / 通知 / 通缉（淡色玻璃主题延续） */
+/* Wave 5 微聊 / 通知（淡色玻璃主题延续） */
 .dock-badge {
   position: relative;
   top: -8px;
@@ -3032,10 +2863,6 @@ input:focus {
   font-weight: 700;
   line-height: 16px;
   text-align: center;
-}
-.chip-btn {
-  cursor: pointer;
-  font: inherit;
 }
 .app-badge {
   position: absolute;
@@ -3056,7 +2883,7 @@ input:focus {
 .phone-app-icon {
   position: relative;
 }
-.wanted-banner {
+.warn-banner {
   margin: 6px 0;
   padding: 8px 12px;
   border-radius: 12px;
@@ -3260,36 +3087,7 @@ input:focus {
   font-size: 12px;
   color: var(--accent);
   font-weight: 600;
-}
-
-/* Wave 6 片区地图热点筛选 */
-.map-filter {
-  position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 76px);
-  left: 12px;
-  z-index: 6;
-  display: flex;
-  gap: 6px;
-  padding: 5px;
-  border-radius: 999px;
-  background: rgba(255, 252, 247, 0.78);
-  border: 1px solid rgba(43, 36, 28, 0.1);
-  box-shadow: 0 8px 24px rgba(90, 60, 35, 0.14);
-  backdrop-filter: blur(14px);
-}
-.map-filter button {
-  border: 0;
-  border-radius: 999px;
-  padding: 6px 11px;
-  background: transparent;
-  color: #6b5d4f;
-  font-size: 12px;
-  font-weight: 600;
-}
-.map-filter button.on {
-  background: #e0683a;
-  color: #fffaf5;
-}
+}/* Wave 6 片区地图热点筛选 */
 .map-hotspot.dot-only {
   padding: 4px;
   border-radius: 999px;
@@ -3365,96 +3163,14 @@ input:focus {
   font-size: 12.5px;
   color: var(--ink-2);
   line-height: 1.45;
-}
-
-/* Wave 9 嵌套地图：面包屑 / 返回上一层 / 卡片双按钮 */
-.map-breadcrumb {
-  position: absolute; left: 12px; right: 12px; top: 76px; z-index: 6;
-  display: flex; align-items: center; gap: 2px; flex-wrap: wrap;
-  pointer-events: none;
-}
-.map-crumb-wrap { display: inline-flex; align-items: center; gap: 2px; }
-.map-crumb-wrap i { color: rgba(43, 36, 28, 0.55); font-style: normal; }
-.map-breadcrumb button {
-  pointer-events: auto; border: 1px solid rgba(43, 36, 28, 0.14);
-  background: rgba(255, 252, 245, 0.82); backdrop-filter: blur(8px);
-  color: #2b241c; border-radius: 999px; padding: 4px 10px; font-size: 12px;
-}
-.map-breadcrumb button.on { background: #e0683a; border-color: #e0683a; color: #fff8f0; }
-.map-breadcrumb .map-back-parent { margin-left: auto; font-weight: 600; }
-.map-close-btn { margin-left: auto; font-size: 18px; line-height: 1; }
+}/* Wave 9 嵌套地图：面包屑 / 返回上一层 / 卡片双按钮 */
 .map-card-actions { display: flex; gap: 8px; }
 
-/* Wave 13 回合制战斗舞台 + 人物卡冲突入口 */
 .person-wrap { position: relative; display: flex; flex-direction: column; gap: 6px; }
-.person-actions { display: flex; gap: 6px; }
-.person-actions button {
-  flex: 1; border: 1px solid rgba(43,36,28,0.16); border-radius: 999px; padding: 5px 0;
-  background: rgba(255,252,245,0.88); color: #7a3b22; font-size: 12px; font-weight: 600;
-  backdrop-filter: blur(8px);
-}
-.person-actions button:disabled { opacity: 0.5; }
-.combat-mask {
-  position: fixed; inset: 0; z-index: 80; display: flex; align-items: stretch; justify-content: center;
-  background: rgba(43,32,22,0.55); backdrop-filter: blur(6px);
-}
-.combat-panel {
-  width: min(560px, 100%); max-height: 100dvh; overflow-y: auto; padding: 14px 14px 20px;
-  background: linear-gradient(180deg, rgba(255,250,240,0.97), rgba(248,238,224,0.97));
-  color: #2b241c; display: flex; flex-direction: column; gap: 10px;
-}
-.combat-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.combat-top b { display: block; font-size: 16px; }
-.combat-top span { font-size: 12px; color: #8a7a66; }
-.combat-enemies { display: grid; gap: 10px; }
-.combat-enemies.n1 { grid-template-columns: minmax(0, 190px); justify-content: center; }
-.combat-enemies.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.combat-enemies.n3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.combat-card {
-  position: relative; display: block; width: 100%; aspect-ratio: 9 / 13; border-radius: 16px;
-  overflow: hidden; text-align: left; border: 1px solid rgba(255,255,255,0.55);
-  box-shadow: 0 8px 20px rgba(60,36,14,0.18); isolation: isolate; padding: 0;
-}
-.combat-card.selected { outline: 3px solid #e0683a; outline-offset: 2px; }
-.combat-card.down { filter: grayscale(0.75); opacity: 0.65; }
-.combat-card-foot {
-  position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; flex-direction: column; gap: 2px;
-  padding: 22px 9px 8px; color: #fff; font-size: 11px;
-  background: linear-gradient(180deg, transparent, rgba(30,20,12,0.82));
-}
-.combat-card-foot b { font-size: 14px; }
-.combat-card-foot em { font-style: normal; opacity: 0.88; }
-.combat-bar-row { display: flex; align-items: center; gap: 5px; }
-.combat-bar-row i { font-style: normal; opacity: 0.85; }
-.combat-bar { flex: 1; height: 7px; border-radius: 999px; background: rgba(255,255,255,0.28); overflow: hidden; display: inline-block; }
-.combat-bar > span { display: block; height: 100%; border-radius: 999px; transition: width 0.35s ease; }
-.combat-bar.hp > span { background: #e05252; }
-.combat-bar.energy > span { background: #e8b13c; }
-.combat-vs { text-align: center; font-weight: 800; letter-spacing: 0.3em; color: #b3542e; }
-.combat-player-row { display: grid; grid-template-columns: minmax(0, 170px) 1fr; gap: 10px; align-items: stretch; }
-.combat-log {
-  overflow-y: auto; max-height: 300px; border: 1px solid rgba(43,36,28,0.12); border-radius: 14px;
-  background: rgba(255,255,255,0.62); padding: 9px 11px; font-size: 12.5px; line-height: 1.55;
-}
-.combat-log p { margin: 0 0 6px; }
-.combat-log p.sys { color: #8a7a66; }
-.combat-log p.crit { color: #b3542e; font-weight: 700; }
-.combat-skills { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.combat-skills button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 9px 2px; }
-.combat-skills button em { font-style: normal; font-size: 10px; opacity: 0.8; }
-.combat-hint { grid-column: 1 / -1; margin: 0; font-size: 11.5px; color: #8a7a66; text-align: center; }
-.combat-settlement {
-  border: 1px solid rgba(224,104,58,0.4); border-radius: 14px; padding: 12px;
-  background: rgba(255,244,230,0.9); font-size: 13.5px; line-height: 1.6;
-}
-.combat-settlement b { font-size: 16px; }
-.combat-settlement p { margin: 6px 0; }
-
 /* Wave 14 真手机：状态栏/壁纸/两页滑动/Dock/新 App */
 .phone-panel.has-wallpaper { background-size: cover; background-position: center; }
 .phone-panel.has-wallpaper .phone-title, .phone-panel.has-wallpaper .phone-status { color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.45); }
 .phone-panel.has-wallpaper .phone-app-name { color: #fff; text-shadow: 0 1px 5px rgba(0,0,0,.6); }
-.phone-panel.has-wallpaper .phone-home-foot, .phone-panel.has-wallpaper .phone-page-note { color: rgba(255,255,255,.9); text-shadow: 0 1px 5px rgba(0,0,0,.6); }
 .phone-statusbar { display: flex; justify-content: space-between; align-items: center; padding: 2px 10px 6px; font-size: 12px; font-weight: 700; color: var(--ink); flex-shrink: 0; }
 .phone-panel.has-wallpaper .phone-statusbar { color: #fff; text-shadow: 0 1px 5px rgba(0,0,0,.5); }
 .sb-icons { display: inline-flex; align-items: center; gap: 6px; }
@@ -3462,23 +3178,15 @@ input:focus {
 .sb-battery { width: 24px; height: 11px; border: 1.5px solid currentColor; border-radius: 3.5px; padding: 1.5px; display: inline-block; position: relative; }
 .sb-battery::after { content: ""; position: absolute; right: -5px; top: 2.5px; width: 2.5px; height: 5px; border-radius: 1px; background: currentColor; opacity: .6; }
 .sb-battery i { display: block; height: 100%; border-radius: 1.5px; background: currentColor; }
-.phone-widget { border-radius: 20px; padding: 14px 16px; background: rgba(255,252,247,.55); border: 1px solid rgba(255,255,255,.5); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: var(--shadow-sm); }
-.phone-panel.has-wallpaper .phone-widget { background: rgba(20,16,12,.32); border-color: rgba(255,255,255,.28); color: #fff; }
-.widget-clock { font-family: var(--font-story); font-size: 21px; font-weight: 800; }
-.widget-sub { font-size: 12px; opacity: .88; margin-top: 3px; }
 .phone-pages { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .phone-pages::-webkit-scrollbar { display: none; }
 .phone-page { flex: 0 0 100%; scroll-snap-align: start; min-height: 300px; }
-.phone-page-note { text-align: center; font-size: 11.5px; color: var(--ink-3); padding: 14px 8px 0; }
 .phone-dots { display: flex; justify-content: center; gap: 7px; padding: 2px 0; }
 .phone-dots i { width: 7px; height: 7px; border-radius: 999px; background: rgba(120,100,80,.4); }
 .phone-dots i.on { background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
-.phone-dock { display: flex; justify-content: space-around; padding: 10px 8px; border-radius: 24px; background: rgba(255,252,247,.5); border: 1px solid rgba(255,255,255,.45); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
-.phone-panel.has-wallpaper .phone-dock { background: rgba(20,16,12,.3); border-color: rgba(255,255,255,.25); }
 .phone-app-icon-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 16px; }
 .phone-app-glyph { position: relative; }
 .phone-app-icon:has(.phone-app-icon-img) .phone-app-glyph { visibility: hidden; }
-.wallpaper-switch { font: inherit; color: inherit; text-decoration: underline; background: none; border: none; cursor: pointer; padding: 0; }
 .skill-row { padding: 7px 0; border-bottom: 1px dashed var(--line); }
 .skill-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; flex-wrap: wrap; }
 .skill-head span { color: var(--ink-2); font-size: 11.5px; }
@@ -3493,24 +3201,6 @@ input:focus {
 .feed-kind.k-rent { background: rgba(42,157,143,.16); color: #1f7a6e; }
 .feed-kind.k-roommate { background: rgba(109,40,168,.14); color: #6d28a8; }
 .feed-kind.k-life { background: rgba(217,164,65,.2); color: #96700f; }
-
-/* Wave 16 警察上门抉择/拘留结算 */
-.police-overlay {
-  position: fixed; inset: 0; z-index: 90;
-  background: rgba(20, 16, 12, 0.62);
-  display: flex; align-items: center; justify-content: center;
-  padding: 20px;
-}
-.police-card {
-  background: var(--glass-strong, rgba(255, 252, 247, 0.97));
-  border-radius: 18px; padding: 20px; max-width: 420px; width: 100%;
-  box-shadow: 0 18px 50px rgba(0,0,0,0.35);
-  max-height: 82vh; overflow-y: auto;
-}
-.police-title { font-size: 20px; font-weight: 700; color: #b3372a; margin-bottom: 10px; }
-.police-card p { margin: 6px 0; line-height: 1.55; font-size: 14px; }
-.police-sub { color: var(--muted, #7a6f61); font-size: 13px; }
-.btn-ghost.danger { color: #b3372a; border-color: rgba(179,55,42,0.5); }
 
 /* ==========================================================================
    Wave 19 UI 重构覆盖层：设计令牌收敛 / 点击目标 / 密度与溢出修复
@@ -3533,21 +3223,10 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .resource-ribbon { overflow-x: visible; flex-wrap: wrap; gap: 5px; }
 .res-chip { flex: 1 1 auto; justify-content: center; padding: 6px 6px; font-size: 10.5px; }
 .res-chip b { font-size: 12px; }
-.res-chip.warn { flex-basis: auto; }
-.chip-btn { min-height: 30px; }
-/* 人物卡：冲突入口弱化单钮 */
-.person-actions-quiet button {
-  background: transparent; border-color: transparent; color: var(--ink-3);
-  font-size: 11px; font-weight: 500; padding: 4px 0; backdrop-filter: none;
-}
-.person-actions button { min-height: 34px; }
+.res-chip.warn { flex-basis: auto; }/* 人物卡：冲突入口弱化单钮 */
 .card-tags { left: auto; right: 8px; top: 34px; }
-.score-pill { z-index: 4; }
 .people-grid { gap: 12px 10px; }
-.scene-main { padding-bottom: 96px; }
-
-/* 剧情建议芯片换行不切边 */
-.chip-row { flex-wrap: wrap; overflow-x: visible; }
+.scene-main { padding-bottom: 96px; }/* 剧情建议芯片换行不切边 */
 .chip { min-height: 36px; }
 
 /* 地图：标签缩小截断、圆点降级可点区、缩放组上移、面包屑收敛 */
@@ -3555,9 +3234,7 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .map-hotspot span { overflow: hidden; text-overflow: ellipsis; }
 .map-hotspot.dot-only { padding: 7px; background: rgba(255,252,247,0.92); }
 .map-hotspot.dot-only .map-dot { width: 10px; height: 10px; }
-.map-breadcrumb button { min-height: 30px; font-size: 11.5px; padding: 4px 9px; }
-.map-breadcrumb .map-back-parent { background: rgba(255,252,247,0.92); }
-.map-controls, .map-zoom { bottom: calc(104px + env(safe-area-inset-bottom)) !important; }
+.map-controls { bottom: calc(104px + env(safe-area-inset-bottom)) !important; }
 
 /* 手机：面板定高、返回/关闭达标、空状态居中 */
 .phone-panel { height: 94dvh; max-height: 94dvh; min-height: 94dvh; }
@@ -3575,20 +3252,12 @@ button:active:not(:disabled) { transform: scale(0.97); }
 /* 名册占位降饱和 */
 .portrait { filter: saturate(0.62) brightness(1.06); }
 /* 通知面板定高 */
-.notif-panel, .notifications-panel { min-height: 56dvh; display: flex; flex-direction: column; }
-
-/* 战斗：技能分色层级（攻击橙/防御玻璃/逃跑弱化由 JSX 类名区分时生效） */
-.combat-skills button { min-height: 52px; border-radius: var(--r-md); }
-.combat-log { font-size: 13px; }
-.combat-enemies.n1 { grid-template-columns: minmax(0, 210px); }
+.notif-panel { min-height: 56dvh; display: flex; flex-direction: column; }
 
 /* Dock 点击目标 */
 .dock-btn { min-height: 44px; padding: 10px 22px; }
 .icon-btn { width: 42px; height: 42px; }
-.combat-skills .skill-def { background: rgba(255,252,247,0.9); border: 1px solid var(--line-ink); color: var(--ink); }
-.combat-skills .skill-flee { opacity: 0.82; }
 .notif-panel { height: auto; min-height: 52dvh; max-height: 88dvh; }
-.map-breadcrumb { top: calc(88px + env(safe-area-inset-top)); }
 .save-meta { white-space: normal; line-height: 1.45; }
 
 /* Wave 19 二期：说明折叠/锚点/空状态/去向收敛/无障碍 */
@@ -3603,21 +3272,8 @@ button:active:not(:disabled) { transform: scale(0.97); }
 .howto summary::after { content: "▾"; font-size: 10px; }
 .howto[open ] summary::after { content: "▴"; }
 .howto .phone-card-sub { margin-top: 8px; }
-.gift-chip-row { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; }
-.gift-chip-row button { flex-shrink: 0; }
-.status-anchors {
-  flex: 0 0 auto;
-  position: sticky; top: 0; z-index: 5; display: flex; gap: 6px; overflow-x: auto;
-  padding: 8px 2px; scrollbar-width: none;
-  background: linear-gradient(180deg, rgba(250,246,238,.96), rgba(250,246,238,.82));
-  backdrop-filter: blur(8px);
-}
-.status-anchors .chip { flex-shrink: 0; min-height: 34px; }
 .empty-actions { justify-content: center; margin-top: 12px; }
-.travel-row { flex-wrap: wrap; overflow-x: visible; }
-.travel-chip.travel-more { background: rgba(255,252,247,.92); color: var(--ink-2); border-style: dashed; }
 .transport-unowned { min-height: 52px; }
-.combat-enemies { justify-content: center; }
 button:focus-visible, summary:focus-visible, input:focus-visible {
   outline: 2px solid var(--accent, #e07a2f); outline-offset: 2px;
 }
@@ -3907,7 +3563,6 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
 .hero-avatar { width: 100%; height: 100%; border-radius: 50%; }
 .hero-avatar .hero-figure-sprite { object-fit: cover; object-position: top center; }
 .scene-hero { width: 44px; height: 44px; border-radius: 50%; overflow: hidden; border: 2px solid rgba(255,255,255,.75); box-shadow: var(--shadow-sm); padding: 0; flex: none; background: none; }
-.widget-hero { float: right; width: 52px; height: 52px; border-radius: 50%; overflow: hidden; border: 2px solid rgba(255,255,255,.7); padding: 0; background: none; }
 .status-hero-row { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
 .status-hero { width: 84px; aspect-ratio: 9/13; flex: none; }
 .hero-preview-card { text-align: center; }
@@ -3923,10 +3578,7 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
 .hero-bg-cell.on { border-color: #e0683a; }
 .chat-avatar.hero { overflow: hidden; padding: 0; }
 .chat-gal-sprite.hero { left: auto; right: 6%; transform: none; height: 150px; opacity: .96; }
-.gal-sprite-wrap.hero-stage { position: absolute; right: 2vw; bottom: 0; height: min(46dvh, 440px); margin-bottom: -72px; }
 .stage-center { position: relative; }
-.combat-card-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
-.combat-card-sprite { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: bottom center; z-index: 1; filter: drop-shadow(0 10px 16px rgba(60,36,14,.3)); }
 
 /* ===== Wave 25：铃铛/头像不重叠 + HUD 清晰 + 名牌分级 ===== */
 .scene-top-clean { display: flex; align-items: center; gap: 10px; justify-content: initial; }
@@ -3982,23 +3634,16 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
 .map-card-slim { padding: 12px 14px; border-radius: 18px; }
 .map-card-slim .map-card-info b { font-size: 15.5px; }
 .map-card-slim .map-card-info span { font-size: 12px; }
-.map-card-x-out {
-  position: absolute; top: -14px; right: -6px; z-index: 3;
-  width: 34px; height: 34px; border-radius: 50%;
-  background: rgba(255,252,247,0.97); border: 1px solid var(--line);
-  box-shadow: 0 6px 18px rgba(72,46,20,0.3);
-  font-size: 17px; line-height: 1; display: grid; place-items: center;
-}
 .map-card { overflow: visible; }
 
 /* Wave 25 地图拖拽不回弹：浮层固定、标签/世界层无 transform 过渡、边界硬停 */
 .map-screen { overscroll-behavior: none; touch-action: none; }
 .map-world, .map-label-pos, .map-hotspot, .map-bubble, .map-pointer,
-.map-top, .map-breadcrumb, .map-card, .map-controls, .map-filter {
+.map-top, .map-card, .map-controls {
   transition: none !important;
   animation: none;
 }
-.map-top, .map-breadcrumb, .map-card, .map-controls, .map-filter { position: absolute; }
+.map-top, .map-card, .map-controls { position: absolute; }
 
 /* ===== Wave 26：HUD 缩小防重叠 / 标签下移半透明 / 对话只显说话人 ===== */
 /* HUD：字体缩小一档，金额缩写+弹性列，任何位数不重叠 */
@@ -4025,9 +3670,6 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
   backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
 }
 .person-foot .tag.known { background: rgba(224,104,58,.55); }
-.person-foot .tag.tier.t-green { background: rgba(38,122,78,.55); }
-.person-foot .tag.tier.t-blue { background: rgba(38,86,152,.55); }
-.person-foot .tag.tier.t-gold { background: rgba(154,106,24,.6); }
 /* 对话舞台：参与者大头照一行 6 个，说话人高亮 */
 .stage-heads {
   position: relative; z-index: 6; flex: none;
@@ -4100,7 +3742,6 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
 .map-label-pos, .map-bubble, .map-pointer, .map-hotspot {
   transition: none !important; animation: none;
 }
-.map-breadcrumb { z-index: 6; }
 .map-labels { z-index: 2; }
 /* 「你在这里」小徽标：不换行、不被挤压，长地名让名牌名换行 */
 .map-hotspot.here em {
@@ -4122,11 +3763,6 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
 .map-hotspot.here .map-pointer { border-top-color: #2e9e4f; }
 .map-hotspot.here .map-dot { background: #2e9e4f; border-color: #fff; }
 .map-player-halo { border-color: rgba(46, 158, 79, 0.8); }
-.map-badge.here {
-  border: 2px solid #2e9e4f;
-  box-shadow: 0 6px 22px rgba(46, 158, 79, 0.35);
-  color: var(--ink);
-}
 
 /* ===== Wave 32：头像竖长方形完整显示（去圆形裁切），小圆角保留 ===== */
 .stage-head img, .stage-head i {
@@ -4134,7 +3770,6 @@ button:focus-visible, summary:focus-visible, input:focus-visible {
   object-fit: contain; object-position: bottom center;
 }
 .scene-hero { width: 38px; height: 54px; border-radius: 10px; }
-.widget-hero { width: 44px; height: 62px; border-radius: 11px; }
 .hero-avatar { border-radius: 10px; }
 .hero-avatar .hero-figure-sprite { object-fit: contain; object-position: bottom center; }
 .chat-avatar .portrait-img { object-fit: contain; object-position: bottom center; }
@@ -4233,7 +3868,6 @@ body { background: radial-gradient(90% 60% at 50% 0%, #f6f1ea, transparent 70%),
 .map-hotspot.here .map-pointer { border-top-color: #6f9a76; }
 .map-hotspot.here .map-dot { background: #6f9a76; }
 .map-player-halo { border-color: rgba(111, 154, 118, 0.8); }
-.map-badge.here { border-color: #6f9a76; box-shadow: 0 6px 22px rgba(111, 154, 118, 0.3); }
 .map-hotspot.cat-commercial .map-cat-icon { color: #a97c5f; }
 .map-hotspot.cat-residential .map-cat-icon { color: #7d8f6e; }
 .map-hotspot.cat-public .map-cat-icon { color: #71869a; }
@@ -4286,7 +3920,6 @@ body { background: radial-gradient(90% 60% at 50% 0%, #f6f1ea, transparent 70%),
 .chat-avatar.small { width: 34px; max-height: none; }
 .stage-head img, .stage-head i { width: 42px; height: 56px; }
 .scene-hero { width: 40px; height: 53px; }
-.widget-hero { width: 48px; height: 64px; }
 .npc-detail-head .roster-portrait { width: 132px; }
 
 /* 人物独立页：全屏覆盖，选项只在这里显示 */
@@ -4386,13 +4019,6 @@ body { background: radial-gradient(90% 60% at 50% 0%, #f6f1ea, transparent 70%),
   background: #1f8a43; border: 3px solid #fff;
   box-shadow: 0 2px 10px rgba(31, 138, 67, 0.6);
 }
-.map-badge.here {
-  padding: 11px 20px 10px;
-  background: linear-gradient(180deg, #d9f2de, #bfe8c9);
-  border: 2.5px solid #1f8a43; color: #14351f;
-  box-shadow: 0 8px 26px rgba(31, 138, 67, 0.5);
-}
-.map-badge.here b { font-size: 17px; }
 
 /* ===== Wave 42：所在地名牌同尺寸 / 圆点点击展开名牌 / 角色卡立绘放大 ===== */
 /* 1) 所在地名牌与普通名牌同尺寸，只保留绿色背景高亮区分（覆盖 Wave 41 放大） */
@@ -4409,13 +4035,6 @@ body { background: radial-gradient(90% 60% at 50% 0%, #f6f1ea, transparent 70%),
   background: #1f8a43; border: 3px solid #fff;
   box-shadow: 0 2px 8px rgba(31, 138, 67, 0.45);
 }
-.map-badge.here {
-  padding: 8px 16px 7px;
-  background: linear-gradient(180deg, #d9f2de, #bfe8c9);
-  border: 1.5px solid #1f8a43; color: var(--ink);
-  box-shadow: 0 6px 22px rgba(31, 138, 67, 0.35);
-}
-.map-badge.here b { font-size: 14.5px; }
 
 /* 2) 小圆点图标点击选中：展开为白框名牌显示地名，取消选中恢复圆点（底部地点卡照常） */
 .map-hotspot.sel[data-degraded="1"] { justify-content: flex-end; z-index: 6; }
@@ -4454,3 +4073,29 @@ body { background: radial-gradient(90% 60% at 50% 0%, #f6f1ea, transparent 70%),
 .map-hotspot.here.sel .map-bubble {
   background: linear-gradient(180deg, #d9f2de, #bfe8c9);
 }
+
+/* Wave45 今日行踪（重点已遇见才显示，地点可点击前往） */
+.trajectory-panel { margin: 10px 0; }
+.trajectory-row {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 10px; margin: 4px 0; border-radius: 10px;
+  border: 1px solid rgba(128, 128, 128, 0.25); background: transparent;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: 40px;
+}
+.trajectory-row.current { border-color: #c9a227; background: rgba(201, 162, 39, 0.12); font-weight: 600; }
+.trajectory-time { flex: 0 0 auto; opacity: 0.75; font-variant-numeric: tabular-nums; }
+.trajectory-place { flex: 1 1 auto; }
+.trajectory-go { flex: 0 0 auto; opacity: 0.65; }
+
+/* Wave50 银行存款 / 图书馆借书面板 */
+.bank-amount-row { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+.bank-amount-input {
+  flex: 1 1 120px; min-height: 40px; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit;
+}
+.bank-txn-row, .library-loan-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 7px 0; border-bottom: 1px solid rgba(128, 128, 128, 0.18); font-size: 13px;
+}
+.bank-txn-row span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+.library-loan-row .loan-meta { color: var(--muted); font-size: 11px; }

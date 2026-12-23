@@ -1,7 +1,9 @@
-/** 解析 AI 返回的 Galgame 分段剧本：每段可带说话人前缀 【她】/【她·情绪】/【你】/【旁白】 */
+/** 解析 AI 返回的酒馆式长剧情分段：每段可带说话人前缀 【她】/【她·情绪】/【你】/【旁白】/【姓名】（同场第三人） */
 
 export interface StorySegment {
-  speaker: "npc" | "player" | "narrator";
+  speaker: "npc" | "player" | "narrator" | "other";
+  /** speaker=other 时的第三人姓名（名牌显示） */
+  speakerName?: string;
   emotion?: string;
   text: string;
 }
@@ -22,9 +24,13 @@ export function parseSegment(raw: string, npcName: string): StorySegment {
   if (who === "她" || who === "他" || who === "NPC" || who === npcName) speaker = "npc";
   else if (who === "你" || who === "玩家") speaker = "player";
   else if (who === "旁白") speaker = "narrator";
+  // Wave47：同场第三人【姓名】——关系网同场者台词，名牌显姓名、立绘保持主 NPC
+  else if (/^[一-鿿]{2,4}$/.test(who)) speaker = "other";
   if (!speaker) return { speaker: "narrator", text: page };
-  if (!text) return { speaker, text: "……" };
-  return emotion ? { speaker, emotion, text } : { speaker, text };
+  const base: StorySegment = { speaker, text: text || "……" };
+  if (speaker === "other") base.speakerName = who;
+  if (emotion) base.emotion = emotion;
+  return base;
 }
 
 export function parseSegments(pages: string[], npcName: string): StorySegment[] {

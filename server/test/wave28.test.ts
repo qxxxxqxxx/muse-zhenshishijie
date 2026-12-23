@@ -32,7 +32,7 @@ test("Wave31 所在地名牌黑字绿描边、无徽标、标题无地点数", (
   assert.ok(wave31.includes(".map-hotspot.here .map-bubble"), "所在地名牌样式缺失");
   assert.ok(wave31.includes("border: 2px solid #2e9e4f"), "绿描边缺失");
   assert.ok(wave31.includes("color: var(--ink)"), "黑字缺失");
-  for (const f of ["MapNodeView.tsx", "DistrictMap.tsx", "CityMap.tsx"]) {
+  for (const f of ["MapNodeView.tsx"]) {
     const src = readFileSync(new URL(`../../client/src/map/${f}`, import.meta.url), "utf8");
     assert.ok(!src.includes("<em>你在这里</em>"), `${f} 仍有徽标`);
     assert.ok(!src.includes("地点</p>"), `${f} 标题仍有地点数`);
@@ -110,24 +110,24 @@ test("Wave38 状态 HUD 统一组件 + 回家交通选择", () => {
 });
 
 test("Wave39 门禁/交互/格子商店/手机去商店/背景场景优先", async () => {
-  const { ACCESS_RULES, checkAccess } = await import("../src/content/access.ts");
+  const { ACCESS_RULES, checkAccess, passKey, placeIdOfScene } = await import("../src/content/access.ts");
   const { SCENES } = await import("../src/content/world.ts");
   const types = new Set(Object.values(SCENES).map((s) => s.type));
   for (const t of types) assert.ok(ACCESS_RULES[t], `地点类型 ${t} 无门禁规则`);
   const base = { age: 22, minuteOfDay: 600, isWeekend: false, day: 5, passes: {}, homeSceneId: null, currentSceneId: "x" };
   const building = Object.values(SCENES).find((s) => s.type === "residential_building")!;
   assert.ok(checkAccess(building, base)?.includes("登记"), "未登记应拦小区内部");
-  assert.equal(checkAccess(building, { ...base, passes: { [`compound:${building.districtId}`]: 5 } }), null);
-  const door = Object.values(SCENES).find((s) => s.type === "household_door")!;
+  assert.equal(checkAccess(building, { ...base, passes: { [passKey("compound", placeIdOfScene(building.id)!)]: 5 } }), null);
+  // Wave44：旧按片区通行证不再通用
+  assert.ok(checkAccess(building, { ...base, passes: { [`compound:${building.districtId}`]: 5 } })?.includes("登记"));
+  const door = Object.values(SCENES).find((s) => s.type === "residence_interior" && s.id !== "scene_oldtown_rental")!;
   assert.ok(checkAccess(door, base)?.includes("私人住宅"));
   const bar = Object.values(SCENES).find((s) => s.type === "bar")!;
   assert.ok(checkAccess(bar, { ...base, age: 16, minuteOfDay: 1200 })?.includes("18"));
-  const { SKILL_CATEGORY, categoryOfTitle } = await import("../src/content/interactions.ts");
-  assert.equal(Object.keys(SKILL_CATEGORY).length, 36);
-  assert.equal(categoryOfTitle("小区保安")?.id, "guard");
-  assert.equal(categoryOfTitle("急诊医生")?.id, "medical");
+  // Wave46：身份专属交互表已删，人物页只剩对话+送礼，购物/登记等为地点按钮
   const app = readFileSync(new URL("../../client/src/App.tsx", import.meta.url), "utf8");
-  assert.ok(app.includes("getNpcInteractions") && app.includes("shop-grid"), "交互面板/格子商店缺失");
+  assert.ok(app.includes("getPersonPage") && app.includes("getSceneActions") && app.includes("shop-grid"), "人物页/地点按钮/格子商店缺失");
+  assert.ok(!app.includes("getNpcInteractions") && !app.includes("npcInteract"), "旧人物交互入口应已删除");
   assert.ok(!app.includes("npcBgUrl"), "剧情背景仍用角色卡背景");
   const shell = readFileSync(new URL("../../client/src/phone/PhoneShell.tsx", import.meta.url), "utf8");
   assert.ok(!shell.includes("装备商店") && !shell.includes("礼物商店") && !shell.includes("chatBgUrl"), "手机商店/微聊卡背景未清");

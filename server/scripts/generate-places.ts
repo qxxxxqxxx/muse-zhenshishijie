@@ -1,10 +1,18 @@
 /**
- * Wave 9 嵌套地图层级生成器（确定性，勿手改产出）。
+ * Wave 44 地点瘦身生成器（确定性，勿手改产出）。
  * 输入：world-expand.generated.ts 的 426 场景 + 下方 14 个手写场景（坐标同 content/map.ts）。
  * 产出：server/src/content/places.generated.ts
- *   - PLACE_NODES：层级树节点元组 [id,parentId,name,type,level,districtId,x,y,sceneId|null]
- *   - INTERIOR_SCENES：L3+ 新增内部场景元组 [sceneId,name,districtId,type,nodeId,areaId]
- *   - PLACE_LAYOUTS：每节点布局（地形/道路/建筑块），Wave 10 草稿与热点坐标单一数据源
+ *   - PLACE_NODES：L0 世界 → L1 片区 → L2 大地点 → L3 内部 → L4 楼层 → L5 房间（后两级只在小区栋内）
+ *   - INTERIOR_SCENES：L3 新增内部场景（底商/楼栋内/住院部/校门/办公区/厂区/仓储区等）
+ *   - SCENE_ALIASES：Wave 43 旧 sceneId → 瘦身后 sceneId（老存档惰性迁移，站位/住房/工作不丢）
+ *   - PLACE_LAYOUTS：每节点布局（地形/道路/建筑块）
+ * 瘦身口径（方案 §3 + 用户 2026-12-23 拍板）：
+ *   - 小区：门口 1（南侧中央）+ 每栋楼下 1 + 每栋楼层节点 1 + 房间场景 1
+ *     （栋/层/间精确地址）+ 四周底商环带固定位不随机（档次分级楼栋/底商
+ *     2–5 间按档次业态）；删角落/快递柜/花园/停车/物业独立场景（物业并入门口）。
+ *   - 超市/商场/酒店/图书馆/政务/体育等一律单场景；医院大厅+住院部；
+ *     学校校门+校园；写字楼大堂+逐层公司；工厂门口+厂区；物流门口+仓储区；
+ *     大学校门+教学区+宿舍区+食堂+图书馆+操场约 6 场景。
  * 复现：bun server/scripts/generate-places.ts（连跑两次校验和一致）
  */
 import { createHash } from "node:crypto";
@@ -41,6 +49,7 @@ for (const m of expandText.matchAll(/\["(scene_[^"]+)","([^"]+)","([^"]+)","([^"
 }
 if (expanded.length !== 426) throw new Error(`expanded scenes ${expanded.length} != 426`);
 const baseScenes = [...LEGACY, ...expanded];
+const baseById = new Map(baseScenes.map((s) => [s.id, s]));
 
 const DISTRICTS: Array<[string, string, number, number]> = [
   ["university", "大学城", 0.2, 0.22], ["anping", "安平县城", 0.8, 0.2],
@@ -49,53 +58,7 @@ const DISTRICTS: Array<[string, string, number, number]> = [
   ["liuxi", "柳溪村", 0.82, 0.84],
 ];
 
-type NodeTuple = [string, string, string, string, number, string, number, number, string | null];
-const nodes: NodeTuple[] = [];
-const nodeById = new Map<string, NodeTuple>();
-const interior: Array<[string, string, string, string, string, string]> = [];
-const sceneNode: Record<string, string> = {};
-const usedSceneIds = new Set(baseScenes.map((s) => s.id));
-
-function addNode(id: string, parentId: string, name: string, type: string, level: number,
-  districtId: string, x: number, y: number, sceneId: string | null = null): string {
-  if (nodeById.has(id)) return id;
-  const t: NodeTuple = [id, parentId, name, type, level, districtId,
-    Math.round(Math.min(0.97, Math.max(0.03, x)) * 1000) / 1000,
-    Math.round(Math.min(0.97, Math.max(0.03, y)) * 1000) / 1000, sceneId];
-  nodes.push(t); nodeById.set(id, t);
-  return id;
-}
-function addInteriorScene(placeSlug: string, slug: string, name: string, districtId: string,
-  type: string, nodeId: string, areaId: string): string {
-  let id = `scene_${placeSlug}_${slug}`;
-  if (usedSceneIds.has(id)) id = `${id}_in`;
-  usedSceneIds.add(id);
-  interior.push([id, name, districtId, type, nodeId, areaId]);
-  sceneNode[id] = nodeId;
-  return id;
-}
-/** 场景节点（热点指向具体场景） */
-function sceneChild(parentId: string, scene: BaseScene, level: number, x = scene.x, y = scene.y): string {
-  const id = `node_${scene.id}`;
-  addNode(id, parentId, scene.name, scene.type, level, scene.districtId, x, y, scene.id);
-  sceneNode[scene.id] = id;
-  return id;
-}
-function interiorChild(parentId: string, placeSlug: string, slug: string, name: string,
-  districtId: string, type: string, level: number, x: number, y: number, areaId: string): string {
-  const nodeId = `node_scene_${placeSlug}_${slug}`;
-  const sceneId = addInteriorScene(placeSlug, slug, name, districtId, type, nodeId, areaId);
-  addNode(nodeId, parentId, name, type, level, districtId, x, y, sceneId);
-  return nodeId;
-}
-
-addNode("place_world", "", "临江市", "world", 0, "", 0.5, 0.5);
-for (const [id, name, x, y] of DISTRICTS) {
-  addNode(`place_district_${id}`, "place_world", name, "district", 1, id, x, y);
-}
-const districtNode = (d: string) => `place_district_${d}`;
-
-// ---------- 小区归组 ----------
+// ---------- 小区归组（与 Wave 9 同口径，slug 顺序不变保 id 稳定） ----------
 function compoundKey(scene: BaseScene): string | null {
   if (!["residential_gate", "residential_building", "residential_corner", "residence_interior"].includes(scene.type)) return null;
   if (scene.id === "scene_oldtown_rental") return null;
@@ -113,148 +76,406 @@ for (const s of baseScenes) {
   g.scenes.push(s); compounds.set(k, g);
 }
 
-const SHOP_POOL: Array<[string, string]> = [
-  ["便利店", "convenience_store"], ["早餐店", "restaurant"], ["理发店", "compound_shop"],
-  ["药店", "pharmacy"], ["水果店", "compound_shop"], ["五金店", "compound_shop"],
-  ["快递驿站", "express_locker"], ["小超市", "supermarket"], ["奶茶店", "milk_tea"],
-  ["面馆", "restaurant"], ["烘焙店", "compound_shop"], ["文具店", "compound_shop"],
-  ["洗衣店", "compound_shop"], ["宠物店", "compound_shop"], ["花店", "compound_shop"],
-  ["棋牌室", "compound_shop"], ["打印店", "compound_shop"], ["修车铺", "compound_shop"],
-  ["菜鸟驿站", "express_locker"], ["社区食堂", "canteen"],
-];
+type Tier = "luxury" | "modern" | "old" | "county" | "township" | "village";
+/** 与 engine/rent.ts compoundTierOf 同口径（片区+名字关键词） */
+function tierOf(districtId: string, compoundName: string): Tier {
+  if (districtId === "liuxi") return "village";
+  if (districtId === "linjiangtown") return "township";
+  if (districtId === "anping") return "county";
+  if (/府|湾|国际|壹号|御|澜|璟|天玺|云境|江景/.test(compoundName)) return "luxury";
+  if (/新村|宿舍|家属|老|里$|弄/.test(compoundName)) return "old";
+  return districtId === "downtown" || districtId === "binjiang" ? "modern" : "old";
+}
+const BUILDINGS_BY_TIER: Record<Tier, number> = { luxury: 3, modern: 3, old: 2, county: 2, township: 2, village: 1 };
+/** 各档次楼高（层）：住户房间楼层在此范围内确定性落位；空房间只作地址文本 */
+const FLOORS_BY_TIER: Record<Tier, number> = { luxury: 28, modern: 18, old: 6, county: 11, township: 6, village: 3 };
+function hashOf(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i += 1) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+/** 底商业态按档次（方案 §3.3）：豪华偏咖啡/烘焙/宠物/花店，老小区偏五金/修车/棋牌/小吃 */
+const SHOPS_BY_TIER: Record<Tier, Array<[string, string]>> = {
+  luxury: [["咖啡馆", "cafe"], ["烘焙店", "compound_shop"], ["宠物店", "compound_shop"], ["花店", "compound_shop"], ["便利店", "convenience_store"]],
+  modern: [["便利店", "convenience_store"], ["早餐店", "restaurant"], ["药店", "pharmacy"], ["奶茶店", "milk_tea"]],
+  old: [["五金店", "compound_shop"], ["修车铺", "compound_shop"], ["棋牌室", "compound_shop"], ["面馆", "restaurant"]],
+  county: [["便利店", "convenience_store"], ["早餐店", "restaurant"], ["药店", "pharmacy"]],
+  township: [["小超市", "supermarket"], ["五金店", "compound_shop"], ["面馆", "restaurant"]],
+  village: [["小卖部", "convenience_store"], ["农资店", "compound_shop"]],
+};
+/** 底商环带槽位：西/东/西南/东南/西北（门口南侧中央、楼栋北侧成排，底商沿东西南三边） */
+const SHOP_SLOTS: Array<[number, number]> = [[0.08, 0.55], [0.92, 0.55], [0.2, 0.9], [0.8, 0.9], [0.08, 0.28]];
 
-const handled = new Set<string>();
-let compoundSeq = 0;
-for (const g of compounds.values()) {
-  compoundSeq += 1;
-  const slug = `${g.districtId}_compound${compoundSeq}`;
-  const placeId = `place_${slug}`;
-  const gateScene = g.scenes.find((s) => s.type === "residential_gate");
-  const anchor = gateScene ?? g.scenes[0]!;
-  addNode(placeId, districtNode(g.districtId), `${g.label}小区`, "compound", 2, g.districtId, anchor.x, anchor.y);
-  const areaId = slug;
-  // L3 内部
-  if (gateScene) { sceneChild(placeId, gateScene, 3, 0.5, 0.92); handled.add(gateScene.id); }
-  else interiorChild(placeId, slug, "gate", `${g.label}小区门口`, g.districtId, "residential_gate", 3, 0.5, 0.92, areaId);
-  interiorChild(placeId, slug, "property", `${g.label}物业服务中心`, g.districtId, "property_center", 3, 0.16, 0.78, areaId);
-  interiorChild(placeId, slug, "park", `${g.label}中心花园`, g.districtId, "park", 3, 0.5, 0.52, areaId);
-  interiorChild(placeId, slug, "crossing", `${g.label}小区路口`, g.districtId, "residential_corner", 3, 0.5, 0.72, areaId);
-  interiorChild(placeId, slug, "locker", `${g.label}快递柜`, g.districtId, "express_locker", 3, 0.84, 0.78, areaId);
-  interiorChild(placeId, slug, "parking", `${g.label}停车场`, g.districtId, "parking_lot", 3, 0.84, 0.16, areaId);
-  const cornerScene = g.scenes.find((s) => s.type === "residential_corner");
-  if (cornerScene) { sceneChild(placeId, cornerScene, 3, 0.16, 0.16); handled.add(cornerScene.id); }
-  else interiorChild(placeId, slug, "trash", `${g.label}垃圾投放点`, g.districtId, "residential_corner", 3, 0.16, 0.16, areaId);
-  // 商铺圈：有门口场景的小区全深度 20 间，其余小区 8 间（规模控制，见报告）
-  const fullDepth = Boolean(gateScene);
-  SHOP_POOL.slice(0, fullDepth ? 20 : 8).forEach(([shopName, shopType], i) => {
-    const top = i < 10;
-    const x = 0.08 + (i % 10) * 0.093;
-    interiorChild(placeId, slug, `shop${i + 1}`, `${g.label}${shopName}`, g.districtId,
-      shopType, 3, x, top ? 0.06 : 0.86, areaId);
-  });
-  // 楼栋：已有楼号 ∪ {1,2,3}
-  const buildingNums = new Set<number>([1, 2, 3]);
-  for (const s of g.scenes) {
-    const m = s.name.match(/(\d+)栋/);
-    if (m) buildingNums.add(Number(m[1]));
-  }
-  const existingNums = [...buildingNums].filter((n) => g.scenes.some((sc) => sc.name.includes(`${n}栋`)));
-  const sortedNums = [...new Set([...existingNums, 1, 2, 3])].sort((a, b) => a - b).slice(0, 3);
-  sortedNums.forEach((num, bi) => {
-    const bx = 0.24 + (bi % 3) * 0.26;
-    const by = bi < 3 ? 0.34 : 0.62;
-    const buildingId = `place_${slug}_b${num}`;
-    addNode(buildingId, placeId, `${g.label}${num}栋`, "residential_building", 4, g.districtId, bx, by);
-    const entrance = g.scenes.find((s) => s.type === "residential_building" && s.name.includes(`${num}栋`));
-    if (entrance) { sceneChild(buildingId, entrance, 4, 0.5, 0.92); handled.add(entrance.id); }
-    else interiorChild(buildingId, slug, `b${num}_entrance`, `${g.label}${num}栋楼下`, g.districtId, "residential_building", 4, 0.5, 0.92, areaId);
-    for (let floor = 1; floor <= (gateScene ? 6 : 4); floor += 1) {
-      const floorId = `place_${slug}_b${num}_f${floor}`;
-      addNode(floorId, buildingId, `${num}栋${floor}层`, "building_floor", 4, g.districtId, 0.5, 0.88 - floor * 0.13);
-      for (let door = 1; door <= (gateScene ? 2 : 1); door += 1) {
-        const room = `${floor}0${door}`;
-        const existing = g.scenes.find((s) => s.type === "residence_interior" &&
-          s.name.includes(`${num}栋`) && s.name.includes(`${room}室`));
-        if (existing && !handled.has(existing.id)) {
-          sceneChild(floorId, existing, 5, door === 1 ? 0.3 : 0.7, 0.5);
-          handled.add(existing.id);
-        } else {
-          interiorChild(floorId, slug, `b${num}_${room}`, `${g.label}${num}栋${room}室`,
-            g.districtId, "household_door", 5, door === 1 ? 0.3 : 0.7, 0.5, areaId);
-        }
+interface CompoundPlan {
+  slug: string; placeId: string; districtId: string; label: string; tier: Tier;
+  gateSceneId: string; gateIsBase: boolean;
+  buildings: number[];
+  entranceSceneId: Map<number, string>; entranceIsBase: Map<number, boolean>;
+  /** 每栋一间住户房间场景（NPC 住处精确到栋/层/间；Wave45 名单落位后按住户增减） */
+  roomSceneId: Map<number, string>; roomIsBase: Map<number, boolean>;
+  roomFloor: Map<number, number>; roomName: Map<number, string>;
+  shopSceneIds: string[];
+}
+const compoundPlans: CompoundPlan[] = [];
+const compoundPlanBySlug = new Map<string, CompoundPlan>();
+{
+  let seq = 0;
+  for (const g of compounds.values()) {
+    seq += 1;
+    const slug = `${g.districtId}_compound${seq}`;
+    const tier = tierOf(g.districtId, `${g.label}小区`);
+    const gateScene = g.scenes.find((s) => s.type === "residential_gate");
+    // 楼栋：优先保留已有住处/楼下场景的楼号，再补 1、2、3…，按档次截断
+    const residenceNums = g.scenes.filter((s) => s.type === "residence_interior")
+      .map((s) => Number(s.name.match(/(\d+)栋/)?.[1] ?? 0)).filter((n) => n > 0);
+    const entranceNums = g.scenes.filter((s) => s.type === "residential_building")
+      .map((s) => Number(s.name.match(/(\d+)栋/)?.[1] ?? 0)).filter((n) => n > 0);
+    const wanted = [...new Set([...residenceNums, ...entranceNums])];
+    const buildings: number[] = [];
+    for (const n of wanted) if (buildings.length < BUILDINGS_BY_TIER[tier]) buildings.push(n);
+    for (let n = 1; buildings.length < BUILDINGS_BY_TIER[tier]; n += 1) {
+      if (!buildings.includes(n)) buildings.push(n);
+    }
+    buildings.sort((a, b) => a - b);
+    const entranceSceneId = new Map<number, string>();
+    const entranceIsBase = new Map<number, boolean>();
+    const roomSceneId = new Map<number, string>();
+    const roomIsBase = new Map<number, boolean>();
+    const roomFloor = new Map<number, number>();
+    const roomName = new Map<number, string>();
+    for (const num of buildings) {
+      const entrance = g.scenes.find((s) => s.type === "residential_building" && Number(s.name.match(/(\d+)栋/)?.[1] ?? 0) === num);
+      entranceSceneId.set(num, entrance?.id ?? `scene_${slug}_b${num}_entrance`);
+      entranceIsBase.set(num, Boolean(entrance));
+      const residence = g.scenes.find((s) => s.type === "residence_interior" && Number(s.name.match(/(\d+)栋/)?.[1] ?? 0) === num);
+      if (residence) {
+        const roomNo = residence.name.match(/(\d+)室/)?.[1] ?? "101";
+        roomSceneId.set(num, residence.id);
+        roomIsBase.set(num, true);
+        roomFloor.set(num, Math.max(1, Math.floor(Number(roomNo) / 100)));
+        roomName.set(num, residence.name);
+      } else {
+        const h = hashOf(`${slug}_b${num}`);
+        const floor = 1 + (h % FLOORS_BY_TIER[tier]);
+        const unit = 1 + (Math.floor(h / 97) % 2);
+        const roomNo = `${floor}0${unit}`;
+        roomSceneId.set(num, `scene_${slug}_b${num}_${roomNo}`);
+        roomIsBase.set(num, false);
+        roomFloor.set(num, floor);
+        roomName.set(num, `${g.label}${num}栋${roomNo}室`);
       }
     }
-  });
-  // 未挂上的组内场景（楼号超上限等）直挂小区
-  for (const s of g.scenes) {
-    if (!handled.has(s.id)) { sceneChild(placeId, s, 3); handled.add(s.id); }
+    const plan: CompoundPlan = {
+      slug, placeId: `place_${slug}`, districtId: g.districtId, label: g.label, tier,
+      gateSceneId: gateScene?.id ?? `scene_${slug}_gate`, gateIsBase: Boolean(gateScene),
+      buildings, entranceSceneId, entranceIsBase, roomSceneId, roomIsBase, roomFloor, roomName,
+      shopSceneIds: SHOPS_BY_TIER[tier].map((_, i) => `scene_${slug}_shop${i + 1}`),
+    };
+    compoundPlans.push(plan);
+    compoundPlanBySlug.set(slug, plan);
+  }
+}
+const compoundPlanOfScene = new Map<string, CompoundPlan>();
+{
+  let seq = 0;
+  for (const g of compounds.values()) {
+    seq += 1;
+    const plan = compoundPlans[seq - 1]!;
+    for (const s of g.scenes) compoundPlanOfScene.set(s.id, plan);
   }
 }
 
-// ---------- 大学校园 ----------
-const CAMPUS_TYPES = new Set(["campus_gate", "campus_path", "dormitory", "canteen", "classroom",
-  "university_gate", "library", "stadium"]);
-const campusScenes = baseScenes.filter((s) => s.districtId === "university" &&
-  (CAMPUS_TYPES.has(s.type) || s.name.startsWith("大学城") || s.name.startsWith("教学楼")));
-if (campusScenes.length > 0) {
-  addNode("place_university_campus", districtNode("university"), "临江大学", "university", 2, "university", 0.45, 0.45);
-  for (const s of campusScenes) { sceneChild("place_university_campus", s, 3); handled.add(s.id); }
-  interiorChild("place_university_campus", "university_campus", "sports_field",
-    "大学城·田径操场", "university", "stadium", 3, 0.82, 0.5, "university_campus");
-  interiorChild("place_university_campus", "university_campus", "admin",
-    "大学城·行政楼", "university", "office", 3, 0.3, 0.68, "university_campus");
-}
-
-// ---------- 医院 / 商场 / 学校 / 其他大地点 ----------
-const PLACE_TYPES: Record<string, { placeType: string; internals: Array<[string, string, string]> }> = {
-  hospital: { placeType: "hospital", internals: [
-    ["ward", "住院部", "hospital_ward"], ["emergency", "急诊科", "hospital_emergency"],
-    ["pharmacy", "药房", "pharmacy"], ["parking", "停车场", "parking_lot"]] },
-  mall: { placeType: "mall", internals: [
-    ["f1", "一层商铺区", "mall_floor"], ["f2", "二层商铺区", "mall_floor"],
-    ["f3", "三层餐饮区", "mall_floor"], ["parking", "地下停车场", "parking_lot"]] },
-  primary_school: { placeType: "school", internals: [
-    ["teaching", "教学楼", "classroom"], ["field", "操场", "stadium"], ["canteen", "学校食堂", "canteen"]] },
-  middle_school: { placeType: "school", internals: [
-    ["teaching", "教学楼", "classroom"], ["field", "操场", "stadium"], ["canteen", "学校食堂", "canteen"]] },
-  high_school: { placeType: "school", internals: [
-    ["teaching", "教学楼", "classroom"], ["field", "操场", "stadium"], ["canteen", "学校食堂", "canteen"]] },
-  vocational_school: { placeType: "school", internals: [
-    ["training", "实训楼", "classroom"], ["field", "操场", "stadium"], ["canteen", "学校食堂", "canteen"]] },
-  gov: { placeType: "gov", internals: [["hall", "办事大厅", "gov"], ["square", "门前广场", "plaza"]] },
-  factory: { placeType: "factory", internals: [["workshop", "生产车间", "factory"], ["dorm", "职工宿舍", "dormitory"]] },
-  logistics: { placeType: "logistics", internals: [["warehouse", "仓储区", "logistics"], ["office", "调度办公室", "office"]] },
-  hotel: { placeType: "hotel", internals: [["corridor", "客房走廊", "hotel"], ["restaurant", "酒店餐厅", "restaurant"]] },
-  office_lobby: { placeType: "office_building", internals: [["f8", "8层办公区", "office"], ["f16", "16层办公区", "office"]] },
-  stadium: { placeType: "stadium", internals: [["field", "场内跑道", "stadium"], ["gate", "场馆入口", "plaza"]] },
-  library: { placeType: "library", internals: [["reading", "阅览区", "library"], ["study", "自习区", "library"]] },
-  supermarket: { placeType: "supermarket", internals: [["fresh", "生鲜区", "supermarket"], ["checkout", "收银区", "supermarket"]] },
+// ---------- 大学约 6 场景 ----------
+const UNIVERSITY_SCENES: Array<[sceneId: string, nodeName: string, x: number, y: number]> = [
+  ["scene_univ_gate", "临江大学·校门", 0.5, 0.9],
+  ["scene_univ_class_302", "临江大学·教学区", 0.32, 0.3],
+  ["scene_univ_dorm_3", "临江大学·宿舍区", 0.18, 0.58],
+  ["scene_univ_canteen", "临江大学·食堂", 0.72, 0.58],
+  ["scene_university_library", "临江大学·图书馆", 0.68, 0.28],
+  ["scene_university_gymnasium", "临江大学·操场", 0.86, 0.82],
+];
+const UNIVERSITY_ALIASES: Record<string, string> = {
+  scene_univ_road: "scene_univ_gate",
+  scene_university_north_gate: "scene_univ_gate",
+  scene_university_hupan_campus_path: "scene_univ_gate",
+  scene_university_zhixing_campus_path: "scene_univ_gate",
+  scene_university_dorm_5: "scene_univ_dorm_3",
+  scene_university_hupan_dormitory: "scene_univ_dorm_3",
+  scene_university_second_canteen: "scene_univ_canteen",
+  scene_university_class_b203: "scene_univ_class_302",
+  scene_university_dongyuan_classroom_2: "scene_univ_class_302",
 };
+
+// ---------- 两场景容器（L2 容器 + 2 个 L3 场景） ----------
+interface ContainerSpec {
+  placeType: string;
+  /** [后缀, 场景名后缀, 类型, x, y]；后缀 "" 表示本体场景即第一场景 */
+  first: [string, string, string, number, number];
+  second: [string, string, string, number, number];
+}
+const CONTAINERS: Record<string, ContainerSpec> = {
+  hospital: { placeType: "hospital",
+    first: ["", "大厅", "hospital", 0.5, 0.78], second: ["ward", "住院部", "hospital_ward", 0.5, 0.32] },
+  primary_school: { placeType: "school",
+    first: ["gate", "校门", "school_gate", 0.5, 0.9], second: ["", "校园", "primary_school", 0.5, 0.4] },
+  middle_school: { placeType: "school",
+    first: ["gate", "校门", "school_gate", 0.5, 0.9], second: ["", "校园", "middle_school", 0.5, 0.4] },
+  high_school: { placeType: "school",
+    first: ["gate", "校门", "school_gate", 0.5, 0.9], second: ["", "校园", "high_school", 0.5, 0.4] },
+  vocational_school: { placeType: "school",
+    first: ["gate", "校门", "school_gate", 0.5, 0.9], second: ["", "校园", "vocational_school", 0.5, 0.4] },
+  office_lobby: { placeType: "office_building",
+    first: ["", "大堂", "office_lobby", 0.5, 0.78], second: ["f8", "办公区", "office", 0.5, 0.32] }, // second 不用：写字楼逐层公司，见下方特例
+  factory: { placeType: "factory",
+    first: ["", "门口", "factory", 0.5, 0.9], second: ["workshop", "厂区", "factory_zone", 0.5, 0.4] },
+  logistics: { placeType: "logistics",
+    first: ["", "门口", "logistics", 0.5, 0.9], second: ["warehouse", "仓储区", "logistics_zone", 0.5, 0.4] },
+};
+
+// ---------- 新树构建 ----------
+type NodeTuple = [string, string, string, string, number, string, number, number, string | null];
+const nodes: NodeTuple[] = [];
+const nodeById = new Map<string, NodeTuple>();
+const interior: Array<[string, string, string, string, string, string]> = [];
+const survivingScenes = new Set<string>();
+
+function addNode(id: string, parentId: string, name: string, type: string, level: number,
+  districtId: string, x: number, y: number, sceneId: string | null = null): string {
+  if (nodeById.has(id)) throw new Error(`duplicate node ${id} existing=${JSON.stringify(nodeById.get(id))} new=${JSON.stringify([parentId,name,type,level,sceneId])}`);
+  const t: NodeTuple = [id, parentId, name, type, level, districtId,
+    Math.round(Math.min(0.97, Math.max(0.03, x)) * 1000) / 1000,
+    Math.round(Math.min(0.97, Math.max(0.03, y)) * 1000) / 1000, sceneId];
+  nodes.push(t); nodeById.set(id, t);
+  if (sceneId) {
+    if (survivingScenes.has(sceneId)) throw new Error(`scene mounted twice ${sceneId}`);
+    survivingScenes.add(sceneId);
+  }
+  return id;
+}
+function addInterior(sceneId: string, name: string, districtId: string, type: string, nodeId: string, areaId: string): void {
+  interior.push([sceneId, name, districtId, type, nodeId, areaId]);
+}
+const districtNode = (d: string) => `place_district_${d}`;
+
+addNode("place_world", "", "临江市", "world", 0, "", 0.5, 0.5);
+for (const [id, name, x, y] of DISTRICTS) addNode(districtNode(id), "place_world", name, "district", 1, id, x, y);
+
+const handled = new Set<string>();
+// 小区：门口（南）+ 楼栋北排（楼下→楼层→住户房间）+ 底商环带
+for (const plan of compoundPlans) {
+  const g = [...compounds.values()][compoundPlans.indexOf(plan)]!;
+  const anchor = g.scenes.find((s) => s.type === "residential_gate") ?? g.scenes[0]!;
+  addNode(plan.placeId, districtNode(plan.districtId), `${plan.label}小区`, "compound", 2, plan.districtId, anchor.x, anchor.y);
+  const gateNodeId = plan.gateIsBase ? `node_${plan.gateSceneId}` : `node_scene_${plan.slug}_gate`;
+  addNode(gateNodeId, plan.placeId, `${plan.label}小区门口`, "residential_gate", 3, plan.districtId, 0.5, 0.92, plan.gateSceneId);
+  if (!plan.gateIsBase) addInterior(plan.gateSceneId, `${plan.label}小区门口`, plan.districtId, "residential_gate", gateNodeId, plan.slug);
+  else handled.add(plan.gateSceneId);
+  plan.buildings.forEach((num, bi) => {
+    const bx = plan.buildings.length === 1 ? 0.5 : 0.26 + bi * (0.48 / (plan.buildings.length - 1));
+    const entranceId = plan.entranceSceneId.get(num)!;
+    const entranceNodeId = plan.entranceIsBase.get(num) ? `node_${entranceId}` : `node_scene_${plan.slug}_b${num}_entrance`;
+    addNode(entranceNodeId, plan.placeId, `${plan.label}${num}栋楼下`, "residential_building", 3, plan.districtId, bx, 0.4, entranceId);
+    if (!plan.entranceIsBase.get(num)) addInterior(entranceId, `${plan.label}${num}栋楼下`, plan.districtId, "residential_building", entranceNodeId, plan.slug);
+    else handled.add(entranceId);
+    const floor = plan.roomFloor.get(num)!;
+    const floorNodeId = `place_${plan.slug}_b${num}_f${floor}`;
+    addNode(floorNodeId, entranceNodeId, `${plan.label}${num}栋${floor}层`, "building_floor", 4, plan.districtId, 0.5, 0.5);
+    const roomId = plan.roomSceneId.get(num)!;
+    const roomNodeId = `node_${roomId}`;
+    addNode(roomNodeId, floorNodeId, plan.roomName.get(num)!, "residence_interior", 5, plan.districtId, 0.5, 0.5, roomId);
+    if (!plan.roomIsBase.get(num)) addInterior(roomId, plan.roomName.get(num)!, plan.districtId, "residence_interior", roomNodeId, plan.slug);
+    else handled.add(roomId);
+  });
+  SHOPS_BY_TIER[plan.tier].forEach(([shopName, shopType], i) => {
+    const sceneId = plan.shopSceneIds[i]!;
+    const nodeId = `node_scene_${plan.slug}_shop${i + 1}`;
+    const [sx, sy] = SHOP_SLOTS[i]!;
+    addNode(nodeId, plan.placeId, `${plan.label}${shopName}`, shopType, 3, plan.districtId, sx, sy, sceneId);
+    addInterior(sceneId, `${plan.label}${shopName}`, plan.districtId, shopType, nodeId, plan.slug);
+  });
+}
+// 大学 6 场景
+addNode("place_university_campus", districtNode("university"), "临江大学", "university", 2, "university", 0.45, 0.45);
+for (const [sceneId, nodeName, x, y] of UNIVERSITY_SCENES) {
+  const s = baseById.get(sceneId)!;
+  addNode(`node_${sceneId}`, "place_university_campus", nodeName, s.type, 3, "university", x, y, sceneId);
+  handled.add(sceneId);
+}
+// 写字楼逐层公司：每层一家，上班 NPC 精确到公司/楼层
+const COMPANY_POOL = ["云启科技", "恒信贸易", "明州设计", "安途咨询", "江澜传媒", "瑞丰会计",
+  "青禾教育", "蓝桥软件", "金石地产经纪", "远航外贸", "橙子电商", "白鹭广告",
+  "天工建筑设计", "汇通金融服务", "星野文创", "柏年律师事务所"];
+const officeTopScene = new Map<string, string>();
+// 两场景容器 + 单场景直挂片区
 for (const s of baseScenes) {
-  if (handled.has(s.id)) continue;
-  const spec = PLACE_TYPES[s.type];
-  if (!spec) continue;
+  if (handled.has(s.id) || compoundPlanOfScene.has(s.id) || UNIVERSITY_ALIASES[s.id]) continue;
+  const spec = CONTAINERS[s.type];
+  if (!spec) {
+    addNode(`node_${s.id}`, districtNode(s.districtId), s.name, s.type, 2, s.districtId, s.x, s.y, s.id);
+    handled.add(s.id);
+    continue;
+  }
   const slug = s.id.replace(/^scene_/, "");
   const placeId = `place_${slug}`;
   const placeName = s.name.replace(/门口$/, "");
   addNode(placeId, districtNode(s.districtId), placeName, spec.placeType, 2, s.districtId, s.x, s.y);
-  sceneChild(placeId, s, 3, 0.5, 0.78);
+  if (s.type === "office_lobby") {
+    addNode(`node_${s.id}`, placeId, `${placeName}·大堂`, "office_lobby", 3, s.districtId, 0.5, 0.85, s.id);
+    const companyFloors = s.districtId === "anping" ? 4 : 6;
+    const offset = hashOf(slug) % COMPANY_POOL.length;
+    for (let i = 0; i < companyFloors; i += 1) {
+      const floor = i + 2;
+      const company = COMPANY_POOL[(offset + i) % COMPANY_POOL.length]!;
+      const sceneId = `scene_${slug}_f${floor}`;
+      const nodeId = `node_scene_${slug}_f${floor}`;
+      const name = `${placeName}·${floor}层 ${company}`;
+      addNode(nodeId, placeId, name, "office", 3, s.districtId, 0.5, 0.72 - i * (0.6 / Math.max(1, companyFloors - 1)), sceneId);
+      addInterior(sceneId, name, s.districtId, "office", nodeId, slug);
+      officeTopScene.set(slug, sceneId);
+    }
+    handled.add(s.id);
+    continue;
+  }
+  for (const [suffix, label, type, x, y] of [spec.first, spec.second]) {
+    if (suffix === "") {
+      addNode(`node_${s.id}`, placeId, `${placeName}·${label}`, type, 3, s.districtId, x, y, s.id);
+    } else {
+      const sceneId = `scene_${slug}_${suffix}`;
+      const nodeId = `node_scene_${slug}_${suffix}`;
+      addNode(nodeId, placeId, `${placeName}·${label}`, type, 3, s.districtId, x, y, sceneId);
+      addInterior(sceneId, `${placeName}·${label}`, s.districtId, type, nodeId, slug);
+    }
+  }
   handled.add(s.id);
-  spec.internals.forEach(([suffix, label, type], i) => {
-    const x = 0.22 + (i % 2) * 0.56;
-    const y = 0.3 + Math.floor(i / 2) * 0.3;
-    interiorChild(placeId, slug, suffix, `${placeName}·${label}`, s.districtId, type, 3, x, y, slug);
-  });
 }
-// 其余场景直挂片区
-for (const s of baseScenes) {
-  if (handled.has(s.id)) continue;
-  sceneChild(districtNode(s.districtId), s, 2);
-  handled.add(s.id);
-}
-if (handled.size !== baseScenes.length) throw new Error(`handled ${handled.size}/${baseScenes.length}`);
 
-// ---------- 布局 JSON（道路/建筑块/地形，Wave 10 草稿单一数据源） ----------
+// ---------- 旧 sceneId 别名（Wave 43 全量枚举 → 新场景） ----------
+const aliases: Record<string, string> = {};
+function alias(oldId: string, target: string): void {
+  if (oldId === target) return;
+  if (aliases[oldId] && aliases[oldId] !== target) throw new Error(`alias conflict ${oldId}`);
+  aliases[oldId] = target;
+}
+// 被删基线场景
+for (const s of baseScenes) {
+  if (survivingScenes.has(s.id)) continue;
+  if (UNIVERSITY_ALIASES[s.id]) { alias(s.id, UNIVERSITY_ALIASES[s.id]!); continue; }
+  const plan = compoundPlanOfScene.get(s.id);
+  if (!plan) throw new Error(`base scene deleted without alias rule: ${s.id} ${s.name} ${s.type}`);
+  const num = Number(s.name.match(/(\d+)栋/)?.[1] ?? 0);
+  if (s.type === "residential_corner") alias(s.id, plan.gateSceneId);
+  else if (s.type === "residential_building") {
+    alias(s.id, plan.entranceSceneId.get(num) ?? plan.entranceSceneId.get(plan.buildings[0]!)!);
+  } else if (s.type === "residence_interior") {
+    alias(s.id, plan.roomSceneId.get(num) ?? plan.roomSceneId.get(plan.buildings[0]!)!);
+  } else throw new Error(`compound base scene deleted without alias rule: ${s.id}`);
+}
+// Wave 9 旧内部场景枚举（复刻旧生成顺序与 id 碰撞口径，只为别名完整性）
+{
+  const used = new Set(baseScenes.map((s) => s.id));
+  const legacyHandled = new Set<string>();
+  const legacyInterior = (placeSlug: string, slug: string, target: string) => {
+    let id = `scene_${placeSlug}_${slug}`;
+    if (used.has(id)) id = `${id}_in`;
+    used.add(id);
+    alias(id, target);
+  };
+  let seq = 0;
+  for (const g of compounds.values()) {
+    seq += 1;
+    const plan = compoundPlans[seq - 1]!;
+    const slug = plan.slug;
+    const gateScene = g.scenes.find((s) => s.type === "residential_gate");
+    if (gateScene) legacyHandled.add(gateScene.id);
+    else legacyInterior(slug, "gate", plan.gateSceneId);
+    for (const suffix of ["property", "park", "crossing", "locker", "parking"]) {
+      legacyInterior(slug, suffix, plan.gateSceneId);
+    }
+    const cornerScene = g.scenes.find((s) => s.type === "residential_corner");
+    if (cornerScene) legacyHandled.add(cornerScene.id);
+    else legacyInterior(slug, "trash", plan.gateSceneId);
+    const shopCount = gateScene ? 20 : 8;
+    for (let i = 1; i <= shopCount; i += 1) {
+      legacyInterior(slug, `shop${i}`, plan.shopSceneIds[Math.min(i, plan.shopSceneIds.length) - 1]!);
+    }
+    const buildingNums = new Set<number>([1, 2, 3]);
+    for (const s of g.scenes) {
+      const m = s.name.match(/(\d+)栋/);
+      if (m) buildingNums.add(Number(m[1]));
+    }
+    const existingNums = [...buildingNums].filter((n) => g.scenes.some((sc) => sc.name.includes(`${n}栋`)));
+    const sortedNums = [...new Set([...existingNums, 1, 2, 3])].sort((a, b) => a - b).slice(0, 3);
+    for (const num of sortedNums) {
+      const entrance = g.scenes.find((s) => s.type === "residential_building" && Number(s.name.match(/(\d+)栋/)?.[1] ?? 0) === num);
+      if (entrance) legacyHandled.add(entrance.id);
+      else legacyInterior(slug, `b${num}_entrance`,
+        plan.entranceSceneId.get(num) ?? plan.entranceSceneId.get(plan.buildings[0]!)!);
+      for (let floor = 1; floor <= (gateScene ? 6 : 4); floor += 1) {
+        for (let door = 1; door <= (gateScene ? 2 : 1); door += 1) {
+          const room = `${floor}0${door}`;
+          const existing = g.scenes.find((s) => s.type === "residence_interior" &&
+            Number(s.name.match(/(\d+)栋/)?.[1] ?? 0) === num && s.name.includes(`${room}室`));
+          if (existing && !legacyHandled.has(existing.id)) legacyHandled.add(existing.id);
+          else legacyInterior(slug, `b${num}_${room}`,
+            plan.roomSceneId.get(num) ?? plan.roomSceneId.get(plan.buildings[0]!)!);
+        }
+      }
+    }
+    for (const s of g.scenes) legacyHandled.add(s.id);
+  }
+  // 大学旧内部
+  const CAMPUS_TYPES = new Set(["campus_gate", "campus_path", "dormitory", "canteen", "classroom",
+    "university_gate", "library", "stadium"]);
+  for (const s of baseScenes) {
+    if (s.districtId === "university" &&
+      (CAMPUS_TYPES.has(s.type) || s.name.startsWith("大学城") || s.name.startsWith("教学楼"))) {
+      legacyHandled.add(s.id);
+    }
+  }
+  legacyInterior("university_campus", "sports_field", "scene_university_gymnasium");
+  legacyInterior("university_campus", "admin", "scene_univ_class_302");
+  // 旧容器内部
+  const OLD_INTERNALS: Record<string, Array<[string, string]>> = {
+    // [后缀, 别名目标：self=本体 / second=第二场景]
+    hospital: [["ward", "second"], ["emergency", "self"], ["pharmacy", "self"], ["parking", "self"]],
+    mall: [["f1", "self"], ["f2", "self"], ["f3", "self"], ["parking", "self"]],
+    primary_school: [["teaching", "self"], ["field", "self"], ["canteen", "self"]],
+    middle_school: [["teaching", "self"], ["field", "self"], ["canteen", "self"]],
+    high_school: [["teaching", "self"], ["field", "self"], ["canteen", "self"]],
+    vocational_school: [["training", "self"], ["field", "self"], ["canteen", "self"]],
+    gov: [["hall", "self"], ["square", "self"]],
+    factory: [["workshop", "second"], ["dorm", "second"]],
+    logistics: [["warehouse", "second"], ["office", "second"]],
+    hotel: [["corridor", "self"], ["restaurant", "self"]],
+    office_lobby: [["f8", "second"], ["f16", "second"]],
+    stadium: [["field", "self"], ["gate", "self"]],
+    library: [["reading", "self"], ["study", "self"]],
+    supermarket: [["fresh", "self"], ["checkout", "self"]],
+  };
+  for (const s of baseScenes) {
+    if (legacyHandled.has(s.id)) continue;
+    const internals = OLD_INTERNALS[s.type];
+    if (!internals) continue;
+    const slug = s.id.replace(/^scene_/, "");
+    const spec = CONTAINERS[s.type];
+    const secondId = s.type === "office_lobby" ? officeTopScene.get(slug)!
+      : spec ? (spec.second[0] === "" ? s.id : `scene_${slug}_${spec.second[0]}`) : s.id;
+    for (const [suffix, target] of internals) {
+      legacyInterior(slug, suffix, target === "second" ? secondId : s.id);
+    }
+    legacyHandled.add(s.id);
+  }
+}
+// 别名校验：目标必须存活、源不得存活
+for (const [oldId, target] of Object.entries(aliases)) {
+  if (!survivingScenes.has(target)) throw new Error(`alias target not surviving: ${oldId} -> ${target}`);
+  if (survivingScenes.has(oldId)) throw new Error(`alias source still surviving: ${oldId}`);
+}
+for (const s of baseScenes) {
+  if (!survivingScenes.has(s.id) && !aliases[s.id]) throw new Error(`base scene lost: ${s.id}`);
+}
+
+// ---------- 布局 JSON ----------
 function hashOf(text: string): number {
   let h = 2166136261;
   for (let i = 0; i < text.length; i += 1) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -267,19 +488,18 @@ for (const n of nodes) {
 }
 const TERRAIN: Record<string, string> = {
   world: "city", district: "city", compound: "residential", university: "campus",
-  hospital: "medical", mall: "commercial", school: "campus", gov: "civic",
-  factory: "industrial", logistics: "industrial", hotel: "commercial",
-  office_building: "office", stadium: "sports", library: "civic",
-  supermarket: "commercial", residential_building: "residential", building_floor: "indoor",
+  hospital: "medical", school: "campus", office_building: "office",
+  factory: "industrial", logistics: "industrial",
 };
 type Layout = { terrain: string; roads: number[][]; blocks: Array<[number, number, number, number, string]> };
 const layouts: Record<string, Layout> = {};
 for (const n of nodes) {
   const kids = childrenOf.get(n[0]) ?? [];
-  if (kids.length === 0 || n[3] === "building_floor") continue;
+  if (kids.length === 0) continue;
   const h = hashOf(n[0]);
-  const roads: number[][] = n[4] >= 4
-    ? [[0.08, 0.5, 0.92, 0.5, 0.06]]
+  const roads: number[][] = n[3] === "compound"
+    // 小区：南门主路北上 + 东西环带路（与底商环带/楼栋北排语义一致）
+    ? [[0.5, 1, 0.5, 0.34, 0.05], [0.08, 0.55, 0.92, 0.55, 0.04], [0.08, 0.9, 0.92, 0.9, 0.04]]
     : [[0, 0.5 + ((h % 21) - 10) / 100, 1, 0.5 + (((h >> 5) % 21) - 10) / 100, 0.045],
        [0.5 + (((h >> 9) % 21) - 10) / 100, 0, 0.5 + (((h >> 13) % 21) - 10) / 100, 1, 0.045]];
   const blocks: Layout["blocks"] = kids.map((k) => {
@@ -290,18 +510,20 @@ for (const n of nodes) {
   layouts[n[0]] = { terrain: TERRAIN[n[3]] ?? "city", roads, blocks };
 }
 
-const payload = JSON.stringify({ nodes, interior, sceneNode, layouts });
+const sortedAliases = Object.fromEntries(Object.entries(aliases).sort(([a], [b]) => a.localeCompare(b)));
+const payload = JSON.stringify({ nodes, interior, aliases: sortedAliases, layouts });
 const checksum = createHash("sha256").update(payload).digest("hex");
 const byLevel = new Map<number, number>();
 for (const n of nodes) byLevel.set(n[4], (byLevel.get(n[4]) ?? 0) + 1);
 
 const out = `/**
- * Wave 9 嵌套地图层级静态配置（生成文件，勿手改）。
+ * Wave 44 地点瘦身静态配置（生成文件，勿手改）。
  * 生成器：server/scripts/generate-places.ts（bun server/scripts/generate-places.ts）
- * 节点 ${nodes.length} 个（L0=${byLevel.get(0) ?? 0} L1=${byLevel.get(1) ?? 0} L2=${byLevel.get(2) ?? 0} L3=${byLevel.get(3) ?? 0} L4=${byLevel.get(4) ?? 0} L5=${byLevel.get(5) ?? 0}）；
- * 内部场景 ${interior.length} 个；基线 440 场景全挂载、id 不变。
+ * 节点 ${nodes.length} 个（L0=${byLevel.get(0) ?? 0} L1=${byLevel.get(1) ?? 0} L2=${byLevel.get(2) ?? 0} L3=${byLevel.get(3) ?? 0}）；
+ * 可站立场景 ${survivingScenes.size} 个（内部场景 ${interior.length} 个）；旧 sceneId 别名 ${Object.keys(sortedAliases).length} 条。
  * PLACE_NODES 元组：[id,parentId,name,type,level,districtId,x,y,sceneId|null]
  * INTERIOR_SCENES 元组：[sceneId,name,districtId,type,nodeId,areaId]
+ * SCENE_ALIASES：Wave 43 旧 sceneId → 瘦身后 sceneId（老存档惰性迁移）
  * 校验和 sha256=${checksum}
  */
 export type PlaceNodeTuple = readonly [id: string, parentId: string, name: string, type: string,
@@ -316,8 +538,9 @@ export interface PlaceLayout {
 export const PLACES_CHECKSUM = "${checksum}";
 export const PLACE_NODES: readonly PlaceNodeTuple[] = ${JSON.stringify(nodes)};
 export const INTERIOR_SCENES: readonly InteriorSceneTuple[] = ${JSON.stringify(interior)};
+export const SCENE_ALIASES: Readonly<Record<string, string>> = ${JSON.stringify(sortedAliases)};
 export const PLACE_LAYOUTS: Readonly<Record<string, PlaceLayout>> = ${JSON.stringify(layouts)};
 `;
 writeFileSync(outPath, out);
-console.log(`nodes=${nodes.length} interior=${interior.length} scenes=${Object.keys(sceneNode).length} checksum=${checksum}`);
+console.log(`nodes=${nodes.length} scenes=${survivingScenes.size} interior=${interior.length} aliases=${Object.keys(sortedAliases).length} checksum=${checksum}`);
 console.log(`levels=${[...byLevel.entries()].sort().map(([k, v]) => `L${k}:${v}`).join(" ")} compounds=${compounds.size}`);

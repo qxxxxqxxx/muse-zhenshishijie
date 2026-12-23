@@ -110,7 +110,7 @@ export function addSkillExp(skills: SkillsState, skillId: string, amount: number
 export interface WageInput {
   prof: ProfessionDef;
   skillLevel: number;
-  /** 伤势工作效率（combat.ts workFactor，1=无伤） */
+  /** 伤势工作效率（health.ts workFactor，1=无伤） */
   workFactor?: number;
   /** 表现修正 0.85–1.15（关联五维/魅力/随机事件，由调用方算或种子掷） */
   performance?: number;
@@ -155,8 +155,6 @@ export interface InterviewInput {
   /** 关联五维值 */
   statValue: number;
   reputation: number;
-  /** 有案底/被通缉 */
-  hasRecord: boolean;
   /** Boss 面试邀约加成（百分点） */
   inviteBonus?: number;
 }
@@ -172,7 +170,6 @@ export function interviewChance(input: InterviewInput): number {
   chance += (input.statValue - 50) * 0.2;
   chance += clamp(input.reputation, -30, 30) * 0.3;
   chance -= (prof.tier - 1) * 3;
-  if (input.hasRecord) chance -= 25;
   chance += input.inviteBonus ?? 0;
   return Math.round(clamp(chance, 5, 95));
 }

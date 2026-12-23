@@ -40,7 +40,7 @@ test("买房房源：63 小区全有在售、同种子同月恒定、总价=单�
   assert.equal(new Set(a.map((h) => h.id)).size, a.length, "id 唯一");
   for (const h of a) {
     assert.ok(h.doorSceneId.startsWith("scene_"), h.id);
-    assert.ok(h.route.length >= 3 && h.route[0] === h.compoundName);
+    assert.ok(h.route.length >= 2 && h.route[0] === h.compoundName); // Wave44：小区→楼栋内
     assert.ok(Math.abs(h.totalPrice - h.pricePerSqm * h.area) <= 1000, `${h.id} 总价`);
     assert.equal(h.downPayment, Math.round(h.totalPrice * 0.3));
     assert.ok(h.area >= 35 && h.area <= 168);

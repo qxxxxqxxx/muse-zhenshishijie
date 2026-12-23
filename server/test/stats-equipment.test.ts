@@ -1,4 +1,4 @@
-/** Wave 12 五维与装备测试：补掷兼容/派生公式/换装加成/三渠道/耐久维修/套装 */
+/** Wave 12 五维与装备测试（Wave46 瘦身：五槽位服饰配饰，无武器/违禁/攻防）：补掷兼容/派生公式/换装加成/商店渠道/耐久维修/套装 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -19,23 +19,18 @@ import {
   effectiveStats,
   equipmentStockAt,
   exerciseAt,
-  pickupLootAt,
   repairCost,
-  stealLootAt,
-  stealWitnessCount,
   summarizeEquipment,
 } from "../src/engine/equipment.ts";
-import { assessCrime, getPoliceProfile } from "../src/engine/story/police.ts";
 
-test("装备库：六槽位每槽 ≥12 件，加成口径合规", () => {
+test("装备库：五槽位每槽 ≥12 件，无武器/违禁/攻防字段", () => {
   for (const slot of EQUIP_SLOTS) {
     const items = EQUIPMENT_LIST.filter((d) => d.slot === slot);
     assert.ok(items.length >= 12, `${slot} 只有 ${items.length} 件`);
   }
   for (const d of EQUIPMENT_LIST) {
     assert.ok(d.price > 0 && d.durabilityMax > 0, d.id);
-    if (d.slot === "weapon") assert.ok(d.attack >= 2 && d.attack <= 20, `${d.id} 攻击 ${d.attack}`);
-    if (d.defense >= 8) assert.ok(d.defense <= 25, `${d.id} 防御 ${d.defense}`);
+    assert.ok(!("attack" in d) && !("defense" in d) && !("contraband" in d), d.id);
     const charm = d.bonus.charm ?? 0;
     if (["head", "torso", "legs"].includes(d.slot) && charm > 0) {
       if (d.tier === 1) assert.ok(charm <= 5, `${d.id} 普通服饰魅力 ${charm}`);
@@ -45,8 +40,9 @@ test("装备库：六槽位每槽 ≥12 件，加成口径合规", () => {
       assert.ok((d.bonus.agility ?? 0) <= 8, `${d.id} 鞋敏捷超限`);
     }
   }
-  assert.ok(equipmentOf("eq_bulletproof")!.defense === 25);
-  assert.ok(equipmentOf("eq_stun_gun")!.contraband);
+  assert.ok(!equipmentOf("eq_bulletproof"));
+  assert.ok(!equipmentOf("eq_stun_gun"));
+  assert.equal(EQUIPMENT_LIST.length, 64);
 });
 
 test("老档补掷兼容：旧列沿用、力量种子确定、坏 flags 不崩", () => {
@@ -77,11 +73,8 @@ test("老档补掷兼容：旧列沿用、力量种子确定、坏 flags 不崩"
 });
 
 test("派生公式与成长经验", () => {
-  const d = derivedOf({ strength: 50, agility: 60, constitution: 50, charm: 65, intelligence: 40 }, 10, 5);
-  assert.equal(d.attack, 40);
-  assert.equal(d.defense, 20);
+  const d = derivedOf({ strength: 50, agility: 60, constitution: 50, charm: 65, intelligence: 40 });
   assert.equal(d.maxHp, 160);
-  assert.equal(d.initiative, 60);
   assert.equal(d.carryKg, 35);
   assert.equal(d.socialBonus, 3);
   assert.ok(d.moveFactor < 1);
@@ -123,69 +116,18 @@ test("换装加成即时生效、耐久归零失效、套装加成", () => {
   assert.equal(dressed.bonus.charm, 8);
   assert.equal(dressed.activeSets.length, 1);
   assert.equal(effectiveStats(base, dressed).charm, 58);
-  const broken = summarizeEquipment([{ slot: "weapon", itemId: "eq_baseball_bat", durability: 0 }]);
-  assert.equal(broken.attack, 0, "耐久归零武器不生效");
-  const armed = summarizeEquipment([
-    { slot: "weapon", itemId: "eq_baseball_bat", durability: 50 },
-    { slot: "torso", itemId: "eq_protective_vest", durability: 50 },
-  ]);
-  assert.equal(armed.attack, 7);
-  assert.equal(armed.defense, 10);
+  const broken = summarizeEquipment([{ slot: "head", itemId: "eq_cap_plain", durability: 0 }]);
+  assert.equal(broken.bonus.charm, 0, "耐久归零装备不生效");
 });
 
 test("商店渠道：场景挂靠与片区档位", () => {
   const mall = equipmentStockAt("mall", "downtown");
   assert.ok(mall.some((d) => d.slot === "torso" && d.tier === 4), "市中心商场应有奢侈品");
-  assert.ok(mall.some((d) => d.id === "eq_bulletproof"), "商场安保专柜售防弹衣");
   const village = equipmentStockAt("compound_shop", "liuxi");
   assert.ok(village.length > 0 && village.every((d) => d.tier === 1), "柳溪村只有普通货");
   assert.equal(equipmentStockAt("park", "downtown").length, 0, "公园没商店");
   const hardware = equipmentStockAt("supermarket", "oldtown");
-  assert.ok(hardware.some((d) => d.id === "eq_kitchen_knife"), "超市五金区有菜刀");
-});
-
-test("拾取与偷窃渠道：确定性 loot 与治安链", () => {
-  let found = 0;
-  let total = 0;
-  for (let s = 0; s < 20; s += 1) {
-    for (let day = 0; day < 30; day += 3) {
-      total += 1;
-      const loot = pickupLootAt("seed", `scene_park_${s}`, day);
-      if (loot) {
-        found += 1;
-        assert.equal(loot.item.tier, 1);
-        assert.notEqual(loot.item.slot, "weapon");
-        assert.deepEqual(pickupLootAt("seed", `scene_park_${s}`, day), loot, "同周期恒定");
-      }
-    }
-  }
-  assert.ok(found / total > 0.55 && found / total < 0.85, `拾取点 loot 率 ${found}/${total} 应约七成`);
-  const steal = stealLootAt("seed", "scene_door_1", 5);
-  assert.deepEqual(stealLootAt("seed", "scene_door_1", 5), steal);
-  assert.ok(["head", "torso", "legs", "accessory"].includes(steal.item.slot));
-  assert.ok(steal.durability > 0 && steal.durability <= steal.item.durabilityMax);
-  const witnesses = stealWitnessCount("seed", "scene_door_1", 600);
-  assert.ok(witnesses >= 0 && witnesses <= 2);
-  const disposition = assessCrime(
-    {
-      id: "steal_test_1",
-      kind: "burglary",
-      label: "入室盗窃（测试）",
-      districtId: "oldtown",
-      sceneId: "scene_door_1",
-      anchorId: "a_door",
-      weapon: false,
-      injuries: "none",
-      stolenAmount: steal.item.price,
-      timeMinute: 600,
-      witnessCount: 2,
-      notes: [],
-    },
-    getPoliceProfile("oldtown"),
-    "seed",
-  );
-  assert.ok(["unreported", "dismissed", "registered", "active"].includes(disposition.status));
-  assert.ok(disposition.note.length > 0);
+  assert.ok(hardware.length > 0 && hardware.every((d) => d.slot !== ("weapon" as never)), "超市无武器商品");
 });
 
 test("耐久维修价与锻炼场景", () => {

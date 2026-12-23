@@ -8,8 +8,22 @@ import { useEffect, useState } from "react";
 import { api, type ApiResponse } from "../api";
 import { timeOfDay } from "../backdrops";
 import { useAssetImage } from "../imageCache";
-import { MapControls } from "./CityMap";
 import { usePanZoom, type MapViewState } from "./usePanZoom";
+
+
+/** Wave 25：去掉 +/− 缩放按钮（手势缩放），只留极小定位钮（Wave49 自 CityMap 迁入） */
+function MapControls({ onLocate }: { onLocate: () => void }) {
+  return (
+    <div className="map-controls map-controls-slim">
+      <button aria-label="定位我" onClick={onLocate}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3.2" />
+          <path d="M12 2.5v3.4M12 18.1v3.4M2.5 12h3.4M18.1 12h3.4" />
+        </svg>
+      </button>
+    </div>
+  );
+}
 
 export type MapNodeViewData = ApiResponse<typeof api, "getMapNode">;
 export type MapChild = MapNodeViewData["children"][number];
@@ -70,8 +84,10 @@ export const MAP_TYPE_LABELS: Record<string, string> = {
   internet_cafe: "网吧",
   billiards: "台球厅",
   bar: "酒吧",
-  factory: "工厂",
-  logistics: "物流园区",
+  factory: "工厂门口",
+  factory_zone: "厂区",
+  logistics: "物流园门口",
+  logistics_zone: "仓储区",
   rural: "田园农庄",
   village_gate: "村口",
   school_gate: "学校门口",
@@ -257,7 +273,7 @@ export function MapNodeView({
       onClick={(e) => {
         // Wave 43：地点卡无 X，点地图空白/别处关闭（拖动不误关，点名牌/卡/控件不关）
         if (pz.wasDragged()) return;
-        if ((e.target as HTMLElement).closest(".map-hotspot, .map-card, .map-top, .map-controls, .map-filter")) return;
+        if ((e.target as HTMLElement).closest(".map-hotspot, .map-card, .map-top, .map-controls")) return;
         setSelected(null);
       }}
     >

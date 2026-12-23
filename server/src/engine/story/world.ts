@@ -10,6 +10,7 @@ import {
   type AnchorDef,
 } from "../../content/world.ts";
 import { ITEMS, inventoryObjectId } from "../../content/items.ts";
+import { resolveSceneAlias } from "../../content/places.ts";
 import type { NpcProfile } from "../npc/profile.ts";
 import type {
   NpcRuntime,
@@ -51,7 +52,7 @@ export function resolveStartAnchor(sceneId: string, anchorId?: string): string |
 }
 
 export function sceneName(sceneId: string): string {
-  return SCENES[sceneId]?.name ?? sceneId;
+  return SCENES[resolveSceneAlias(sceneId)]?.name ?? sceneId;
 }
 
 export function anchorName(anchorId: string): string {
@@ -85,13 +86,7 @@ function toNpcRuntime(profile: NpcProfile, loc: string, routeTo: string | null):
     stats: { ...profile.stats },
     cash: profile.cash,
     loc,
-    condition: {
-      conscious: true,
-      restrained: false,
-      hidden: false,
-      carriedBy: null,
-      wakeAtMinute: null,
-    },
+    condition: { conscious: true },
     routeTo,
     appearanceScore: profile.appearanceScore,
   };
@@ -124,7 +119,7 @@ function buildInventoryObjects(itemIds: string[]): { objects: WorldObject[]; ids
 /**
  * 构建一次剧情会话的现场。
  * - 包含起始锚点所在街区（areaId）以及可步行互达街区的全部锚点与物件；
- * - 玩家携带的背包物品映射成可交互物件（如折叠刀 → 武器标签）；
+ * - 玩家携带的背包物品映射成可交互物件；
  * - 目标 NPC 站在起始锚点；其余人员（同场景路人）可选参与。
  */
 export function buildStoryState(input: BuildStoryInput): StoryState {
@@ -178,6 +173,5 @@ export function buildStoryState(input: BuildStoryInput): StoryState {
     player,
     flags: {},
     memories: [],
-    crimes: [],
   };
 }

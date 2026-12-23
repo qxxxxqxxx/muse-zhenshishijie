@@ -39,7 +39,7 @@ export function validateMemorySentence(
   if (s.length === 0) return { ok: false, text: fallback, reason: "空句" };
   if (s.length > 60) return { ok: false, text: fallback, reason: "过长" };
 
-  // 1) 数字必须来自事实（防止 AI 写“她记得被抢了五千”）
+  // 1) 数字必须来自事实（防止 AI 编造金额等数字）
   const allowed = new Set<string>();
   collectNumbers(record.facts, allowed);
   for (const m of s.match(/\d+/g) ?? []) {
@@ -50,18 +50,11 @@ export function validateMemorySentence(
   if (record.awareness !== "full") {
     const by = String((record.facts as Record<string, unknown>).by ?? "");
     if (by && s.includes(by)) return { ok: false, text: fallback, reason: "写到了不该知道的身份" };
-    if (/看见你的脸|认出你|认出是你|是你干的|是你抢的|记得你的名字|你的名字/.test(s)) {
+    if (/看见你的脸|认出你|记得你的名字|你的名字/.test(s)) {
       return { ok: false, text: fallback, reason: "写到了不该知道的细节" };
     }
   }
 
-  // 3) 与事实相反的“和解/没发生”类表述
-  if (record.kind === "robbery" && /原谅|谢谢你|还给你|没被抢|笑着/.test(s)) {
-    return { ok: false, text: fallback, reason: "与抢劫事实矛盾" };
-  }
-  if (record.kind === "assault" && /没受伤|毫发无伤|没事人/.test(s)) {
-    return { ok: false, text: fallback, reason: "与袭击事实矛盾" };
-  }
   return { ok: true, text: s };
 }
 

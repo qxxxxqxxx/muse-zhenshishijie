@@ -116,7 +116,8 @@ export function loadApiConfig(): ApiConfig {
           : DEFAULT_API_CONFIG.temperature,
       maxTokens:
         typeof data.maxTokens === "number" && Number.isFinite(data.maxTokens)
-          ? Math.min(4096, Math.max(256, Math.round(data.maxTokens)))
+          ? // Wave47 长剧情：旧默认 1400 自动升到新默认，用户自设其他值不动
+            Math.min(8192, Math.max(256, Math.round(data.maxTokens === 1400 ? DEFAULT_API_CONFIG.maxTokens : data.maxTokens)))
           : DEFAULT_API_CONFIG.maxTokens,
     };
   } catch {

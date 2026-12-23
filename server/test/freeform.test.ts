@@ -22,7 +22,7 @@ const npc: NpcRuntime = {
   stats: { physique: 40, agility: 52, nerve: 44, alertness: 56 },
   cash: 264,
   loc: "a_univ_conv",
-  condition: { conscious: true, restrained: false, hidden: false, carriedBy: null, wakeAtMinute: null },
+  condition: { conscious: true },
   routeTo: null,
 };
 
@@ -46,7 +46,7 @@ test("自由回合结果解析：抽取并剥离 [[ops]]，保留分段剧本的
   assert.equal(v.memorySentence, "在便利店前把微信给了他");
 });
 
-test("自由回合结果解析：硬动作允许只有标记页/起势页；非法 JSON、状态字段、超长、脚本、超段数全部被拒", () => {
+test("自由回合结果解析：Wave46 hard 标记被忽略只留正文；非法 JSON、状态字段、超长、脚本、超段数全部被拒", () => {
   const hard = validateFreeTurnResult({
     pages: [
       '[[ops]]{"hard":{"verb":"take","note":"抢现金"}}[[/ops]]',
@@ -55,14 +55,12 @@ test("自由回合结果解析：硬动作允许只有标记页/起势页；非�
   });
   assert.equal(hard.ok, true, hard.error);
   assert.equal(hard.pages?.length, 1);
-  assert.equal(hard.ops?.hard?.verb, "take");
+  assert.equal(hard.ops, undefined, "hard 协议已删，不产生 ops");
 
   const hardOnlySentinel = validateFreeTurnResult({
     pages: ['[[ops]]{"hard":{"verb":"strike"}}[[/ops]]'],
   });
-  assert.equal(hardOnlySentinel.ok, true, hardOnlySentinel.error);
-  assert.deepEqual(hardOnlySentinel.pages, []);
-  assert.equal(hardOnlySentinel.ops?.hard?.verb, "strike");
+  assert.equal(hardOnlySentinel.ok, false, "只有 hard 标记没有正文应被拒");
 
   // 没有 ops、也没有正文 → 拒
   assert.equal(validateFreeTurnResult({ pages: ["   "] }).ok, false);
@@ -82,7 +80,7 @@ test("自由回合结果解析：硬动作允许只有标记页/起势页；非�
   assert.equal(longMem.ok, true);
   assert.equal(longMem.memorySentence, undefined);
   assert.ok(longMem.memoryRejected);
-  // 未知 social kind 归为 other；未知 hard verb 丢弃
+  // 未知 social kind 归为 other；hard 标记一律忽略
   const unknown = validateFreeTurnResult({
     pages: ['[[ops]]{"social":{"kind":"weird_kind","affection":1}}[[/ops]]【她】嗯。'],
   });
@@ -184,7 +182,7 @@ test("未成年边界：flirt/invite/ask_contact 一律降级为普通聊天，�
   assert.equal(okChat.changes.find((c) => c.field === "affection")!.applied, 1);
 });
 
-test("自由回合 payload：带 Galgame 分段剧本协议、ops 协议、未成年限制，不暴露内部对象", () => {
+test("自由回合 payload：带酒馆式长剧情分段协议、ops 协议、未成年限制，不暴露内部对象", () => {
   const payload = buildFreeTurnPayload({
     saveId: 1,
     sessionId: "ss_1",
@@ -208,8 +206,12 @@ test("自由回合 payload：带 Galgame 分段剧本协议、ops 协议、未�
   assert.equal(payload.playerText, "上去搭讪，把手伸过去拿东西。瞪她让她闭嘴然后告诉她我要你的微信。");
   assert.ok(payload.instructions.includes("[[ops]]"));
   assert.ok(payload.instructions.includes("【她】"));
-  assert.ok(payload.instructions.includes("6–12 段"));
-  assert.ok(payload.instructions.includes("hard"));
+  assert.ok(payload.instructions.includes("沉浸式长剧情"), "Wave47 长文口径");
+  assert.equal(payload.formatVersion, 3);
+  assert.equal(payload.limits.bodyMinChars, 600);
+  assert.equal(payload.limits.bodyMaxChars, 900);
+  assert.ok(!payload.instructions.includes("hard 的 verb"), "hard 协议说明已删");
+  assert.ok(payload.instructions.includes("只在对话文字"), "冲突只走对话文字");
   assert.ok(payload.instructions.includes("成年"));
   assert.equal(payload.limits.opsMode, "proposal-only");
   assert.equal(payload.limits.stateMutable, false);

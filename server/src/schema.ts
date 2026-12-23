@@ -251,26 +251,3 @@ export const npcMemories = sqliteTable("npc_memories", {
   sourceTurnId: integer("source_turn_id"),
   createdAt: integer("created_at").notNull().$defaultFn(nowMs),
 });
-
-/** 治安案件卷宗（弱警力世界规则）：没人报警不建卷；小案只登记；仅大案占用侦办名额 */
-export const policeCases = sqliteTable("police_cases", {
-  id: text("id").primaryKey(),
-  saveId: integer("save_id").notNull(),
-  districtId: text("district_id").notNull(),
-  kind: text("kind").notNull(),
-  label: text("label").notNull(),
-  severity: integer("severity").notNull(),
-  tier: text("tier").notNull(),
-  status: text("status").notNull(),
-  reported: integer("reported").notNull().default(0),
-  reportedBy: text("reported_by"),
-  accepted: integer("accepted").notNull().default(0),
-  evidence: integer("evidence").notNull().default(0),
-  progress: integer("progress").notNull().default(0),
-  assignedToday: integer("assigned_today").notNull().default(0),
-  crimeJson: text("crime_json").notNull(),
-  createdAtMinute: integer("created_at_minute").notNull(),
-  lastUpdatedMinute: integer("last_updated_minute").notNull(),
-  solvedAtMinute: integer("solved_at_minute"),
-  note: text("note").notNull().default(""),
-});

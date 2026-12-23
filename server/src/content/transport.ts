@@ -6,13 +6,6 @@
 
 export type TransportMode = "walk" | "bus" | "ridehail" | "ebike" | "car";
 
-export const TRANSPORT_MODES: Array<{ mode: TransportMode; label: string }> = [
-  { mode: "walk", label: "步行" },
-  { mode: "bus", label: "公交" },
-  { mode: "ridehail", label: "网约车" },
-  { mode: "ebike", label: "电动车" },
-  { mode: "car", label: "汽车" },
-];
 
 export const TRANSPORT_LABELS: Record<TransportMode, string> = {
   walk: "步行",

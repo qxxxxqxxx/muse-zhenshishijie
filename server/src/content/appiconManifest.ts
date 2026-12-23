@@ -19,7 +19,6 @@ export const APPICON_KEYS = [
   "status", "bag", "roster", "album", "chat", "schedule", "wallet", "vehicle", "settings", "work", "boss", "feed", "business", "rent", "hero", "wallpaper", "bank", "notice",
 ] as const;
 
-export const APPICON_EXPECTED_KEYS: string[] = APPICON_KEYS.map((k) => `icon_${k}`);
 
 export const APPICON_ASSET_MANIFEST: Record<string, AppiconAssetManifestEntry> = {
   icon_status: { key: "icon_status", version: 1, sha256: "203e86cbbf534a942c1571a76cfac1ce5cc130a8068496501490e8aad63bb577", width: 256, height: 256, bytes: 6198, mime: "image/webp", source: "muse", label: "status" },
@@ -42,4 +41,3 @@ export const APPICON_ASSET_MANIFEST: Record<string, AppiconAssetManifestEntry> =
   icon_notice: { key: "icon_notice", version: 1, sha256: "34a58d38f14f06b19a33494a0f3dd9b7cc11ad125c71ecaf52d5b01f77e06dcd", width: 256, height: 256, bytes: 7126, mime: "image/webp", source: "muse", label: "notice" },
 };
 
-export const APPICON_ASSET_COUNT = Object.keys(APPICON_ASSET_MANIFEST).length;

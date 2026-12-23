@@ -36,7 +36,8 @@ test("房源确定性：63 小区全有房源、同种子同周恒定、房门�
   assert.equal(new Set(a.map((l) => l.id)).size, a.length, "id 唯一");
   for (const l of a) {
     assert.ok(l.doorSceneId.startsWith("scene_"), l.id);
-    assert.ok(l.route.length >= 3, `${l.id} 路线 ${l.route}`);
+    assert.ok(l.route.length >= 2, `${l.id} 路线 ${l.route}`); // Wave44：小区→楼栋内
+    assert.ok(/\d+栋\d+室$/.test(l.doorName), `${l.id} 门牌文本 ${l.doorName}`);
     assert.equal(l.route[0], l.compoundName);
     assert.equal(l.deposit, l.monthlyRent);
     assert.ok(l.area >= 10 && l.area <= 120);

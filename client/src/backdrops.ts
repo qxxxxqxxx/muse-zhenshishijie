@@ -16,11 +16,9 @@ const SCENE_BACKDROPS: Record<string, BackdropDef> = {
   scene_xingfuli_gate: { art: "gate" },
   scene_xingfuli_b3_entrance: { art: "building" },
   scene_xingfuli_b3_502: { art: "home" },
-  scene_xingfuli_trash_point: { art: "corner" },
   scene_oldtown_rental: { art: "home" },
   // 大学城
   scene_univ_gate: { art: "campus_gate" },
-  scene_univ_road: { art: "campus_path" },
   scene_univ_dorm_3: { photo: "dorm" },
   scene_univ_canteen: { photo: "canteen" },
   scene_univ_class_302: { photo: "classroom" },
@@ -64,7 +62,9 @@ const TYPE_BACKDROPS: Record<string, BackdropDef> = {
   billiards: { art: "alley" },
   bar: { photo: "cafe" },
   factory: { art: "building" },
+  factory_zone: { art: "building" },
   logistics: { art: "building" },
+  logistics_zone: { art: "building" },
   rural: { art: "campus_path" },
   village_gate: { art: "gate" },
   school_gate: { art: "campus_gate" },
@@ -112,10 +112,3 @@ export function timeOfDay(absMinute: number): TimeOfDay {
   return "deepnight";
 }
 
-export const TIME_LABEL: Record<TimeOfDay, string> = {
-  dawn: "清晨",
-  day: "白天",
-  dusk: "黄昏",
-  night: "夜晚",
-  deepnight: "深夜",
-};

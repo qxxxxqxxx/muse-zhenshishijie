@@ -8,19 +8,10 @@ export interface ItemDef {
   aliases?: string[];
   type: string;
   tags: string[];
-  /** 是否是可造成伤害/威胁的武器（规则卡按标签「武器」判断，这里是提示字段） */
   desc?: string;
 }
 
 export const ITEMS: Record<string, ItemDef> = {
-  item_folding_knife: {
-    id: "item_folding_knife",
-    name: "折叠刀",
-    aliases: ["刀", "刀子", "小刀"],
-    type: "tool",
-    tags: ["武器", "刀具", "可拿"],
-    desc: "一把巴掌长的折叠刀，平时放在口袋里。",
-  },
   item_umbrella: {
     id: "item_umbrella",
     name: "折叠伞",
@@ -48,6 +39,15 @@ export const ITEMS: Record<string, ItemDef> = {
     aliases: ["钱包"],
     type: "daily",
     tags: ["可拿"],
+  },
+  // Wave50 图书馆借阅图书（借书进背包、还书移除，meta 带书名/到期日）
+  item_library_book: {
+    id: "item_library_book",
+    name: "借阅图书",
+    aliases: ["借阅图书", "借的书"],
+    type: "book",
+    tags: ["可拿", "纸品", "借阅"],
+    desc: "从图书馆借的书，记得在借期内归还，逾期每天罚款 ¥1。",
   },
   item_notebook: {
     id: "item_notebook",
@@ -177,84 +177,84 @@ export const WORK_ITEMS: Record<string, WorkItemDef> = {
     itemId: "item_computer",
     name: "电脑",
     price: 4500,
-    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "office_lobby"],
+    shopSceneTypes: ["mall", "compound_shop", "commercial_street", "office_lobby"],
     hint: "去商场/商业街电子店买电脑（¥4500）。",
   },
   item_tricycle: {
     itemId: "item_tricycle",
     name: "电动三轮车",
     price: 3200,
-    shopSceneTypes: ["commercial_street", "compound_shop", "parking_lot", "supermarket"],
+    shopSceneTypes: ["commercial_street", "compound_shop", "supermarket"],
     hint: "去商业街/停车场附近车行买电动三轮车（¥3200）。",
   },
   item_stall_equipment: {
     itemId: "item_stall_equipment",
     name: "摆摊设备",
     price: 1800,
-    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "supermarket"],
+    shopSceneTypes: ["mall", "compound_shop", "commercial_street", "supermarket"],
     hint: "去商场/商业街五金店买摆摊设备（¥1800）。",
   },
   item_gift_snack_box: {
     itemId: "item_gift_snack_box",
     name: "零食大礼包",
     price: 68,
-    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "supermarket", "convenience"],
+    shopSceneTypes: ["mall", "compound_shop", "commercial_street", "supermarket", "convenience"],
     hint: "去商场/超市/商业街买礼物（¥68），买入背包后当面送。",
   },
   item_gift_book: {
     itemId: "item_gift_book",
     name: "畅销小说",
     price: 45,
-    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "supermarket", "convenience"],
+    shopSceneTypes: ["mall", "compound_shop", "commercial_street", "supermarket", "convenience"],
     hint: "去商场/超市/商业街买礼物（¥45），买入背包后当面送。",
   },
   item_gift_plush: {
     itemId: "item_gift_plush",
     name: "毛绒玩偶",
     price: 99,
-    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "supermarket", "convenience"],
+    shopSceneTypes: ["mall", "compound_shop", "commercial_street", "supermarket", "convenience"],
     hint: "去商场/超市/商业街买礼物（¥99），买入背包后当面送。",
   },
   item_gift_flowers: {
     itemId: "item_gift_flowers",
     name: "鲜花束",
     price: 128,
-    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "supermarket", "convenience"],
+    shopSceneTypes: ["mall", "compound_shop", "commercial_street", "supermarket", "convenience"],
     hint: "去商场/超市/商业街买礼物（¥128），买入背包后当面送。",
   },
   item_gift_tea_set: {
     itemId: "item_gift_tea_set",
     name: "茶具礼盒",
     price: 268,
-    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "supermarket", "convenience"],
+    shopSceneTypes: ["mall", "compound_shop", "commercial_street", "supermarket", "convenience"],
     hint: "去商场/超市/商业街买礼物（¥268），买入背包后当面送。",
   },
   item_gift_game_card: {
     itemId: "item_gift_game_card",
     name: "游戏点卡",
     price: 198,
-    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "supermarket", "convenience"],
+    shopSceneTypes: ["mall", "compound_shop", "commercial_street", "supermarket", "convenience"],
     hint: "去商场/超市/商业街买礼物（¥198），买入背包后当面送。",
   },
   item_gift_perfume: {
     itemId: "item_gift_perfume",
     name: "淡香水",
     price: 420,
-    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "supermarket", "convenience"],
+    shopSceneTypes: ["mall", "compound_shop", "commercial_street", "supermarket", "convenience"],
     hint: "去商场/超市/商业街买礼物（¥420），买入背包后当面送。",
   },
   item_gift_watch: {
     itemId: "item_gift_watch",
     name: "腕表",
     price: 1280,
-    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "supermarket", "convenience"],
+    shopSceneTypes: ["mall", "compound_shop", "commercial_street", "supermarket", "convenience"],
     hint: "去商场/超市/商业街买礼物（¥1280），买入背包后当面送。",
   },
   item_business_equipment: {
     itemId: "item_business_equipment",
     name: "经营设备",
     price: 6000,
-    shopSceneTypes: ["mall", "mall_floor", "compound_shop", "commercial_street", "factory"],
+    shopSceneTypes: ["mall", "compound_shop", "commercial_street", "factory"],
     hint: "去商场/五金店买经营设备（¥6000）。",
   },
 };

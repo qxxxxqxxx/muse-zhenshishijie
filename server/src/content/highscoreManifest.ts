@@ -647,7 +647,6 @@ export const HIGHSCORE_ASSET_MANIFEST: Record<string, HighscoreAssetManifestEntr
  }
 };
 
-export const HIGHSCORE_ASSET_COUNT = Object.keys(HIGHSCORE_ASSET_MANIFEST).length;
 
 /** 预期键全集（54 立绘 + 3 空白卡），与 HIGHSCORE_ASSET_MANIFEST 键集一致。 */
 export const HIGHSCORE_EXPECTED_KEYS: string[] = [
