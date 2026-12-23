@@ -1784,7 +1784,43 @@ function main(): void {
  * sceneIdx,activityIdx,flags(bit0=private)]]]
  */
 `;
+  // 按片区分片写出（每片 <2MB，避免 GitHub push 413）；索引汇总顺序=原 rows 顺序，
+  // relations 的 otherIdx 全局下标不变，checksum 不变。
+  const shardImports: string[] = [];
+  const shardSpreads: string[] = [];
+  let ri = 0;
+  while (ri < rows.length) {
+    const d = (rows[ri] as unknown[])[5] as number;
+    let rj = ri;
+    while (rj < rows.length && (rows[rj] as unknown[])[5] === d) rj++;
+    const chunk = rows.slice(ri, rj);
+    let k = 0;
+    let part = 0;
+    while (k < chunk.length) {
+      let size = 2;
+      let m = k;
+      while (m < chunk.length) {
+        const s = Buffer.byteLength(JSON.stringify(chunk[m])) + 1;
+        if (size + s > 1_800_000 && m > k) break;
+        size += s;
+        m++;
+      }
+      const suffix = m < chunk.length || part > 0 ? `-${part + 1}` : "";
+      const name = `npc-roster-${DISTRICTS[d]}${suffix}.generated.ts`;
+      const varName = "ROSTER_SHARD_" + `${DISTRICTS[d]}${suffix}`.replace(/-/g, "_").toUpperCase();
+      writeFileSync(
+        join(here, "../src/content", name),
+        `/** Wave45 roster 分片（generated，勿手改）：${name}，${m - k} 人。 */\nexport const ${varName}: unknown[] = ${JSON.stringify(chunk.slice(k, m))};\n`,
+      );
+      shardImports.push(`import { ${varName} } from "./${name}";`);
+      shardSpreads.push(`...${varName}`);
+      k = m;
+      part++;
+    }
+    ri = rj;
+  }
   const body = [
+    ...shardImports,
     `export const ROSTER_SEED = ${JSON.stringify(SEED)};`,
     `export const ROSTER_CHECKSUM = ${JSON.stringify(checksum)};`,
     `export const ROSTER_DISTRICTS = ${JSON.stringify(DISTRICTS)} as const;`,
@@ -1792,7 +1828,7 @@ function main(): void {
     `export const ROSTER_RELATIONS = ${JSON.stringify(RELATIONS)} as const;`,
     `export const ROSTER_SCENE_IDS: readonly string[] = ${JSON.stringify(sceneIds)};`,
     `export const ROSTER_ACTIVITIES: readonly string[] = ${JSON.stringify(activities)};`,
-    `export const NPC_ROSTER_RAW: unknown = ${JSON.stringify(rows)};`,
+    `export const NPC_ROSTER_RAW: unknown = [${shardSpreads.join(", ")}];`,
     "",
   ].join("\n");
   writeFileSync(outPath, header + body);
